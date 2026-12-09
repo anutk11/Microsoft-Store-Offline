@@ -62,3 +62,18 @@ test('automatic planning tries compatible versions and verifies identity',async(
  assert.deepEqual(tried,[0,1]);assert.equal(r.candidate.version,'1.0.0.0');assert.equal(r.items.length,1);
  await assert.rejects(autoPlan(files,'Wrong.App','x64','10.0.26100.0',()=>{},false,fake),/No compatible/);
 });
+
+test('save picker receives genuine page receiver synchronously',async()=>{
+ const {savePicker}=require('../userscript/Microsoft-Store-Offline.user.js');
+ const options={suggestedName:'OfflineSetup.exe'},handle={name:'OfflineSetup.exe'};
+ let invoked=false;
+ const page={showSaveFilePicker(o){assert.equal(this,page);assert.equal(o,options);invoked=true;return Promise.resolve(handle);}};
+ const p=savePicker(page,options);assert.equal(invoked,true);assert.equal(await p,handle);
+ assert.throws(()=>savePicker({},options),/Chrome\/Edge save picker required/);
+});
+test('save picker does not retry after denial or cancellation',async()=>{
+ const {savePicker}=require('../userscript/Microsoft-Store-Offline.user.js');
+ let n=0;
+ const page={showSaveFilePicker(){n++;return Promise.reject(Object.assign(Error('Cancelled'),{name:'AbortError'}));}};
+ await assert.rejects(savePicker(page,{}),{name:'AbortError'});assert.equal(n,1);
+});
