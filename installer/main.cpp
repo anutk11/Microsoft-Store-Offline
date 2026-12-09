@@ -305,7 +305,7 @@ static void usage(){
        L"Installation is per current user; no policy or license changes. Windows enforces trust.\n";
 }
 static int run(int argc,wchar_t** argv){
-    if(argc==1||(argc==2&&std::wstring(argv[1])==L"--gui")){const auto path=selfPath();if(hasOverlay(path))return embedded(path,true);usage();return 0;}
+    if(argc==1||(argc==2&&std::wstring(argv[1])==L"--gui")){const auto path=selfPath();if(hasOverlay(path))return embedded(path,true);graphical=false;usage();return 0;}
     if(argc==2&&std::wstring(argv[1])==L"--help"){usage();return 0;}
     if(argc==2&&std::wstring(argv[1])==L"--self-test"){selfTest();return 0;}
     const std::wstring mode=argv[1];
