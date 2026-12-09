@@ -155,16 +155,25 @@ static Identity identity(const LocalFile& file){
     check_hresult(id->GetPublisher(&publisher));
     return {name,takeString(publisher)};
 }
+static bool uriMatchesPath(const Uri& uri,const std::wstring& path){
+    if(uri.SchemeName()!=L"file"||!uri.Host().empty()||!uri.Query().empty()||!uri.Fragment().empty())return false;
+    // Compare using the WinRT parser's own path component, not the separate
+    // legacy Shell URL decoder, whose Unicode escaping can differ.
+    auto decoded=std::wstring(Uri::UnescapeComponent(uri.Path()));
+    if(decoded.size()>3&&decoded[0]==L'/'&&decoded[2]==L':')decoded.erase(0,1);
+    for(auto& c:decoded)if(c==L'/')c=L'\\';
+    return CompareStringOrdinal(path.c_str(),-1,decoded.c_str(),-1,TRUE)==CSTR_EQUAL;
+}
 static Uri deploymentUri(const std::wstring& path){
-    Uri uri{fileUri(path)};
-    require(uri.SchemeName()==L"file"&&uri.Host().empty(),"Deployment URI is not a local file");
-    // Confirm the canonical Windows URI decodes to exactly the validated path.
-    std::wstring decoded(32768,L'\0');
-    DWORD count=static_cast<DWORD>(decoded.size());
-    check_hresult(PathCreateFromUrlW(uri.AbsoluteUri().c_str(),decoded.data(),&count,0));
-    decoded.resize(wcslen(decoded.c_str()));
-    require(CompareStringOrdinal(path.c_str(),-1,decoded.c_str(),-1,TRUE)==CSTR_EQUAL,"Deployment URI path round-trip mismatch");
-    return uri;
+    require(drivePath(path),"Not a local absolute path");
+    // Prefer the Windows path constructor; verify the exact file path.
+    try{
+        Uri native{path};
+        if(uriMatchesPath(native,path))return native;
+    }catch(hresult_error const&){}
+    Uri explicitUri{fileUri(path)};
+    require(uriMatchesPath(explicitUri,path),"Deployment URI path round-trip mismatch");
+    return explicitUri;
 }
 static int deploy(const std::vector<Uri>& uris){
     std::vector<Uri> deps(uris.begin()+1,uris.end());
@@ -203,6 +212,7 @@ static void selfTest(){
     require(fileUri(unicode)==L"file:///C:/Users/\u05e9\u05dc\u05d5\u05dd/Temp/main.msix","Unicode URI must preserve UTF-16");
     (void)deploymentUri(unicode);
     (void)deploymentUri(L"C:\\a #%.msix");
+    (void)deploymentUri(L"C:\\a %20 #.msix");
     HashContext ctx;unsigned char abc[]={'a','b','c'};ctx.add(abc,3);
     require(ctx.finish()==L"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","SHA-256 known answer");
     std::wcout<<L"SELF_TEST_PASS\n";
