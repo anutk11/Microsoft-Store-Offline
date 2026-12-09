@@ -1,5 +1,6 @@
 param([Parameter(Mandatory=$true)][string]$Exe)
 $ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
 $Exe = (Resolve-Path $Exe).Path
 function Invoke-Expected([int]$Code,[string[]]$Arguments,[string]$Marker) {
     $output = & $Exe @Arguments 2>&1
@@ -25,3 +26,6 @@ try {
     Invoke-Expected 2 @('--check',$encrypted,$digest,'Fake_1.0.0.0_x64__fake') 'encrypted packages rejected'
 } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
 Write-Host 'NATIVE_SMOKE_PASS'
+
+# Expected failures above deliberately leave a nonzero LASTEXITCODE.
+exit 0

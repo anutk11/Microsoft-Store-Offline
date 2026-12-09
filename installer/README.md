@@ -19,3 +19,5 @@ CI builds and runs non-installing tests only. Actual Store deployment and app la
 References:
 - https://learn.microsoft.com/en-us/uwp/api/windows.management.deployment.packagemanager.addpackageasync
 - https://learn.microsoft.com/en-us/windows/win32/appxpkg/how-to-query-package-identity-information
+
+`--archive-check <path>` verifies the restricted ZIP/ZIP64 format documented in docs/ARCHIVE.md. This does not authenticate packages, extract them or deploy them.

@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 #include <cwctype>
+#include "archive.hpp"
 
 using namespace winrt;
 using namespace Windows::Foundation;
@@ -165,7 +166,7 @@ static void selfTest(){
 }
 static void usage(){
     std::wcout<<L"StoreOfflineInstaller (local POC)\n"
-       L"  --self-test\n  --inspect <absolute package path>\n"
+       L"  --self-test\n  --archive-check <archive or EXE path>\n  --inspect <absolute package path>\n"
        L"  --check|--install <path> <sha256> <package full name> [dependency path/hash/full name ...]\n"
        L"Use independently trusted digests and expected identities. --inspect alone is not trust verification.\n"
        L"Installation is per current user; no policy or license changes. Windows enforces trust.\n";
@@ -174,6 +175,11 @@ static int run(int argc,wchar_t** argv){
     if(argc==1||(argc==2&&std::wstring(argv[1])==L"--help")){usage();return 0;}
     if(argc==2&&std::wstring(argv[1])==L"--self-test"){selfTest();return 0;}
     const std::wstring mode=argv[1];
+    if(mode==L"--archive-check"&&argc==3){
+        msozip::Reader reader{std::filesystem::path(argv[2])};reader.verify();
+        for(const auto& entry:reader.entries)std::cout<<entry.name<<" "<<entry.size<<" bytes\n";
+        std::cout<<"ARCHIVE_CHECK_PASS (structure and CRC only; not authenticity)\n";return 0;
+    }
     if(mode==L"--inspect"&&argc==3){
         LocalFile f(argv[2]);auto digest=sha256(f.h);auto id=identity(f);
         std::wcout<<L"SHA256: "<<digest<<L"\nPackageFullName: "<<id.full<<L"\nPublisher: "<<id.publisher<<L"\nTrust: NOT VERIFIED\n";

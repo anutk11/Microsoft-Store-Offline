@@ -16,6 +16,9 @@ jobs:
       - name: Native smoke tests (no deployment)
         shell: pwsh
         run: ./installer/tests/smoke.ps1 -Exe ./build/Release/StoreOfflineInstaller.exe
+      - name: ZIP and ZIP64 archive fixtures (no deployment)
+        shell: pwsh
+        run: python installer/tests/archive_fixtures.py ./build/Release/StoreOfflineInstaller.exe
       - name: Check DLL imports and record binary hash
         shell: pwsh
         run: |

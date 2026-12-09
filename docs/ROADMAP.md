@@ -19,3 +19,6 @@ The candidate resolver uses an experimental fixed Windows 11 x64 Retail profile 
 
 ## 0.3.0 local native installer POC
 Added an x64 MSVC /MT console implementation with local-file checks, SHA-256 and expected package full-name matching, package/bundle manifest readers, URI encoding and one PackageManager deployment operation for main plus dependencies. CI builds and checks imports; no live deployment test yet. The archive reader, protected temporary extraction, GUI and browser integration remain open. Gate 2 is not accepted until a real app launches in an offline VM.
+
+## 0.3.1 archive reader
+Native build 0.3.0 compiled successfully. Its smoke assertions passed but the shell propagated the final expected nonzero exit; fixed the test harness. Added a bounded, strict ZIP/ZIP64 structural and CRC reader with synthetic archive fixtures. Extraction, metadata authenticity, browser writer and actual deployment remain separate gates.

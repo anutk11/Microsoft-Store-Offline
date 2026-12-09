@@ -1,6 +1,6 @@
 # Microsoft Store Offline
 
-**0.3.0 — FE3 resolver plus native local-package installer POC; not yet a single-file browser-generated installer.**
+**0.3.1 — FE3 resolver plus native local-package installer POC; not yet a single-file browser-generated installer.**
 
 Goal: one Tampermonkey script producing a single offline installer for compatible Windows Store apps, without a private server or helper program.
 
@@ -19,3 +19,6 @@ See docs/ROADMAP.md.
 
 ## Native installer
 See installer/README.md. A separate experimental Windows console binary performs local SHA-256/manifest identity checks and per-user deployment through PackageManager. Windows CI builds it and runs non-installing smoke tests. The browser pipeline does not yet embed this binary.
+
+## Archive POC
+Native --archive-check validates a restricted Store-mode ZIP/ZIP64 payload appended to an EXE, including offsets, filenames, local/central consistency, descriptors and CRC. It does not extract or install packages. See docs/ARCHIVE.md.
