@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Store Offline - FE3 POC
 // @namespace    ms-store-offline
-// @version      0.5.3
+// @version      0.5.4
 // @description  Experimental offline installer builder; offline compatibility not guaranteed.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -71,15 +71,26 @@
     return '<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:a="http://www.w3.org/2005/08/addressing"><s:Header>'+
       '<a:Action s:mustUnderstand="1">'+WU+'/GetCookie</a:Action><a:MessageID>urn:uuid:'+xmlEscape(uuid)+'</a:MessageID><a:To s:mustUnderstand="1">'+FE3+'</a:To>'+
       '<o:Security s:mustUnderstand="1" xmlns:o="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd"><u:Timestamp xmlns:u="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd"><u:Created>'+created+'</u:Created><u:Expires>'+expires+'</u:Expires></u:Timestamp>'+
-      '<WindowsUpdateTicketsToken xmlns="http://schemas.microsoft.com/msus/2014/10/WindowsUpdateAuthorization" xmlns:u="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd" u:id="ClientMSA"/></o:Security></s:Header>'+
-      '<s:Body><GetCookie xmlns="'+WU+'"><oldCookie><Expiration>2016-07-27T07:18:09Z</Expiration></oldCookie><lastChange>2015-10-21T17:01:07.1472913Z</lastChange><currentTime>'+created+'</currentTime><protocolVersion>2.50</protocolVersion></GetCookie></s:Body></s:Envelope>';
+      '<WindowsUpdateTicketsToken xmlns="http://schemas.microsoft.com/msus/2014/10/WindowsUpdateAuthorization" xmlns:u="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd" u:id="ClientMSA"><TicketType Name="MSA" Version="1.0" Policy="MBI_SSL"><User/></TicketType></WindowsUpdateTicketsToken></o:Security></s:Header>'+
+      '<s:Body><GetCookie xmlns="'+WU+'"><oldCookie/><lastChange>2015-10-21T17:01:07.1472913Z</lastChange><currentTime>'+created+'</currentTime><protocolVersion>1.40</protocolVersion></GetCookie></s:Body></s:Envelope>';
+  }
+  function soapFaultCode(raw){
+    if(typeof raw!=='string'||raw.length>1024*1024||/<!DOCTYPE|<!ENTITY/i.test(raw)||typeof DOMParser==='undefined')return '';
+    try{
+      const d=new DOMParser().parseFromString(raw,'application/xml');
+      if(d.getElementsByTagNameNS('*','parsererror').length)return '';
+      const fault=d.getElementsByTagNameNS('http://www.w3.org/2003/05/soap-envelope','Fault')[0];
+      if(!fault)return '';
+      const values=Array.from(fault.getElementsByTagNameNS('http://www.w3.org/2003/05/soap-envelope','Value')).slice(0,3).map(n=>n.textContent.trim()).filter(v=>/^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/.test(v));
+      return values.join('/');
+    }catch{return '';}
   }
   function requestText(url, method='GET', data, contentType) {
     return new Promise((resolve,reject)=>{
       GM_xmlhttpRequest({method,url,data,anonymous:true,timeout:20000,headers:contentType?{'Content-Type':contentType}:{Accept:'application/json'},onload:r=>{
         try {
-          if(r.status<200||r.status>=300) throw Error('HTTP '+r.status);
           if(new URL(r.finalUrl||url).origin!==new URL(url).origin) throw Error('Unexpected redirect');
+          if(r.status<200||r.status>=300){const fault=contentType?.startsWith('application/soap+xml')?soapFaultCode(r.responseText):'';throw Error('HTTP '+r.status+(fault?' (SOAP '+fault+')':''));}
           if(typeof r.responseText!=='string'||r.responseText.length>16*1024*1024) throw Error('Invalid or oversized metadata');
           resolve(r.responseText);
         }catch(e){reject(e);}
@@ -641,7 +652,7 @@
     need(new Sha256().update(b).finish()===EMBEDDED_STUB.sha256,'Native stub SHA-256 mismatch');return b;
   }
 
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode};return;}
   const ID='ms-offline-poc';
   let current=null;
   function refresh(){
@@ -653,7 +664,7 @@
     host=document.createElement('div');host.id=ID;
     host.style.cssText='position:fixed!important;bottom:24px!important;left:24px!important;z-index:2147483647!important;display:block!important';
     const shadow=host.attachShadow({mode:'open'});
-    shadow.innerHTML='<style>button,select{font:14px Arial;padding:10px;border:1px solid #aaa;border-radius:8px}button{background:#0067c0;color:white;cursor:pointer}button:disabled{opacity:.6}section{width:min(560px,85vw);max-height:65vh;overflow:auto;background:#fff;color:#111;border:1px solid #999;padding:14px;border-radius:10px;box-shadow:0 4px 24px #0004;font:14px Arial}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px monospace}a{color:#005ca8;overflow-wrap:anywhere}section[hidden]{display:none}</style><button id="toggle">בדיקת התקנה אופליין</button><section hidden><strong>Catalog POC 0.5.3</strong><p>גרסה ניסיונית – תאימות אופליין טרם אומתה.</p><label>שוק <select><option>US</option><option>IL</option></select></label> <button id="check">בדוק חבילות</button><pre></pre><div id="links"></div><div id="planPanel" hidden><hr><label>חבילה ראשית <select id="mainCandidate"></select></label><br><label>ארכיטקטורה <select id="arch"><option>x64</option><option>x86</option><option>arm64</option></select></label><br><label>גרסת Windows <input id="os" value="10.0.22621.0"></label> <button id="plan">בדוק תלויות</button><pre id="planResult"></pre><button id="save" disabled>הורד EXE ניסיוני</button> <button id="cancel" disabled>ביטול</button><pre id="downloadStatus"></pre></div></section>';
+    shadow.innerHTML='<style>button,select{font:14px Arial;padding:10px;border:1px solid #aaa;border-radius:8px}button{background:#0067c0;color:white;cursor:pointer}button:disabled{opacity:.6}section{width:min(560px,85vw);max-height:65vh;overflow:auto;background:#fff;color:#111;border:1px solid #999;padding:14px;border-radius:10px;box-shadow:0 4px 24px #0004;font:14px Arial}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px monospace}a{color:#005ca8;overflow-wrap:anywhere}section[hidden]{display:none}</style><button id="toggle">בדיקת התקנה אופליין</button><section hidden><strong>Catalog POC 0.5.4</strong><p>גרסה ניסיונית – תאימות אופליין טרם אומתה.</p><label>שוק <select><option>US</option><option>IL</option></select></label> <button id="check">בדוק חבילות</button><pre></pre><div id="links"></div><div id="planPanel" hidden><hr><label>חבילה ראשית <select id="mainCandidate"></select></label><br><label>ארכיטקטורה <select id="arch"><option>x64</option><option>x86</option><option>arm64</option></select></label><br><label>גרסת Windows <input id="os" value="10.0.22621.0"></label> <button id="plan">בדוק תלויות</button><pre id="planResult"></pre><button id="save" disabled>הורד EXE ניסיוני</button> <button id="cancel" disabled>ביטול</button><pre id="downloadStatus"></pre></div></section>';
     const section=shadow.querySelector('section'),check=shadow.querySelector('#check'),out=shadow.querySelector('pre'),links=shadow.querySelector('#links');
     shadow.querySelector('#toggle').onclick=()=>{section.hidden=!section.hidden;};
     const planPanel=shadow.querySelector('#planPanel'),planSelect=shadow.querySelector('#mainCandidate'),planButton=shadow.querySelector('#plan'),planResult=shadow.querySelector('#planResult');

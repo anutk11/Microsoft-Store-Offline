@@ -38,3 +38,11 @@ test('file location may match validated additional SHA256',()=>{
  assert.equal(f.matchLocations([{kind:'msix',digest,sha256}],[{digest:sha256,url}])[0].url,url);
  assert.equal(f.matchLocations([{kind:'msix',digest,sha256:null}],[{digest:sha256,url}])[0].url,null);
 });
+
+test('GetCookie uses explicit empty anonymous MSA ticket and version 1.40',()=>{
+ const x=f.cookieEnvelope('12345678-1234-1234-1234-123456789abc','2026-12-09T20:00:00Z');
+ assert.match(x,/<TicketType Name="MSA" Version="1.0" Policy="MBI_SSL"><User\/><\/TicketType>/);
+ assert.match(x,/<oldCookie\/>/);
+ assert.match(x,/<protocolVersion>1\.40<\/protocolVersion>/);
+ assert.doesNotMatch(x,/<User>[^<]+/);
+});

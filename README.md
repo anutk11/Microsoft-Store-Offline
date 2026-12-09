@@ -1,6 +1,6 @@
 # Microsoft Store Offline
 
-**0.5.3 — FE3 resolver plus native local-package installer POC; not yet a single-file browser-generated installer.**
+**0.5.4 — FE3 resolver plus native local-package installer POC; not yet a single-file browser-generated installer.**
 
 Goal: one Tampermonkey script producing a single offline installer for compatible Windows Store apps, without a private server or helper program.
 
@@ -38,3 +38,5 @@ The separate Live Store diagnostics workflow checks public catalog, FE3 cookie, 
 The first live probe received HTTP 403 from DisplayCatalog for all three products. A separate public StoreEdge product endpoint is now attempted if the catalog request fails or returns no category. The probe checks the FE3 cookie even if catalog discovery fails. No authentication bypass, proxy, or TLS downgrade is used.
 
 Live run 48413572474 confirmed StoreEdge category discovery for all three test apps; FE3 GetCookie still failed at the transport layer. The next probe compares Windows and Linux system trust stores (TLS verification remains enabled) and records sanitized transport codes. Secured SOAP requests use FE3CR. Export now requires explicitly validated SHA-256; an invalidated hash cannot fall back to the primary digest.
+
+Live run 48414630774 reached FE3 over verified TLS on Windows, but GetCookie returned HTTP 500 for all three apps. Linux failed certificate chain validation (UNABLE_TO_GET_ISSUER_CERT_LOCALLY). The anonymous GetCookie request now uses the public empty-ticket 1.40 structure and reports only bounded SOAP fault codes on HTTP errors. TLS verification remains mandatory; no credentials or certificate exceptions are introduced.
