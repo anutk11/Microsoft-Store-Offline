@@ -52,3 +52,6 @@ Windows live probe confirmed full verified bytes for Media Player 1.5.216.0 and 
 
 ## 0.5.7 offline acceptance and UI auto selection
 Live Calculator overlay run 48422634628 succeeded: six original packages, 40,123,427 bytes, native preflight exit 0. Added shared bounded automatic candidate planner and UI button for Calculator, Paint and Media Player, with stale-selection and concurrency checks. Added explicit offline desktop VM harness with transfer hash, adapter/default-route guard, absent-before check, native deployment, registration and human-confirmed activation. Harness not yet executed in a disconnected desktop guest. Linux FE3 TLS and actual Tampermonkey integration remain open.
+
+## 0.5.8 real-browser feedback
+0.5.7 catalog, native build and Windows real overlay tests passed. User screenshot showed UI.Xaml as main and Range body length mismatch. Added cross-realm ArrayBuffer regression test, strict intrinsic brand/length validation and ranked product-bound main options. Collapsed advanced logs and preserved full dependency pool. Need actual Tampermonkey retest; Linux TLS remains unresolved.

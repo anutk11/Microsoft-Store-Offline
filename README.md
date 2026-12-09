@@ -1,6 +1,6 @@
 # Microsoft Store Offline
 
-**0.5.7 — FE3 resolver plus native local-package installer POC; not yet a single-file browser-generated installer.**
+**0.5.8 — FE3 resolver plus native local-package installer POC; not yet a single-file browser-generated installer.**
 
 Goal: one Tampermonkey script producing a single offline installer for compatible Windows Store apps, without a private server or helper program.
 
@@ -49,3 +49,6 @@ Windows live run 48421778606 verified the complete SHA-256 of Media Player (12,4
 
 ## Offline acceptance and automatic selection
 Real Calculator overlay preflight passed in run 48422634628, with six packages and 40,123,427 output bytes. Automatic selection now shares the live integration planner for the three established product bindings. Other products still require manual selection. See docs/OFFLINE_TEST.md for the isolated desktop VM acceptance harness. No actual offline installation or launch is claimed yet.
+
+## Browser compatibility fix
+A real Tampermonkey screenshot reported Range body length mismatch and default selection of a UI.Xaml dependency. Range verification now accepts genuine cross-realm ArrayBuffers via the intrinsic byteLength getter, retains exact size checks and reports expected/received bytes separately from type errors. Known products only show ranked main-package candidates in the main selector; framework candidates remain in the dependency pool. Raw diagnostics are collapsed. The cross-realm explanation is a hypothesis pending a repeat test in Tampermonkey; no range validation was weakened.

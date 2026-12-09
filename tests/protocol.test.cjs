@@ -65,3 +65,24 @@ test('HTTP response must match the exact original URL',()=>{
  assert.throws(()=>f.rangeReply(r,0,2,3));
  assert.throws(()=>f.rangeReply({...r,finalUrl:url+'?new=1'},0,2,3,url));
 });
+
+test('range accepts genuine foreign-realm ArrayBuffer, rejects spoofed or wrong-length values',()=>{
+ const vm=require('node:vm');
+ const b=vm.runInNewContext('new Uint8Array([1,2,3]).buffer');
+ assert.equal(b instanceof ArrayBuffer,false);
+ const url='https://tlu.dl.delivery.mp.microsoft.com/a';
+ const r={status:206,finalUrl:url,responseHeaders:'Content-Range: bytes 0-2/3',response:b};
+ assert.deepEqual([...f.rangeReply(r,0,2,3)],[1,2,3]);
+ assert.throws(()=>f.rangeReply({...r,response:new ArrayBuffer(2)},0,2,3),/expected 3 bytes, received 2/);
+ assert.throws(()=>f.rangeReply({...r,response:{byteLength:3,[Symbol.toStringTag]:'ArrayBuffer'}},0,2,3),/not an ArrayBuffer/);
+ assert.throws(()=>f.rangeReply({...r,response:new Uint8Array(3)},0,2,3),/not an ArrayBuffer/);
+});
+test('main selector for known product excludes framework candidates while retaining pool indices',()=>{
+ const base={name:'app.msix',kind:'msix',url:'https://tlu.dl.delivery.mp.microsoft.com/a',sha256:'a'.repeat(64)};
+ const rows=[{...base,identifier:'Microsoft.UI.Xaml.2.4_2.42007.9001.0_x64__8wekyb3d8bbwe'},
+ {...base,identifier:'Microsoft.WindowsCalculator_10.0.0.0_x64__8wekyb3d8bbwe'},
+ {...base,name:'app.msixbundle',identifier:'Microsoft.WindowsCalculator_2021.2607.0.0_neutral_~_8wekyb3d8bbwe'}];
+ assert.deepEqual(f.mainChoices(rows,'Microsoft.WindowsCalculator','x64'),[2,1]);
+ assert.deepEqual(f.mainChoices(rows,'Microsoft.WindowsCalculator','arm64'),[2]);
+ assert.deepEqual(f.mainChoices(rows,null,'x64'),[0,1,2]);
+});
