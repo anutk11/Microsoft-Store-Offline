@@ -162,9 +162,13 @@ static int deploy(const std::vector<Uri>& uris){
     PackageManager manager;
     std::wcout<<L"Installing for the current user using Windows deployment services...\n";
     auto operation=manager.AddPackageAsync(uris.front(),dependencies,DeploymentOptions::None);
-    operation.Progress([](auto const&,DeploymentProgress const& p){std::wcout<<L"Deployment progress: "<<p.percentage<<L"%\n";});
+    operation.Progress([](auto const&,DeploymentProgress const& p){std::wcout<<L"Deployment progress: "<<p.percentage<<L"%\n"<<std::flush;});
     auto result=operation.get();
-    check_hresult(result.ExtendedErrorCode());
+    const auto error=result.ExtendedErrorCode();
+    if(error.value<0){
+        std::wcerr<<L"Deployment error 0x"<<std::hex<<static_cast<uint32_t>(error.value)<<L": "<<result.ErrorText().c_str()<<L"\n";
+    }
+    check_hresult(error);
     std::wcout<<L"INSTALL_SUCCESS\n";
     return 0;
 }
@@ -221,8 +225,20 @@ static int run(int argc,wchar_t** argv){
     if(mode==L"--check"){std::wcout<<L"PREFLIGHT_PASS (hash and identity only; Windows trust not yet checked)\n";return 0;}
     return deploy(uris);
 }
+static bool interactiveConsole(){
+    DWORD input=0,output=0;
+    return GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE),&input)&&
+           GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE),&output);
+}
 int wmain(int argc,wchar_t** argv){
-    try{init_apartment(apartment_type::multi_threaded);return run(argc,argv);}
-    catch(hresult_error const& e){std::wcerr<<L"Windows error 0x"<<std::hex<<static_cast<uint32_t>(e.code().value)<<L": "<<e.message().c_str()<<L"\n";return 3;}
-    catch(std::exception const& e){std::cerr<<e.what()<<"\n";return 2;}
+    const bool keepOpen=argc==1&&interactiveConsole();
+    int code=0;
+    try{init_apartment(apartment_type::multi_threaded);code=run(argc,argv);}
+    catch(hresult_error const& e){std::wcerr<<L"Windows error 0x"<<std::hex<<static_cast<uint32_t>(e.code().value)<<L": "<<e.message().c_str()<<L"\n";code=3;}
+    catch(std::exception const& e){std::cerr<<e.what()<<"\n";code=2;}
+    if(keepOpen){
+        std::wcout<<L"\nResult code: "<<std::dec<<code<<L"\nPress Enter to close..."<<std::flush;
+        std::wstring ignored;std::getline(std::wcin,ignored);
+    }
+    return code;
 }
