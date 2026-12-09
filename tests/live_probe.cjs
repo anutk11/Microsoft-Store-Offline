@@ -10,7 +10,9 @@ const products=[
 ];
 function allowed(raw,method){
  const u=new URL(raw);
- if(u.protocol!=='https:'||u.username||u.password||u.port)return false;
+ if(u.username||u.password||u.port)return false;
+ if(u.protocol==='http:')return method==='GET'&&/^(?:[a-z0-9-]+\.)*dl\.delivery\.mp\.microsoft\.com$/.test(u.hostname)&&/^\/filestreamingservice\/files\/[a-z0-9-]+$/i.test(u.pathname);
+ if(u.protocol!=='https:')return false;
  if(method==='GET'&&u.hostname==='displaycatalog.mp.microsoft.com')return /^\/v7\.0\/products\/[A-Z0-9]{12,16}$/i.test(u.pathname);
  if(method==='GET'&&u.hostname==='storeedgefd.dsx.mp.microsoft.com')return /^\/v9\.0\/(?:packageManifests|products)\/[A-Z0-9]{12,16}$/i.test(u.pathname);
  if(method==='POST'&&u.hostname==='fe3.delivery.mp.microsoft.com')return u.pathname==='/ClientWebService/client.asmx';
@@ -30,7 +32,7 @@ async function transport(o){
   if(![301,302,303,307,308].includes(resp.status))break;
   const dest=new URL(resp.headers.get('location'),url).href;
   await resp.body?.cancel();
-  if(method!=='GET'||!allowed(dest,method))throw Error('Blocked redirect');
+  if(method!=='GET'||new URL(url).protocol==='http:'||!allowed(dest,method)||new URL(dest).protocol!=='https:')throw Error('Blocked redirect');
   url=dest;
  }
  const headers=[...resp.headers].map(([k,v])=>k+': '+v).join('\r\n');
@@ -87,13 +89,20 @@ async function transport(o){
       try{
        const locations=f.parseLocations(await call(f.FE3_SECURED,f.infoEnvelope(candidate,cookie,'US',uuid(),now())));
        const item=f.matchLocations([candidate],locations)[0];if(!item.url)continue;
-       found=true;mark('url',{ok:true,tries,sha256:!!item.sha256});
+       found=true;mark('url',{ok:true,tries,sha256:!!item.sha256,originalHttp:!!item.httpUrl});
        const budget={requests:30,bytes:8*1024*1024};
-       const region=f.rangeSource(item,budget);const bytes=await region.read(0,Math.min(4,item.size));
+       const region=f.rangeSource(item,budget,true);const bytes=await region.read(0,Math.min(4,item.size));
        mark('range',{ok:bytes[0]===80&&bytes[1]===75,bytes:bytes.length});
        const m=await f.inspectPackage(region,item.name.split('.').pop().toLowerCase(),'x64');
        mark('manifest',{ok:m.name.toLowerCase()===expected.toLowerCase(),name:m.name,version:m.version,required:m.requirements.length});
-       if(out.stages.manifest.ok)return out;
+       if(out.stages.manifest.ok){
+        if(item.sha256&&item.size<=32*1024*1024){
+          const full=f.rangeSource(item,{requests:Math.ceil(item.size/(4*1024*1024)),bytes:item.size},true),hash=new f.Sha256();
+          for(let off=0;off<item.size;){const b=await full.read(off,Math.min(4*1024*1024,item.size-off));hash.update(b);off+=b.length;}
+          mark('fullHash',{ok:hash.finish()===item.sha256,size:item.size});
+        }else mark('fullHash',{ok:false,skipped:'Package exceeds 32 MiB diagnostic cap or lacks SHA256'});
+        return out;
+       }
       }catch(e){mark('lastCandidateError',{ok:false,error:e.message});}
     }
     if(!found)mark('url',{ok:false,tries});

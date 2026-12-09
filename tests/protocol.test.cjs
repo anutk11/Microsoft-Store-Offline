@@ -46,3 +46,22 @@ test('GetCookie uses explicit empty anonymous MSA ticket and version 1.40',()=>{
  assert.match(x,/<protocolVersion>1\.40<\/protocolVersion>/);
  assert.doesNotMatch(x,/<User>[^<]+/);
 });
+
+test('HTTP payload opt-in requires exact original allowlisted URL and trusted SHA256',()=>{
+ const http='http://tlu.dl.delivery.mp.microsoft.com/filestreamingservice/files/abc-123?P1=9999999999',url=http.replace('http:','https:');
+ const item={kind:'msix',url,httpUrl:http,sha256:'b'.repeat(64)};
+ assert.equal(f.originalHttpCdn(http),http);
+ assert.equal(f.payloadUrl(item),url);
+ assert.equal(f.payloadUrl(item,true),http);
+ assert.equal(f.payloadUrl({...item,sha256:null},true),url);
+ assert.equal(f.payloadUrl({...item,httpUrl:null},true),url);
+ for(const bad of ['http://example.com/filestreamingservice/files/a','http://tlu.dl.delivery.mp.microsoft.com:8080/filestreamingservice/files/a','http://user@tlu.dl.delivery.mp.microsoft.com/filestreamingservice/files/a','http://tlu.dl.delivery.mp.microsoft.com/a'])assert.equal(f.originalHttpCdn(bad),null);
+ const got=f.matchLocations([{kind:'msix',digest:'a'.repeat(40),sha256:item.sha256}],[{digest:'a'.repeat(40),url,httpUrl:http}])[0];
+ assert.equal(got.httpUrl,http);
+});
+test('HTTP response must match the exact original URL',()=>{
+ const url='http://tlu.dl.delivery.mp.microsoft.com/filestreamingservice/files/abc',r={status:206,finalUrl:url,responseHeaders:'Content-Range: bytes 0-2/3',response:new ArrayBuffer(3)};
+ assert.equal(f.rangeReply(r,0,2,3,url).length,3);
+ assert.throws(()=>f.rangeReply(r,0,2,3));
+ assert.throws(()=>f.rangeReply({...r,finalUrl:url+'?new=1'},0,2,3,url));
+});

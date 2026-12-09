@@ -1,6 +1,6 @@
 # Microsoft Store Offline
 
-**0.5.4 — FE3 resolver plus native local-package installer POC; not yet a single-file browser-generated installer.**
+**0.5.5 — FE3 resolver plus native local-package installer POC; not yet a single-file browser-generated installer.**
 
 Goal: one Tampermonkey script producing a single offline installer for compatible Windows Store apps, without a private server or helper program.
 
@@ -40,3 +40,6 @@ The first live probe received HTTP 403 from DisplayCatalog for all three product
 Live run 48413572474 confirmed StoreEdge category discovery for all three test apps; FE3 GetCookie still failed at the transport layer. The next probe compares Windows and Linux system trust stores (TLS verification remains enabled) and records sanitized transport codes. Secured SOAP requests use FE3CR. Export now requires explicitly validated SHA-256; an invalidated hash cannot fall back to the primary digest.
 
 Live run 48414630774 reached FE3 over verified TLS on Windows, but GetCookie returned HTTP 500 for all three apps. Linux failed certificate chain validation (UNABLE_TO_GET_ISSUER_CERT_LOCALLY). The anonymous GetCookie request now uses the public empty-ticket 1.40 structure and reports only bounded SOAP fault codes on HTTP errors. TLS verification remains mandatory; no credentials or certificate exceptions are introduced.
+
+## Public payload transport experiment
+0.5.4 live Windows CI resolved catalog, FE3 cookie, revisions, SHA-256 and URLs for all three test products. The attempted HTTPS upgrade of the original CDN URLs failed hostname validation. Version 0.5.5 introduces an explicit opt-in for exact original HTTP payload URLs, only with authenticated FE3 SHA-256 metadata. HTTP does not authenticate the transport or protect confidentiality. All selected package bytes must match SHA-256 and every inspected range must match the final bytes; otherwise the file writer aborts. Catalog and SOAP remain HTTPS. Windows signature/license checks remain in force. The live diagnostic uses this public payload mode, with a 32 MiB full-hash cap; actual Tampermonkey mixed-content behavior and offline deployment remain unverified.

@@ -26,3 +26,14 @@ test('rejected explicit SHA256 cannot fall back to primary digest',()=>{
  const file={name:'app.msix',kind:'msix',size:3,url:'https://tlu.dl.delivery.mp.microsoft.com/a',identifier:'Example.App_1.0.0.0_x64__'+publisherId(manifest.publisher),digest:'a'.repeat(64),sha256:null};
  assert.throws(()=>packagePlan({status:'manifest-plan-unverified',main:{file,manifest},dependencies:[]}),/No SHA-256/);
 });
+
+test('metadata range replay supports overlapping ranges across download chunks',()=>{
+ const {RangeReplay}=require('../userscript/Microsoft-Store-Offline.user.js'),b=Buffer.from('0123456789');
+ const records=[{offset:2,length:5,sha256:hash(b.subarray(2,7))},{offset:4,length:4,sha256:hash(b.subarray(4,8))}];
+ const r=new RangeReplay(records,b.length);r.add(b.subarray(0,3));r.add(b.subarray(3,6));r.add(b.subarray(6));r.finish();
+ const bad=new RangeReplay(records,b.length);bad.add(Buffer.from('012X456789'));assert.throws(()=>bad.finish(),/differ from inspected/);
+});
+test('export refuses metadata tampering even if full package hash is correct',async()=>{
+ const data=Buffer.from('abc'),item={file:'main.msix',size:3,sha256:hash(data),identity:'Example.App_1.0.0.0_x64__0000000000000',ranges:[{offset:1,length:1,sha256:hash(Buffer.from('x'))}]};
+ await assert.rejects(buildArchive({write:async()=>{}},Buffer.from('MZ'),[item],()=>[data]),/differ from inspected/);
+});
