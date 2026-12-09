@@ -1,6 +1,6 @@
 # Microsoft Store Offline
 
-**0.5.2 — FE3 resolver plus native local-package installer POC; not yet a single-file browser-generated installer.**
+**0.5.3 — FE3 resolver plus native local-package installer POC; not yet a single-file browser-generated installer.**
 
 Goal: one Tampermonkey script producing a single offline installer for compatible Windows Store apps, without a private server or helper program.
 
@@ -36,3 +36,5 @@ Use the CI-built userscript artifact (not the source file) to enable export. Aft
 The separate Live Store diagnostics workflow checks public catalog, FE3 cookie, SyncUpdates, matched HTTPS candidate URLs and bounded manifest reads for Media Player, Calculator and Paint. It reports a stage-by-stage result without logging signed URLs or cookies. The diagnostic Chromium transport emulates GM requests; it is not a Tampermonkey integration test. No deployment.
 
 The first live probe received HTTP 403 from DisplayCatalog for all three products. A separate public StoreEdge product endpoint is now attempted if the catalog request fails or returns no category. The probe checks the FE3 cookie even if catalog discovery fails. No authentication bypass, proxy, or TLS downgrade is used.
+
+Live run 48413572474 confirmed StoreEdge category discovery for all three test apps; FE3 GetCookie still failed at the transport layer. The next probe compares Windows and Linux system trust stores (TLS verification remains enabled) and records sanitized transport codes. Secured SOAP requests use FE3CR. Export now requires explicitly validated SHA-256; an invalidated hash cannot fall back to the primary digest.

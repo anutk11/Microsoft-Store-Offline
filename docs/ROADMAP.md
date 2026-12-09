@@ -37,3 +37,6 @@ Added bounded range-to-disk streaming (not GM responseType stream), incremental 
 
 ## 0.5.2 catalog fallback
 Live diagnostic run 48413352748 returned HTTP 403 for all three DisplayCatalog product requests; no package URL or manifest reached. Added the alternate public StoreEdge v9 product endpoint and Payload.Skus fulfillment parser, with fallback unit tests. FE3 cookie is now independently probed when catalog fails. HTTPS remains mandatory; no assertion that StoreEdge or FE3 is reachable yet. Reference: https://github.com/1NobleCyber/Get-MSStoreDownloadLinks/blob/main/Get-MSStoreDownloadLinks.ps1 .
+
+## 0.5.3 TLS diagnostics and digest fail-closed fix
+StoreEdge category discovery succeeded for all three applications in live run 48413572474; FE3 GetCookie returned generic network errors. Added sanitized transport error codes and Windows/Linux CI matrix using Node system trust, without disabling TLS or importing certificates. Corrected secured endpoint to fe3cr.delivery.mp.microsoft.com, allowed exact additional validated digest matching, removed unsafe fallback when SHA-256 validation rejected metadata. Reference: https://pkg.go.dev/github.com/deploymenttheory/go-sdk-winmediafoundry/pkg/wuproto/soap . Real FE3 connectivity and actual installation remain unverified.

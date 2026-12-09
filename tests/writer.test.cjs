@@ -16,7 +16,13 @@ test('package plan rejects missing SHA256 and mismatched publisher',()=>{
 });
 test('bundle identity uses neutral tilde resource marker',()=>{
  const manifest={name:'Example.App',publisher:'CN=Test',version:'1.0.0.0',bundleVersion:'2.0.0.0',architecture:'x64'};
- const file={name:'app.msixbundle',kind:'msix',size:3,url:'https://tlu.dl.delivery.mp.microsoft.com/a',identifier:'Example.App_2.0.0.0_neutral_~_'+publisherId(manifest.publisher),digest:'a'.repeat(64)};
+ const file={name:'app.msixbundle',kind:'msix',size:3,url:'https://tlu.dl.delivery.mp.microsoft.com/a',identifier:'Example.App_2.0.0.0_neutral_~_'+publisherId(manifest.publisher),digest:'a'.repeat(64),sha256:'a'.repeat(64)};
  assert.equal(packagePlan({status:'manifest-plan-unverified',main:{file,manifest},dependencies:[]})[0].file,'main.msixbundle');
 });
 test('archive footer and cancellation',async()=>{const chunks=[],sink={write:async b=>chunks.push(Buffer.from(b))};const data=Buffer.from('abc'),item={file:'main.msix',size:3,sha256:hash(data),identity:'Example.App_1.0.0.0_x64__0000000000000'};await buildArchive(sink,Buffer.from('MZ'),[item],()=>[data]);const b=Buffer.concat(chunks);assert.equal(b.subarray(-24,-16).toString(),'MSOZIP01');assert.equal(b.readBigUInt64LE(b.length-16),2n);assert.equal(b.readBigUInt64LE(b.length-8),BigInt(b.length-2));await assert.rejects(buildArchive(sink,Buffer.from('MZ'),[item],()=>[data],()=>{},()=>true),/cancelled/);});
+
+test('rejected explicit SHA256 cannot fall back to primary digest',()=>{
+ const manifest={name:'Example.App',publisher:'CN=Test',version:'1.0.0.0',architecture:'x64'};
+ const file={name:'app.msix',kind:'msix',size:3,url:'https://tlu.dl.delivery.mp.microsoft.com/a',identifier:'Example.App_1.0.0.0_x64__'+publisherId(manifest.publisher),digest:'a'.repeat(64),sha256:null};
+ assert.throws(()=>packagePlan({status:'manifest-plan-unverified',main:{file,manifest},dependencies:[]}),/No SHA-256/);
+});

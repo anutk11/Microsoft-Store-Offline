@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Store Offline - FE3 POC
 // @namespace    ms-store-offline
-// @version      0.5.2
+// @version      0.5.3
 // @description  Experimental offline installer builder; offline compatibility not guaranteed.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -62,6 +62,7 @@
     return versions.flatMap(v => arr(v.Installers).map(i => ({version: str(v.PackageVersion), architecture: str(i.Architecture), type: str(i.InstallerType), kind: packageType(i.InstallerType), url: safeHttps(i.InstallerUrl), sha256: /^[a-f0-9]{64}$/i.test(str(i.InstallerSha256)) ? i.InstallerSha256.toLowerCase() : null}))).filter(i => i.url);
   }
   const FE3='https://fe3.delivery.mp.microsoft.com/ClientWebService/client.asmx';
+  const FE3_SECURED='https://fe3cr.delivery.mp.microsoft.com/ClientWebService/client.asmx/secured';
   const WU='http://www.microsoft.com/SoftwareDistribution/Server/ClientWebService';
   const xmlEscape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
   function cookieEnvelope(uuid, now) {
@@ -82,7 +83,7 @@
           if(typeof r.responseText!=='string'||r.responseText.length>16*1024*1024) throw Error('Invalid or oversized metadata');
           resolve(r.responseText);
         }catch(e){reject(e);}
-      },onerror:()=>reject(Error('Network error')),ontimeout:()=>reject(Error('Request timed out')),onabort:()=>reject(Error('Request aborted'))});
+      },onerror:r=>reject(Error('Network error'+(/^[A-Z0-9_]{1,64}$/.test(r?.diagnosticCode||'')?' ('+r.diagnosticCode+')':''))),ontimeout:()=>reject(Error('Request timed out')),onabort:()=>reject(Error('Request aborted'))});
     });
   }
   async function getJSON(url){return JSON.parse(await requestText(url));}
@@ -134,7 +135,7 @@
   function soapEnvelope(action,body,uuid,now,secured=false){
     if(!['SyncUpdates','GetExtendedUpdateInfo2'].includes(action))throw Error('Invalid action');
     const template=cookieEnvelope(uuid,now);
-    const header=template.slice(0,template.indexOf('<s:Body>')).replace(WU+'/GetCookie',WU+'/'+action).replace(FE3+'</a:To>',FE3+(secured?'/secured':'')+'</a:To>');
+    const header=template.slice(0,template.indexOf('<s:Body>')).replace(WU+'/GetCookie',WU+'/'+action).replace(FE3+'</a:To>',(secured?FE3_SECURED:FE3)+'</a:To>');
     return header+'<s:Body><'+action+' xmlns="'+WU+'">'+body+'</'+action+'></s:Body></s:Envelope>';
   }
   function cookieXML(cookie){
@@ -246,7 +247,7 @@
       if(p&&/^\d+$/.test(p)&&Number(p)*1000<=now)continue;
       if(!byDigest.has(digest))byDigest.set(digest,url);
     }
-    return files.map(f=>({...f,url:f.kind==='msix'?byDigest.get(f.digest)||null:null}));
+    return files.map(f=>({...f,url:f.kind==='msix'?byDigest.get(f.digest)||byDigest.get(f.sha256)||null:null}));
   }
   async function resolveFE3(categories,market){
     if(!categories.length)return {status:'no-category',files:[],warnings:[]};
@@ -270,7 +271,7 @@
       if(groups.size>80)throw Error('Too many revisions; manual review required');
       for(const group of groups.values()){
         try{
-          const locations=parseLocations(await soap(FE3+'/secured',infoEnvelope(group[0],cookie,market,uuid(),now())));
+          const locations=parseLocations(await soap(FE3_SECURED,infoEnvelope(group[0],cookie,market,uuid(),now())));
           files.push(...matchLocations(group,locations));
         }catch(e){warnings.push('Revision '+group[0].updateId+': '+e.message);files.push(...group.map(f=>({...f,url:null})));}
       }
@@ -606,7 +607,7 @@
       const [name,v,arch,resource,publisher]=identity.split('_'),bundle=ext.endsWith('bundle');
       need(name.toLowerCase()===manifest.name.toLowerCase()&&compareVersion(v,bundle?manifest.bundleVersion:manifest.version)===0&&publisher.toLowerCase()===publisherId(manifest.publisher),'FE3/manifest identity mismatch');
       need(bundle?arch==='neutral'&&resource==='~':arch===manifest.architecture&&!resource,'Unexpected bundle/resource identity');
-      const digest=file.sha256||(file.digest?.length===64?file.digest:null);
+      const digest=file.sha256;
       need(typeof digest==='string'&&/^[a-f0-9]{64}$/.test(digest),'No SHA-256 in FE3 metadata; cannot create verified archive');
       need(Number.isSafeInteger(file.size)&&file.size>0,'Missing package size');
       need(!identities.has(identity.toLowerCase()),'Duplicate package identity');identities.add(identity.toLowerCase());
@@ -640,7 +641,7 @@
     need(new Sha256().update(b).finish()===EMBEDDED_STUB.sha256,'Native stub SHA-256 mismatch');return b;
   }
 
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED};return;}
   const ID='ms-offline-poc';
   let current=null;
   function refresh(){
@@ -652,7 +653,7 @@
     host=document.createElement('div');host.id=ID;
     host.style.cssText='position:fixed!important;bottom:24px!important;left:24px!important;z-index:2147483647!important;display:block!important';
     const shadow=host.attachShadow({mode:'open'});
-    shadow.innerHTML='<style>button,select{font:14px Arial;padding:10px;border:1px solid #aaa;border-radius:8px}button{background:#0067c0;color:white;cursor:pointer}button:disabled{opacity:.6}section{width:min(560px,85vw);max-height:65vh;overflow:auto;background:#fff;color:#111;border:1px solid #999;padding:14px;border-radius:10px;box-shadow:0 4px 24px #0004;font:14px Arial}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px monospace}a{color:#005ca8;overflow-wrap:anywhere}section[hidden]{display:none}</style><button id="toggle">בדיקת התקנה אופליין</button><section hidden><strong>Catalog POC 0.5.2</strong><p>גרסה ניסיונית – תאימות אופליין טרם אומתה.</p><label>שוק <select><option>US</option><option>IL</option></select></label> <button id="check">בדוק חבילות</button><pre></pre><div id="links"></div><div id="planPanel" hidden><hr><label>חבילה ראשית <select id="mainCandidate"></select></label><br><label>ארכיטקטורה <select id="arch"><option>x64</option><option>x86</option><option>arm64</option></select></label><br><label>גרסת Windows <input id="os" value="10.0.22621.0"></label> <button id="plan">בדוק תלויות</button><pre id="planResult"></pre><button id="save" disabled>הורד EXE ניסיוני</button> <button id="cancel" disabled>ביטול</button><pre id="downloadStatus"></pre></div></section>';
+    shadow.innerHTML='<style>button,select{font:14px Arial;padding:10px;border:1px solid #aaa;border-radius:8px}button{background:#0067c0;color:white;cursor:pointer}button:disabled{opacity:.6}section{width:min(560px,85vw);max-height:65vh;overflow:auto;background:#fff;color:#111;border:1px solid #999;padding:14px;border-radius:10px;box-shadow:0 4px 24px #0004;font:14px Arial}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px monospace}a{color:#005ca8;overflow-wrap:anywhere}section[hidden]{display:none}</style><button id="toggle">בדיקת התקנה אופליין</button><section hidden><strong>Catalog POC 0.5.3</strong><p>גרסה ניסיונית – תאימות אופליין טרם אומתה.</p><label>שוק <select><option>US</option><option>IL</option></select></label> <button id="check">בדוק חבילות</button><pre></pre><div id="links"></div><div id="planPanel" hidden><hr><label>חבילה ראשית <select id="mainCandidate"></select></label><br><label>ארכיטקטורה <select id="arch"><option>x64</option><option>x86</option><option>arm64</option></select></label><br><label>גרסת Windows <input id="os" value="10.0.22621.0"></label> <button id="plan">בדוק תלויות</button><pre id="planResult"></pre><button id="save" disabled>הורד EXE ניסיוני</button> <button id="cancel" disabled>ביטול</button><pre id="downloadStatus"></pre></div></section>';
     const section=shadow.querySelector('section'),check=shadow.querySelector('#check'),out=shadow.querySelector('pre'),links=shadow.querySelector('#links');
     shadow.querySelector('#toggle').onclick=()=>{section.hidden=!section.hidden;};
     const planPanel=shadow.querySelector('#planPanel'),planSelect=shadow.querySelector('#mainCandidate'),planButton=shadow.querySelector('#plan'),planResult=shadow.querySelector('#planResult');

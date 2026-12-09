@@ -13,8 +13,13 @@ function allowed(raw,method){
  if(u.protocol!=='https:'||u.username||u.password||u.port)return false;
  if(method==='GET'&&u.hostname==='displaycatalog.mp.microsoft.com')return /^\/v7\.0\/products\/[A-Z0-9]{12,16}$/i.test(u.pathname);
  if(method==='GET'&&u.hostname==='storeedgefd.dsx.mp.microsoft.com')return /^\/v9\.0\/(?:packageManifests|products)\/[A-Z0-9]{12,16}$/i.test(u.pathname);
- if(method==='POST'&&u.hostname==='fe3.delivery.mp.microsoft.com')return /^\/ClientWebService\/client\.asmx(?:\/secured)?$/.test(u.pathname);
+ if(method==='POST'&&u.hostname==='fe3.delivery.mp.microsoft.com')return u.pathname==='/ClientWebService/client.asmx';
+ if(method==='POST'&&u.hostname==='fe3cr.delivery.mp.microsoft.com')return u.pathname==='/ClientWebService/client.asmx/secured';
  return method==='GET'&&(u.hostname.endsWith('.delivery.mp.microsoft.com')||u.hostname.endsWith('.download.windowsupdate.com'));
+}
+function diagnosticCode(e){
+ const code=e?.cause?.code||e?.code||e?.name||'UNKNOWN';
+ return /^[A-Z0-9_]{1,64}$/.test(code)?code:code==='TimeoutError'?'TIMEOUT':'UNKNOWN';
 }
 async function transport(o){
  const method=o.method||'GET';if(!allowed(o.url,method))throw Error('Blocked request target');
@@ -38,20 +43,20 @@ async function transport(o){
  return result;
 }
 (async()=>{
- const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});
+ const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||(process.platform==='win32'?'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe':'/usr/bin/google-chrome'),headless:true,args:['--no-sandbox']});
  const report=[];
  try{
   const page=await browser.newPage();
   await page.route('http://localhost:8765/',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><title>MSO probe</title>'}));
   await page.goto('http://localhost:8765/');
-  await page.exposeFunction('msoTransport',transport);
+  await page.exposeFunction('msoTransport',async o=>{try{return await transport(o);}catch(e){const code=diagnosticCode(e);console.log(JSON.stringify({transportError:code,host:new URL(o.url).hostname,method:o.method||'GET'}));return {transportError:code};}});
   await page.evaluate(()=>{
    window.module={exports:{}};
    window.GM_xmlhttpRequest=o=>{
     let aborted=false;
     const timer=setTimeout(()=>{if(!aborted){aborted=true;o.ontimeout?.();}},o.timeout||25000);
     window.msoTransport({url:o.url,method:o.method,data:o.data,headers:o.headers,responseType:o.responseType})
-      .then(r=>{if(aborted)return;if(r.base64!==undefined){r.response=Uint8Array.from(atob(r.base64),c=>c.charCodeAt(0)).buffer;delete r.base64;}o.onload?.(r);})
+      .then(r=>{if(aborted)return;if(r.transportError){o.onerror?.({diagnosticCode:r.transportError});return;}if(r.base64!==undefined){r.response=Uint8Array.from(atob(r.base64),c=>c.charCodeAt(0)).buffer;delete r.base64;}o.onload?.(r);})
       .catch(()=>{if(!aborted)o.onerror?.();}).finally(()=>clearTimeout(timer));
     return {abort(){aborted=true;clearTimeout(timer);o.onabort?.();}};
    };
@@ -80,7 +85,7 @@ async function transport(o){
     for(const candidate of candidates.slice(0,6)){
       tries++;
       try{
-       const locations=f.parseLocations(await call(endpoint+'/secured',f.infoEnvelope(candidate,cookie,'US',uuid(),now())));
+       const locations=f.parseLocations(await call(f.FE3_SECURED,f.infoEnvelope(candidate,cookie,'US',uuid(),now())));
        const item=f.matchLocations([candidate],locations)[0];if(!item.url)continue;
        found=true;mark('url',{ok:true,tries,sha256:!!item.sha256});
        const budget={requests:30,bytes:8*1024*1024};

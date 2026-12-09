@@ -10,7 +10,11 @@ permissions:
   contents: read
 jobs:
   public-endpoints:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2022]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -20,12 +24,14 @@ jobs:
         with:
           node-version: '22'
       - name: Install pinned diagnostic browser driver
+        shell: bash
         run: npm install --prefix "$RUNNER_TEMP/mso-probe" --no-save --ignore-scripts --package-lock=false playwright-core@1.56.1
       - name: Live catalog, FE3 and bounded manifest reads
-        run: NODE_PATH="$RUNNER_TEMP/mso-probe/node_modules" node tests/live_probe.cjs
+        shell: bash
+        run: NODE_PATH="$RUNNER_TEMP/mso-probe/node_modules" node --use-system-ca tests/live_probe.cjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: live-probe-report
+          name: live-probe-report-${{ matrix.os }}
           path: live-probe-report.json
           if-no-files-found: warn

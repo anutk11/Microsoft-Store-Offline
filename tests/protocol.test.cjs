@@ -26,3 +26,15 @@ test('catalog discovery falls back without credentials',async()=>{
  assert.equal(r.source,'StoreEdge products');assert.deepEqual(r.categories,[id]);assert.equal(calls.length,2);assert.match(r.errors[0],/403/);
  await assert.rejects(f.discoverCatalog('9WZDNCRFJ3PT','US',async()=>{throw Error('HTTP 403');}),/StoreEdge products/);
 });
+
+test('secured SOAP action uses FE3CR endpoint',()=>{
+ const id='12345678-1234-1234-1234-123456789abc',now='2026-12-09T20:00:00Z';
+ const x=f.infoEnvelope({updateId:id,revision:'1'},{data:'cookie',expires:'2026-12-09T21:00:00Z'},'US',id,now);
+ assert.equal(f.FE3_SECURED,'https://fe3cr.delivery.mp.microsoft.com/ClientWebService/client.asmx/secured');
+ assert.ok(x.includes(f.FE3_SECURED+'</a:To>'));
+});
+test('file location may match validated additional SHA256',()=>{
+ const digest='a'.repeat(40),sha256='b'.repeat(64),url='https://tlu.dl.delivery.mp.microsoft.com/a';
+ assert.equal(f.matchLocations([{kind:'msix',digest,sha256}],[{digest:sha256,url}])[0].url,url);
+ assert.equal(f.matchLocations([{kind:'msix',digest,sha256:null}],[{digest:sha256,url}])[0].url,null);
+});
