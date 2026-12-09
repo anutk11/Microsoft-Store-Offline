@@ -51,7 +51,7 @@ struct TempStage {
         SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES),sd,FALSE};
         GUID guid{};check_hresult(CoCreateGuid(&guid));wchar_t id[40]{};
         require(StringFromGUID2(guid,id,40)>0,"GUID conversion failed");
-        const auto candidate=root+(root.back()==L'\\'?L"":L"\\")+L"MSO-"+id;
+        const auto candidate=root+(root.back()==L'\\'?L"":L"\\")+L"MSO-"+std::wstring(id+1,36);
         check_bool(CreateDirectoryW(candidate.c_str(),&sa));path=candidate;
         try{
             dir=std::make_unique<Handle>(CreateFileW(path.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
@@ -117,7 +117,7 @@ static int embedded(const std::wstring& path,bool install){
         require(lower(id.full)==lower(name),"Embedded package identity mismatch");
         require(names.insert(lower(id.full)).second,"Duplicate embedded identity");
         std::wcout<<L"Checked "<<id.full<<L"\nPublisher: "<<id.publisher<<L"\n";
-        uris.emplace_back(fileUri(file->path));files.push_back(std::move(file));
+        uris.push_back(deploymentUri(file->path));files.push_back(std::move(file));
     }
     if(!install){std::wcout<<L"EMBEDDED_PREFLIGHT_PASS (hash/identity only; not trust)\n";return 0;}
     std::wcout<<L"\nPackage metadata is supplied by the outer unsigned installer; it is not proof of publisher trust.\n"
