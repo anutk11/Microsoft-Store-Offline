@@ -1,7 +1,7 @@
 // Live diagnostics use the same userscript functions inside Chromium.
 // Node transport emulates the GM request contract; never forwards cookies or credentials.
-// No package installation or full package downloads.
-const fs=require('node:fs'),path=require('node:path');
+// No package installation. Bounded full downloads; optional real overlay preflight.
+const fs=require('node:fs'),path=require('node:path'),{spawnSync}=require('node:child_process');
 const {chromium}=require('playwright-core');
 const products=[
  ['Media Player','9WZDNCRFJ3PT','Microsoft.ZuneMusic'],
@@ -64,6 +64,74 @@ async function transport(o){
    };
   });
   await page.addScriptTag({path:path.resolve('userscript/Microsoft-Store-Offline.user.js')});
+  if(process.env.MSO_REAL_OVERLAY==='1'){
+   const stubPath=path.resolve(process.env.MSO_STUB||'build/Release/StoreOfflineInstaller.exe');
+   const output=path.resolve('build/live-calculator-overlay.exe'),stub=fs.readFileSync(stubPath);
+   const cap=384*1024*1024;
+   let fd=null,written=0,complete=false;
+   const report={target:'Calculator',status:'failed',stages:{}};
+   try{
+    await page.exposeFunction('msoWrite',data=>{
+     if(typeof data!=='string'||data.length>6*1024*1024)throw Error('Invalid bridge chunk');
+     const b=Buffer.from(data,'base64');
+     if(!b.length||b.length>4*1024*1024||written+b.length>cap)throw Error('Overlay size limit');
+     if(fd===null)fd=fs.openSync(output,'wx');
+     for(let p=0;p<b.length;)p+=fs.writeSync(fd,b,p,b.length-p);
+     written+=b.length;
+    });
+    const result=await page.evaluate(async({stub64,cap})=>{
+     const f=module.exports,out={stages:{}};
+     try{
+      const catalog=await f.discoverCatalog('9WZDNCRFHVN5','US');
+      out.stages.catalog={ok:catalog.categories.length>0,source:catalog.source};
+      const resolved=await f.resolveFE3(catalog.categories,'US');
+      out.stages.fe3={ok:resolved.files.some(x=>x.url),count:resolved.files.length,warnings:resolved.warnings.length};
+      const ranked=f.rankMainCandidates(resolved.files,'Microsoft.WindowsCalculator','x64');
+      out.stages.ranking={count:ranked.length,candidates:ranked.slice(0,5).map(x=>({version:x.version,bundle:x.bundle,architecture:x.architecture}))};
+      let selected=null;const failures=[];
+      for(const candidate of ranked.slice(0,5)){
+       try{
+        const plan=await f.planCandidates(resolved.files,candidate.index,'x64','10.0.26100.0',()=>{},true);
+        if(plan.main.manifest.name.toLowerCase()!=='microsoft.windowscalculator')throw Error('Unexpected main manifest identity');
+        if(plan.warnings.length)throw Error('Uninspected required framework candidates: '+plan.warnings.length);
+        const items=f.packagePlan(plan);
+        const size=items.reduce((n,x)=>n+x.size,0);
+        if(size>cap-8*1024*1024)throw Error('Package total exceeds integration budget');
+        selected=items;
+        out.stages.plan={ok:true,version:candidate.version,packages:items.map(x=>({identity:x.identity,size:x.size})),bytes:size};
+        break;
+       }catch(e){failures.push({version:candidate.version,error:e.message});}
+      }
+      if(!selected){out.stages.plan={ok:false,failures};return out;}
+      const sink={async write(b){
+       let binary='';
+       for(let p=0;p<b.length;p+=32768)binary+=String.fromCharCode(...b.subarray(p,p+32768));
+       await window.msoWrite(btoa(binary));
+      }};
+      const native=Uint8Array.from(atob(stub64),c=>c.charCodeAt(0));
+      await f.buildArchive(sink,native,selected,f.downloadChunks);
+      out.stages.archive={ok:true};return out;
+     }catch(e){out.error=e.message;return out;}
+    },{stub64:stub.toString('base64'),cap});
+    report.stages=result.stages;if(result.error)report.error=result.error;
+    if(fd!==null){fs.closeSync(fd);fd=null;}
+    if(result.stages.archive?.ok){
+     const native=spawnSync(stubPath,['--embedded-check',output],{encoding:'utf8',timeout:180000,maxBuffer:1024*1024,windowsHide:true});
+     report.stages.native={ok:native.status===0&&native.stdout.includes('EMBEDDED_PREFLIGHT_PASS'),exitCode:native.status};
+     if(!report.stages.native.ok)report.stages.native.error=(native.stderr||native.error?.code||'Native preflight failed').slice(0,1000);
+     complete=report.stages.native.ok;
+    }
+   }finally{
+    if(fd!==null)fs.closeSync(fd);
+    if(written&&fs.existsSync(output))fs.unlinkSync(output);
+    report.status=complete?'passed':'failed';
+    report.writtenBytes=written;
+    fs.writeFileSync('live-overlay-report.json',JSON.stringify(report,null,2));
+    console.log(JSON.stringify(report));
+   }
+   if(!complete)process.exitCode=1;
+   return;
+  }
   for(const [label,id,expected] of products){
    const result=await page.evaluate(async({label,id,expected})=>{
     const f=module.exports,out={label,id,stages:{}};
@@ -113,5 +181,5 @@ async function transport(o){
   }
  }finally{await browser.close();}
  fs.writeFileSync('live-probe-report.json',JSON.stringify(report,null,2));
- if(!report.every(r=>r.stages.manifest?.ok))process.exitCode=1;
+ if(!report.every(r=>r.stages.manifest?.ok&&(r.stages.fullHash?.ok||r.stages.fullHash?.skipped)))process.exitCode=1;
 })().catch(e=>{console.error('Live probe infrastructure error:',e.message);process.exitCode=2;});

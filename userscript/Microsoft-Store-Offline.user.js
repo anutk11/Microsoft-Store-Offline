@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Store Offline - FE3 POC
 // @namespace    ms-store-offline
-// @version      0.5.5
+// @version      0.5.6
 // @description  Experimental offline installer builder; offline compatibility not guaranteed.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -551,6 +551,22 @@
       for(const r of this.records)need(r.seen===r.length&&r.hash.finish()===r.sha256,'Downloaded bytes differ from inspected manifest ranges');
     }
   }
+  // Use authenticated FE3 identity hints only for ranking. Manifest and complete
+  // package validation remain mandatory; never infer a missing identity.
+  function rankMainCandidates(files,expectedName,arch){
+    need(/^[A-Za-z0-9.-]{3,50}$/.test(expectedName)&&['x64','x86','arm64'].includes(arch),'Invalid main selection target');
+    const result=[];
+    for(const [index,file] of files.entries()){
+      if(file.kind!=='msix'||!file.url||!file.sha256||!validFullName(file.identifier))continue;
+      const [name,v,a,r]=file.identifier.split('_');
+      if(name.toLowerCase()!==expectedName.toLowerCase())continue;
+      const bundle=file.name.toLowerCase().endsWith('bundle');
+      if(bundle?(a!=='neutral'||r!=='~'):(!!r||![arch,'neutral'].includes(a)))continue;
+      try{version(v);}catch{continue;}
+      result.push({index,version:v,bundle,architecture:a});
+    }
+    return result.sort((a,b)=>compareVersion(b.version,a.version)||Number(b.bundle)-Number(a.bundle)||Number(b.architecture===arch)-Number(a.architecture===arch)||a.index-b.index);
+  }
   async function planCandidates(files,mainIndex,arch,os,notify=()=>{},allowHttp=false){
     need(Number.isInteger(mainIndex)&&files[mainIndex]?.kind==='msix','Select a main candidate');
     version(os);need(['x64','x86','arm64'].includes(arch),'Invalid architecture');
@@ -725,7 +741,7 @@
     need(new Sha256().update(b).finish()===EMBEDDED_STUB.sha256,'Native stub SHA-256 mismatch');return b;
   }
 
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates};return;}
   const ID='ms-offline-poc';
   let current=null;
   function refresh(){
@@ -737,7 +753,7 @@
     host=document.createElement('div');host.id=ID;
     host.style.cssText='position:fixed!important;bottom:24px!important;left:24px!important;z-index:2147483647!important;display:block!important';
     const shadow=host.attachShadow({mode:'open'});
-    shadow.innerHTML='<style>button,select{font:14px Arial;padding:10px;border:1px solid #aaa;border-radius:8px}button{background:#0067c0;color:white;cursor:pointer}button:disabled{opacity:.6}section{width:min(560px,85vw);max-height:65vh;overflow:auto;background:#fff;color:#111;border:1px solid #999;padding:14px;border-radius:10px;box-shadow:0 4px 24px #0004;font:14px Arial}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px monospace}a{color:#005ca8;overflow-wrap:anywhere}section[hidden]{display:none}</style><button id="toggle">בדיקת התקנה אופליין</button><section hidden><strong>Catalog POC 0.5.5</strong><p>גרסה ניסיונית – תאימות אופליין טרם אומתה.</p><label>שוק <select><option>US</option><option>IL</option></select></label> <button id="check">בדוק חבילות</button><pre></pre><div id="links"></div><div id="planPanel" hidden><hr><label>חבילה ראשית <select id="mainCandidate"></select></label><br><label>ארכיטקטורה <select id="arch"><option>x64</option><option>x86</option><option>arm64</option></select></label><br><label>גרסת Windows <input id="os" value="10.0.22621.0"></label> <button id="plan">בדוק תלויות</button><p><label><input type="checkbox" id="allowHttp"> אפשר הורדת תוכן HTTP מקורית ממיקרוסופט (ניסיוני; התעבורה אינה מוצפנת, אימות SHA-256 חובה)</label></p><pre id="planResult"></pre><button id="save" disabled>הורד EXE ניסיוני</button> <button id="cancel" disabled>ביטול</button><pre id="downloadStatus"></pre></div></section>';
+    shadow.innerHTML='<style>button,select{font:14px Arial;padding:10px;border:1px solid #aaa;border-radius:8px}button{background:#0067c0;color:white;cursor:pointer}button:disabled{opacity:.6}section{width:min(560px,85vw);max-height:65vh;overflow:auto;background:#fff;color:#111;border:1px solid #999;padding:14px;border-radius:10px;box-shadow:0 4px 24px #0004;font:14px Arial}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px monospace}a{color:#005ca8;overflow-wrap:anywhere}section[hidden]{display:none}</style><button id="toggle">בדיקת התקנה אופליין</button><section hidden><strong>Catalog POC 0.5.6</strong><p>גרסה ניסיונית – תאימות אופליין טרם אומתה.</p><label>שוק <select><option>US</option><option>IL</option></select></label> <button id="check">בדוק חבילות</button><pre></pre><div id="links"></div><div id="planPanel" hidden><hr><label>חבילה ראשית <select id="mainCandidate"></select></label><br><label>ארכיטקטורה <select id="arch"><option>x64</option><option>x86</option><option>arm64</option></select></label><br><label>גרסת Windows <input id="os" value="10.0.22621.0"></label> <button id="plan">בדוק תלויות</button><p><label><input type="checkbox" id="allowHttp"> אפשר הורדת תוכן HTTP מקורית ממיקרוסופט (ניסיוני; התעבורה אינה מוצפנת, אימות SHA-256 חובה)</label></p><pre id="planResult"></pre><button id="save" disabled>הורד EXE ניסיוני</button> <button id="cancel" disabled>ביטול</button><pre id="downloadStatus"></pre></div></section>';
     const section=shadow.querySelector('section'),check=shadow.querySelector('#check'),out=shadow.querySelector('pre'),links=shadow.querySelector('#links');
     shadow.querySelector('#toggle').onclick=()=>{section.hidden=!section.hidden;};
     const planPanel=shadow.querySelector('#planPanel'),planSelect=shadow.querySelector('#mainCandidate'),planButton=shadow.querySelector('#plan'),planResult=shadow.querySelector('#planResult');
@@ -765,7 +781,9 @@
     planButton.onclick=async()=>{
       invalidate();planButton.disabled=true;check.disabled=true;planResult.textContent='Reading package manifests…';
       try{
-        const plan=await planCandidates(candidates,Number(planSelect.value),shadow.querySelector('#arch').value,shadow.querySelector('#os').value,msg=>{planResult.textContent=msg;},shadow.querySelector('#allowHttp').checked);
+        const selection={index:Number(planSelect.value),arch:shadow.querySelector('#arch').value,os:shadow.querySelector('#os').value,http:shadow.querySelector('#allowHttp').checked};
+        const plan=await planCandidates(candidates,selection.index,selection.arch,selection.os,msg=>{planResult.textContent=msg;},selection.http);
+        need(host.isConnected&&productId(location.href)===id&&selection.index===Number(planSelect.value)&&selection.arch===shadow.querySelector('#arch').value&&selection.os===shadow.querySelector('#os').value&&selection.http===shadow.querySelector('#allowHttp').checked,'Selection changed during inspection; repeat the check');
         planResult.textContent=JSON.stringify(plan,null,2);
         try{need(shadow.querySelector('#arch').value==='x64','Native stub supports x64 only');need(!plan.warnings.length,'Uninspected candidates; review before packaging');nativeStub();ready=packagePlan(plan);save.disabled=false;downloadStatus.textContent='Ready to save experimental EXE; Windows licensing/compatibility not verified.';}catch(e){downloadStatus.textContent='EXE unavailable: '+e.message;}
       }catch(e){planResult.textContent='Cannot establish dependency plan: '+e.message;}

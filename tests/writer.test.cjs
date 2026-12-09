@@ -37,3 +37,11 @@ test('export refuses metadata tampering even if full package hash is correct',as
  const data=Buffer.from('abc'),item={file:'main.msix',size:3,sha256:hash(data),identity:'Example.App_1.0.0.0_x64__0000000000000',ranges:[{offset:1,length:1,sha256:hash(Buffer.from('x'))}]};
  await assert.rejects(buildArchive({write:async()=>{}},Buffer.from('MZ'),[item],()=>[data]),/differ from inspected/);
 });
+
+test('rank actual main candidates by version and architecture, exclude resource and unsigned metadata',()=>{
+ const {rankMainCandidates}=require('../userscript/Microsoft-Store-Offline.user.js');
+ const base={name:'app.msix',kind:'msix',url:'https://tlu.dl.delivery.mp.microsoft.com/a',sha256:'a'.repeat(64)};
+ const row=(v,a='x64',r='',extra={})=>({...base,identifier:'Example.App_'+v+'_'+a+'_'+r+'_0000000000000',...extra});
+ const list=[row('1.0.0.0'),row('2.0.0.0','x86'),row('3.0.0.0','neutral','~',{name:'app.msixbundle'}),row('3.0.0.0'),row('4.0.0.0','neutral','en-us'),row('5.0.0.0','x64','',{sha256:null})];
+ assert.deepEqual(rankMainCandidates(list,'Example.App','x64').map(x=>x.index),[2,3,0]);
+});

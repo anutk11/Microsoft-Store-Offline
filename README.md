@@ -1,6 +1,6 @@
 # Microsoft Store Offline
 
-**0.5.5 — FE3 resolver plus native local-package installer POC; not yet a single-file browser-generated installer.**
+**0.5.6 — FE3 resolver plus native local-package installer POC; not yet a single-file browser-generated installer.**
 
 Goal: one Tampermonkey script producing a single offline installer for compatible Windows Store apps, without a private server or helper program.
 
@@ -43,3 +43,6 @@ Live run 48414630774 reached FE3 over verified TLS on Windows, but GetCookie ret
 
 ## Public payload transport experiment
 0.5.4 live Windows CI resolved catalog, FE3 cookie, revisions, SHA-256 and URLs for all three test products. The attempted HTTPS upgrade of the original CDN URLs failed hostname validation. Version 0.5.5 introduces an explicit opt-in for exact original HTTP payload URLs, only with authenticated FE3 SHA-256 metadata. HTTP does not authenticate the transport or protect confidentiality. All selected package bytes must match SHA-256 and every inspected range must match the final bytes; otherwise the file writer aborts. Catalog and SOAP remain HTTPS. Windows signature/license checks remain in force. The live diagnostic uses this public payload mode, with a 32 MiB full-hash cap; actual Tampermonkey mixed-content behavior and offline deployment remain unverified.
+
+## Live end-to-end preflight
+Windows live run 48421778606 verified the complete SHA-256 of Media Player (12,417,253 bytes) and Calculator (16,316,867 bytes); Paint manifest passed but full hash was skipped by the 32 MiB diagnostic limit. Linux still fails FE3 certificate validation. New real-overlay job ranks x64 Calculator candidates, resolves dependencies, writes a temporary actual EXE through the browser writer, and invokes native --embedded-check. It publishes only a diagnostic report, not Microsoft package binaries. No deployment. The new job is a test under development, not an established success.
