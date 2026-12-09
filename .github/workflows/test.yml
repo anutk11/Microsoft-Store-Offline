@@ -22,3 +22,8 @@ jobs:
           google-chrome --headless --no-sandbox --disable-gpu --virtual-time-budget=10000 --dump-dom "file://$PWD/tests/dependencies.html" > /tmp/dependency-browser.html
           cat /tmp/dependency-browser.html
           grep -q '<body>DEPENDENCY_FIXTURES_PASS</body>' /tmp/dependency-browser.html
+      - name: Cross-realm GM callback browser regression
+        run: |
+          google-chrome --headless --no-sandbox --disable-gpu --virtual-time-budget=10000 --dump-dom "file://$PWD/tests/range_browser.html" > /tmp/range-browser.html
+          cat /tmp/range-browser.html
+          grep -q '<body>RANGE_BROWSER_PASS</body>' /tmp/range-browser.html
