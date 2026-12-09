@@ -1,0 +1,22 @@
+const test=require('node:test'),assert=require('node:assert/strict'),crypto=require('node:crypto');
+const {Sha256,ZipWriter,publisherId,packagePlan,buildArchive}=require('../userscript/Microsoft-Store-Offline.user.js');
+const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
+test('incremental SHA-256 agrees with Node across block boundaries',()=>{
+ for(const size of [0,1,55,56,63,64,65,127,128,129,1024,100001]){
+  const b=crypto.randomBytes(size),h=new Sha256();for(let i=0;i<b.length;i+=17)h.update(b.subarray(i,i+17));assert.equal(h.finish(),hash(b));
+ }
+});
+test('publisher ID known Microsoft example',()=>{assert.equal(publisherId('CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US'),'8wekyb3d8bbwe');});
+test('wrong digest poisons writer',async()=>{const z=new ZipWriter({write:async()=>{}});await assert.rejects(z.add('main.msix',3,[Buffer.from('abc')],'0'.repeat(64)),/SHA-256/);await assert.rejects(z.finish());});
+test('package plan rejects missing SHA256 and mismatched publisher',()=>{
+ const manifest={name:'Example.App',publisher:'CN=Test',version:'1.0.0.0',architecture:'x64'};
+ const file={name:'app.msix',kind:'msix',size:3,url:'https://tlu.dl.delivery.mp.microsoft.com/a',identifier:'Example.App_1.0.0.0_x64__'+publisherId(manifest.publisher),digest:'a'.repeat(40)};
+ const p={status:'manifest-plan-unverified',main:{file,manifest},dependencies:[]};
+ assert.throws(()=>packagePlan(p),/No SHA-256/);file.sha256='b'.repeat(64);assert.equal(packagePlan(p)[0].sha256,file.sha256);file.identifier=file.identifier.replace(/[^_]+$/,'0000000000000');assert.throws(()=>packagePlan(p),/identity mismatch/);
+});
+test('bundle identity uses neutral tilde resource marker',()=>{
+ const manifest={name:'Example.App',publisher:'CN=Test',version:'1.0.0.0',bundleVersion:'2.0.0.0',architecture:'x64'};
+ const file={name:'app.msixbundle',kind:'msix',size:3,url:'https://tlu.dl.delivery.mp.microsoft.com/a',identifier:'Example.App_2.0.0.0_neutral_~_'+publisherId(manifest.publisher),digest:'a'.repeat(64)};
+ assert.equal(packagePlan({status:'manifest-plan-unverified',main:{file,manifest},dependencies:[]})[0].file,'main.msixbundle');
+});
+test('archive footer and cancellation',async()=>{const chunks=[],sink={write:async b=>chunks.push(Buffer.from(b))};const data=Buffer.from('abc'),item={file:'main.msix',size:3,sha256:hash(data),identity:'Example.App_1.0.0.0_x64__0000000000000'};await buildArchive(sink,Buffer.from('MZ'),[item],()=>[data]);const b=Buffer.concat(chunks);assert.equal(b.subarray(-24,-16).toString(),'MSOZIP01');assert.equal(b.readBigUInt64LE(b.length-16),2n);assert.equal(b.readBigUInt64LE(b.length-8),BigInt(b.length-2));await assert.rejects(buildArchive(sink,Buffer.from('MZ'),[item],()=>[data],()=>{},()=>true),/cancelled/);});

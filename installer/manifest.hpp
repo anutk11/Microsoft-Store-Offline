@@ -8,11 +8,11 @@ struct Item {std::string file,sha256,identity;};
 class Parser {
     const std::string& s;size_t p=0;
     void lit(const std::string& x){msozip::ok(s.compare(p,x.size(),x)==0,"Invalid canonical manifest");p+=x.size();}
-    std::string field(size_t max){
+    std::string field(size_t max,bool allowTilde=false){
         const auto start=p;
         while(p<s.size()&&s[p]!='"'){
             const char c=s[p++];
-            msozip::ok((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='.'||c=='-'||c=='_',"Invalid manifest character");
+            msozip::ok((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='.'||c=='-'||c=='_'||(allowTilde&&c=='~'),"Invalid manifest character");
             msozip::ok(p-start<=max,"Manifest field too long");
         }
         msozip::ok(p>start&&p<s.size(),"Empty or unterminated manifest field");
@@ -28,7 +28,7 @@ public:
             msozip::ok(items.size()<128,"Too many manifest files");
             lit("{\"file\":\"");auto file=field(64);
             lit(",\"sha256\":\"");auto hash=field(64);
-            lit(",\"identity\":\"");auto identity=field(255);lit("}");
+            lit(",\"identity\":\"");auto identity=field(255,true);lit("}");
             msozip::ok(msozip::safeName(file)&&file!="manifest.json","Invalid manifest filename");
             msozip::ok(hash.size()==64&&std::all_of(hash.begin(),hash.end(),[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f');}),"Invalid SHA-256 in manifest");
             msozip::ok((items.empty()&&file.rfind("main.",0)==0)||(!items.empty()&&file.rfind("dep-",0)==0),"Main must be first, then dependencies");

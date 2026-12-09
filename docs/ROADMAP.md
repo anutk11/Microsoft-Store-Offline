@@ -28,3 +28,6 @@ Added strict canonical JSON manifest, exact file coverage, bounded CRC/SHA-256 c
 
 ## 0.4.0 dependency POC
 Added bounded ZIP32/ZIP64 central-directory range reader, manifest CRC/inflate caps, nested stored bundle inspection, target family/architecture checks, bounded recursive framework solver and UI selection. Candidate list limited to 24, network metadata budget 32 MiB/220 requests, central directory limit 4 MiB and manifest limit 1 MiB. No full-download fallback, language/resource provisioning, optional bundle support, publisher canonicalization, authenticating full package hashes or automatic product-to-main binding yet. FE3 target profile remains x64. Live Store API and offline deployment remain open. Next gate: browser ZIP64 writer and trusted digest/identity binding.
+
+## 0.5.0 browser builder POC
+Added bounded range-to-disk streaming (not GM responseType stream), incremental SHA-256, strict ZIP64 writer, publisher-ID binding, x64-only export and CI embedding of the native stub. Build artifact is the standalone userscript. Export requires a SHA-256 from FE3 metadata and refuses ambiguous/failed manifest inspections. No server-side code or helper. Live API compatibility, genuine offline deployment, language/resource selection, signature of outer EXE and browser save-picker integration remain to be verified.

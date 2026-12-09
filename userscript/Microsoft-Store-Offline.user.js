@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Microsoft Store Offline - FE3 POC
 // @namespace    ms-store-offline
-// @version      0.4.0
-// @description  Inspect Microsoft Store package metadata; offline EXE generation is not implemented yet.
+// @version      0.5.0
+// @description  Experimental offline installer builder; offline compatibility not guaranteed.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
 // @grant        GM_xmlhttpRequest
@@ -172,7 +172,9 @@
           const identifier=f.getAttribute('InstallerSpecificIdentifier')||packageIdentity;
           const architecture=identifier.match(/_(x64|x86|arm64|arm|neutral)_/i)?.[1]?.toLowerCase()||'unknown';
           const bytes=Number(f.getAttribute('Size'));
-          files.push({updateId,revision,name,identifier,packageIdentity,architecture,kind,digest,size:Number.isSafeInteger(bytes)&&bytes>0?bytes:null});
+          const extraHashes=nodes(f,'AdditionalDigest').filter(n=>/sha-?256/i.test(n.getAttribute('Algorithm')||'')).map(n=>digestKey(n.textContent.trim())).filter(x=>x?.length===64);
+          const sha256=digest.length===64?digest:extraHashes.length===1?extraHashes[0]:null;
+          files.push({updateId,revision,name,identifier,packageIdentity,architecture,kind,digest,sha256,size:Number.isSafeInteger(bytes)&&bytes>0?bytes:null});
         }
       }catch{warnings.push('Unparseable revision '+id);}
     }
@@ -461,7 +463,139 @@
       offlineStatus:'unverified',note:'Required manifest frameworks only. Optional/resource/language/external content and licensing not proven. Candidate set may be incomplete.'};
   }
 
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies};return;}
+
+  // Build pipeline replaces this constant with the compiled, audited native stub.
+  const EMBEDDED_STUB = null; // @build-stub
+  const shaK=Uint32Array.from([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
+  const rotr=(x,n)=>(x>>>n)|(x<<(32-n));
+  class Sha256{
+    constructor(){this.h=Uint32Array.from([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);this.buf=new Uint8Array(64);this.used=0;this.bytes=0n;this.w=new Uint32Array(64);this.finished=false;}
+    block(b,off){
+      const w=this.w,d=new DataView(b.buffer,b.byteOffset+off,64);
+      for(let i=0;i<16;i++)w[i]=d.getUint32(i*4);
+      for(let i=16;i<64;i++){const a=w[i-15],z=w[i-2];w[i]=(w[i-16]+(rotr(a,7)^rotr(a,18)^(a>>>3))+w[i-7]+(rotr(z,17)^rotr(z,19)^(z>>>10)))>>>0;}
+      let [a,c,e,g,j,k,l,m]=this.h;
+      for(let i=0;i<64;i++){
+        const t1=(m+(rotr(j,6)^rotr(j,11)^rotr(j,25))+((j&k)^(~j&l))+shaK[i]+w[i])>>>0;
+        const t2=((rotr(a,2)^rotr(a,13)^rotr(a,22))+((a&c)^(a&e)^(c&e)))>>>0;
+        m=l;l=k;k=j;j=(g+t1)>>>0;g=e;e=c;c=a;a=(t1+t2)>>>0;
+      }
+      const v=[a,c,e,g,j,k,l,m];for(let i=0;i<8;i++)this.h[i]=(this.h[i]+v[i])>>>0;
+    }
+    update(b){
+      need(!this.finished&&b instanceof Uint8Array,'Invalid hash update');this.bytes+=BigInt(b.length);
+      let p=0;
+      if(this.used){const n=Math.min(64-this.used,b.length);this.buf.set(b.subarray(0,n),this.used);this.used+=n;p+=n;if(this.used===64){this.block(this.buf,0);this.used=0;}}
+      while(p+64<=b.length){this.block(b,p);p+=64;}
+      if(p<b.length){this.buf.set(b.subarray(p),0);this.used=b.length-p;}return this;
+    }
+    finish(){
+      need(!this.finished,'Hash already finished');const bits=this.bytes*8n;need(bits<2n**64n,'Hash length overflow');
+      const pad=new Uint8Array(this.used<56?64-this.used:128-this.used);pad[0]=128;new DataView(pad.buffer).setBigUint64(pad.length-8,bits);this.update(pad);this.finished=true;
+      return Array.from(this.h,x=>x.toString(16).padStart(8,'0')).join('');
+    }
+  }
+  const enc=new TextEncoder();
+  function record(n,fill){const b=new Uint8Array(n);fill(new DataView(b.buffer),b);return b;}
+  function crcUpdate(c,b){for(const x of b)c=(c>>>8)^zipCrcTable[(c^x)&255];return c>>>0;}
+  function validArchiveName(n){return n==='manifest.json'||/^(?:main|dep-\d{3})\.(?:appx|msix|appxbundle|msixbundle)$/.test(n);}
+  function validFullName(n){return typeof n==='string'&&/^[A-Za-z0-9.-]{3,50}_\d{1,5}(?:\.\d{1,5}){3}_(?:x64|x86|arm64|arm|neutral)_(?:[A-Za-z0-9.-]*|~)_[a-z0-9]{13}$/i.test(n);}
+  class ZipWriter{
+    constructor(sink,prefixLength=0){need(Number.isSafeInteger(prefixLength)&&prefixLength>=0,'Invalid prefix size');this.sink=sink;this.base=BigInt(prefixLength);this.pos=0n;this.entries=[];this.names=new Set();this.done=false;this.failed=false;}
+    async write(b){await this.sink.write(b);this.pos+=BigInt(b.length);}
+    async add(name,size,source,expected){
+      need(!this.done&&!this.failed&&this.entries.length<129&&validArchiveName(name)&&!this.names.has(name),'Invalid or duplicate archive entry');
+      need(Number.isSafeInteger(size)&&size>0&&/^[a-f0-9]{64}$/.test(expected),'Invalid entry size or SHA-256');
+      this.failed=true;const n=enc.encode(name),local=this.pos,z=BigInt(size);
+      const header=record(30+n.length+20,(d,b)=>{
+        d.setUint32(0,0x04034b50,true);d.setUint16(4,45,true);d.setUint16(6,0x808,true);
+        d.setUint32(18,0xffffffff,true);d.setUint32(22,0xffffffff,true);d.setUint16(26,n.length,true);d.setUint16(28,20,true);b.set(n,30);
+        let p=30+n.length;d.setUint16(p,1,true);d.setUint16(p+2,16,true);d.setBigUint64(p+4,z,true);d.setBigUint64(p+12,z,true);
+      });
+      await this.write(header);
+      let received=0,crc=0xffffffff;const sha=new Sha256();
+      for await(const b of source){
+        need(b instanceof Uint8Array&&b.length>0&&b.length<=zipLimit&&b.length<=size-received,'Invalid download chunk size');
+        received+=b.length;sha.update(b);crc=crcUpdate(crc,b);await this.write(b);
+      }
+      need(received===size,'Download size mismatch');need(sha.finish()===expected,'Download SHA-256 mismatch');
+      crc=(crc^0xffffffff)>>>0;
+      await this.write(record(24,d=>{d.setUint32(0,0x08074b50,true);d.setUint32(4,crc,true);d.setBigUint64(8,z,true);d.setBigUint64(16,z,true);}));
+      this.entries.push({n,local,z,crc});this.names.add(name);this.failed=false;
+    }
+    async finish(){
+      need(!this.done&&!this.failed&&this.names.has('manifest.json')&&[...this.names].filter(n=>n.startsWith('main.')).length===1,'Invalid archive contents');
+      this.done=true;const cd=this.pos;
+      for(const {n,local,z,crc} of this.entries){
+        await this.write(record(46+n.length+28,(d,b)=>{
+          d.setUint32(0,0x02014b50,true);d.setUint16(4,45,true);d.setUint16(6,45,true);d.setUint16(8,0x808,true);d.setUint32(16,crc,true);
+          d.setUint32(20,0xffffffff,true);d.setUint32(24,0xffffffff,true);d.setUint16(28,n.length,true);d.setUint16(30,28,true);d.setUint32(42,0xffffffff,true);b.set(n,46);
+          const p=46+n.length;d.setUint16(p,1,true);d.setUint16(p+2,24,true);d.setBigUint64(p+4,z,true);d.setBigUint64(p+12,z,true);d.setBigUint64(p+20,local,true);
+        }));
+      }
+      const cdSize=this.pos-cd,e64=this.pos,count=BigInt(this.entries.length);
+      await this.write(record(56,d=>{d.setUint32(0,0x06064b50,true);d.setBigUint64(4,44n,true);d.setUint16(12,45,true);d.setUint16(14,45,true);d.setBigUint64(24,count,true);d.setBigUint64(32,count,true);d.setBigUint64(40,cdSize,true);d.setBigUint64(48,cd,true);}));
+      await this.write(record(20,d=>{d.setUint32(0,0x07064b50,true);d.setBigUint64(8,e64,true);d.setUint32(16,1,true);}));
+      const length=this.pos+46n;
+      await this.write(record(46,(d,b)=>{d.setUint32(0,0x06054b50,true);d.setUint16(8,0xffff,true);d.setUint16(10,0xffff,true);d.setUint32(12,0xffffffff,true);d.setUint32(16,0xffffffff,true);d.setUint16(20,24,true);b.set(enc.encode('MSOZIP01'),22);d.setBigUint64(30,this.base,true);d.setBigUint64(38,length,true);}));
+      return this.pos;
+    }
+  }
+  function publisherId(publisher){
+    // Windows publisher ID: first 64 SHA-256 bits of UTF-16LE, encoded with Windows base32.
+    const b=new Uint8Array(publisher.length*2),d=new DataView(b.buffer);
+    for(let i=0;i<publisher.length;i++)d.setUint16(i*2,publisher.charCodeAt(i),true);
+    const hex=new Sha256().update(b).finish().slice(0,16);
+    let value=BigInt('0x'+hex)<<1n,out='';const alphabet='0123456789abcdefghjkmnpqrstvwxyz';
+    for(let i=12;i>=0;i--)out+=alphabet[Number((value>>BigInt(i*5))&31n)];
+    return out;
+  }
+  function packagePlan(plan){
+    need(plan?.status==='manifest-plan-unverified','Missing dependency plan');
+    const chosen=[plan.main,...plan.dependencies],identities=new Set();
+    need(chosen.length<=128,'Too many packages');
+    return chosen.map(({file,manifest},i)=>{
+      const ext=file.name.split('.').pop().toLowerCase(),identity=file.identifier;
+      need(['appx','msix','appxbundle','msixbundle'].includes(ext)&&file.kind==='msix'&&safeCdn(file.url),'Unsupported package candidate');
+      need(validFullName(identity),'Missing exact FE3 package full name');
+      const [name,v,arch,resource,publisher]=identity.split('_'),bundle=ext.endsWith('bundle');
+      need(name.toLowerCase()===manifest.name.toLowerCase()&&compareVersion(v,bundle?manifest.bundleVersion:manifest.version)===0&&publisher.toLowerCase()===publisherId(manifest.publisher),'FE3/manifest identity mismatch');
+      need(bundle?arch==='neutral'&&resource==='~':arch===manifest.architecture&&!resource,'Unexpected bundle/resource identity');
+      const digest=file.sha256||(file.digest?.length===64?file.digest:null);
+      need(typeof digest==='string'&&/^[a-f0-9]{64}$/.test(digest),'No SHA-256 in FE3 metadata; cannot create verified archive');
+      need(Number.isSafeInteger(file.size)&&file.size>0,'Missing package size');
+      need(!identities.has(identity.toLowerCase()),'Duplicate package identity');identities.add(identity.toLowerCase());
+      return {file:(i===0?'main':'dep-'+String(i).padStart(3,'0'))+'.'+ext,sha256:digest,identity,url:file.url,size:file.size,kind:'msix'};
+    });
+  }
+  async function* downloadChunks(item,notify,cancelled){
+    const budget={requests:Math.ceil(item.size/zipLimit),bytes:item.size},source=rangeSource(item,budget);
+    for(let p=0;p<item.size;){
+      need(!cancelled(),'Download cancelled');const n=Math.min(zipLimit,item.size-p);
+      const b=await source.read(p,n);need(!cancelled(),'Download cancelled');p+=b.length;notify(p,item.size);yield b;
+    }
+  }
+  async function buildArchive(sink,stub,items,source,notify=()=>{},cancelled=()=>false){
+    need(stub instanceof Uint8Array&&stub.length>=2&&stub[0]===77&&stub[1]===90,'Invalid native stub');
+    need(items.length>0&&items.length<=128,'Invalid package plan size');
+    await sink.write(stub);
+    const zip=new ZipWriter(sink,stub.length);
+    const metadata=enc.encode(JSON.stringify({version:1,files:items.map(({file,sha256,identity})=>({file,sha256,identity}))}));
+    need(metadata.length<=manifestLimit,'Manifest too large');
+    await zip.add('manifest.json',metadata.length,[metadata],new Sha256().update(metadata).finish());
+    for(const item of items){
+      need(!cancelled(),'Download cancelled');notify('Downloading '+item.identity);
+      await zip.add(item.file,item.size,source(item,(p,n)=>notify(item.identity+' '+Math.floor(p/n*100)+'%'),cancelled),item.sha256);
+    }
+    need(!cancelled(),'Download cancelled');await zip.finish();need(!cancelled(),'Download cancelled');
+  }
+  function nativeStub(){
+    need(EMBEDDED_STUB&&typeof EMBEDDED_STUB.base64==='string','Install the CI-built userscript containing the native stub');
+    const b=Uint8Array.from(atob(EMBEDDED_STUB.base64),c=>c.charCodeAt(0));
+    need(new Sha256().update(b).finish()===EMBEDDED_STUB.sha256,'Native stub SHA-256 mismatch');return b;
+  }
+
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive};return;}
   const ID='ms-offline-poc';
   let current=null;
   function refresh(){
@@ -473,21 +607,40 @@
     host=document.createElement('div');host.id=ID;
     host.style.cssText='position:fixed!important;bottom:24px!important;left:24px!important;z-index:2147483647!important;display:block!important';
     const shadow=host.attachShadow({mode:'open'});
-    shadow.innerHTML='<style>button,select{font:14px Arial;padding:10px;border:1px solid #aaa;border-radius:8px}button{background:#0067c0;color:white;cursor:pointer}button:disabled{opacity:.6}section{width:min(560px,85vw);max-height:65vh;overflow:auto;background:#fff;color:#111;border:1px solid #999;padding:14px;border-radius:10px;box-shadow:0 4px 24px #0004;font:14px Arial}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px monospace}a{color:#005ca8;overflow-wrap:anywhere}section[hidden]{display:none}</style><button id="toggle">בדיקת התקנה אופליין</button><section hidden><strong>Catalog POC 0.4.0</strong><p>בדיקת מידע בלבד – לא נוצר EXE.</p><label>שוק <select><option>US</option><option>IL</option></select></label> <button id="check">בדוק חבילות</button><pre></pre><div id="links"></div><div id="planPanel" hidden><hr><label>חבילה ראשית <select id="mainCandidate"></select></label><br><label>ארכיטקטורה <select id="arch"><option>x64</option><option>x86</option><option>arm64</option></select></label><br><label>גרסת Windows <input id="os" value="10.0.22621.0"></label> <button id="plan">בדוק תלויות</button><pre id="planResult"></pre></div></section>';
+    shadow.innerHTML='<style>button,select{font:14px Arial;padding:10px;border:1px solid #aaa;border-radius:8px}button{background:#0067c0;color:white;cursor:pointer}button:disabled{opacity:.6}section{width:min(560px,85vw);max-height:65vh;overflow:auto;background:#fff;color:#111;border:1px solid #999;padding:14px;border-radius:10px;box-shadow:0 4px 24px #0004;font:14px Arial}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px monospace}a{color:#005ca8;overflow-wrap:anywhere}section[hidden]{display:none}</style><button id="toggle">בדיקת התקנה אופליין</button><section hidden><strong>Catalog POC 0.5.0</strong><p>גרסה ניסיונית – תאימות אופליין טרם אומתה.</p><label>שוק <select><option>US</option><option>IL</option></select></label> <button id="check">בדוק חבילות</button><pre></pre><div id="links"></div><div id="planPanel" hidden><hr><label>חבילה ראשית <select id="mainCandidate"></select></label><br><label>ארכיטקטורה <select id="arch"><option>x64</option><option>x86</option><option>arm64</option></select></label><br><label>גרסת Windows <input id="os" value="10.0.22621.0"></label> <button id="plan">בדוק תלויות</button><pre id="planResult"></pre><button id="save" disabled>הורד EXE ניסיוני</button> <button id="cancel" disabled>ביטול</button><pre id="downloadStatus"></pre></div></section>';
     const section=shadow.querySelector('section'),check=shadow.querySelector('#check'),out=shadow.querySelector('pre'),links=shadow.querySelector('#links');
     shadow.querySelector('#toggle').onclick=()=>{section.hidden=!section.hidden;};
     const planPanel=shadow.querySelector('#planPanel'),planSelect=shadow.querySelector('#mainCandidate'),planButton=shadow.querySelector('#plan'),planResult=shadow.querySelector('#planResult');
-    let candidates=[];
+    const save=shadow.querySelector('#save'),cancel=shadow.querySelector('#cancel'),downloadStatus=shadow.querySelector('#downloadStatus');
+    let candidates=[],ready=null,cancelled=false;
+    const invalidate=()=>{ready=null;save.disabled=true;};
+    for(const el of [planSelect,shadow.querySelector('#arch'),shadow.querySelector('#os')])el.addEventListener('change',invalidate);
+    cancel.onclick=()=>{cancelled=true;downloadStatus.textContent='Cancelling after current request…';};
+    save.onclick=async()=>{
+      if(!ready)return;
+      const selected=ready,stub=nativeStub();
+      save.disabled=true;check.disabled=true;planButton.disabled=true;cancel.disabled=false;cancelled=false;
+      let sink;
+      try{
+        need(typeof window.showSaveFilePicker==='function','Chrome/Edge save picker required');
+        const handle=await window.showSaveFilePicker({suggestedName:'OfflineSetup-'+id+'-x64.exe',types:[{description:'Windows installer',accept:{'application/octet-stream':['.exe']}}]});
+        sink=await handle.createWritable();
+        await buildArchive(sink,stub,selected,downloadChunks,msg=>{downloadStatus.textContent=msg;},()=>cancelled||!host.isConnected||productId(location.href)!==id);
+        await sink.close();sink=null;downloadStatus.textContent='EXE saved. Offline compatibility and license not proven; Windows enforces trust.';
+      }catch(e){if(sink)await sink.abort().catch(()=>{});downloadStatus.textContent='Not saved: '+e.message;}
+      finally{cancel.disabled=true;check.disabled=false;planButton.disabled=false;save.disabled=ready!==selected;}
+    };
     planButton.onclick=async()=>{
-      planButton.disabled=true;check.disabled=true;planResult.textContent='Reading package manifests…';
+      invalidate();planButton.disabled=true;check.disabled=true;planResult.textContent='Reading package manifests…';
       try{
         const plan=await planCandidates(candidates,Number(planSelect.value),shadow.querySelector('#arch').value,shadow.querySelector('#os').value,msg=>{planResult.textContent=msg;});
         planResult.textContent=JSON.stringify(plan,null,2);
+        try{need(shadow.querySelector('#arch').value==='x64','Native stub supports x64 only');need(!plan.warnings.length,'Uninspected candidates; review before packaging');nativeStub();ready=packagePlan(plan);save.disabled=false;downloadStatus.textContent='Ready to save experimental EXE; Windows licensing/compatibility not verified.';}catch(e){downloadStatus.textContent='EXE unavailable: '+e.message;}
       }catch(e){planResult.textContent='Cannot establish dependency plan: '+e.message;}
       finally{planButton.disabled=false;check.disabled=false;}
     };
     check.onclick=async()=>{
-      check.disabled=true;out.textContent='Checking Microsoft endpoints…';links.replaceChildren();planPanel.hidden=true;planSelect.replaceChildren();planResult.textContent='';candidates=[];
+      invalidate();check.disabled=true;out.textContent='Checking Microsoft endpoints…';links.replaceChildren();planPanel.hidden=true;planSelect.replaceChildren();planResult.textContent='';candidates=[];
       try{
         const urls=endpoints(id,shadow.querySelector('select').value);
         const market=shadow.querySelector('select').value;

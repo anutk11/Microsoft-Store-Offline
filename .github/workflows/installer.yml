@@ -38,10 +38,25 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (($imports -join "`n") -match '(?i)(VCRUNTIME|MSVCP|MSVCR)[0-9_]+.*\.dll') { throw 'Dynamic VC runtime dependency' }
           (Get-FileHash build/Release/StoreOfflineInstaller.exe -Algorithm SHA256).Hash | Set-Content build/Release/StoreOfflineInstaller.sha256
+      - name: Browser writer / native reader cross-test
+        shell: pwsh
+        run: |
+          node tests/write_overlay.cjs build/Release/StoreOfflineInstaller.exe build/test-overlay.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./build/Release/StoreOfflineInstaller.exe --archive-check (Resolve-Path build/test-overlay.exe)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Embed compiled stub into standalone userscript
+        shell: pwsh
+        run: |
+          python tools/embed_stub.py userscript/Microsoft-Store-Offline.user.js build/Release/StoreOfflineInstaller.exe dist/Microsoft-Store-Offline.user.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --check dist/Microsoft-Store-Offline.user.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
           name: native-installer-x64-poc
           path: |
             build/Release/StoreOfflineInstaller.exe
             build/Release/StoreOfflineInstaller.sha256
+            dist/Microsoft-Store-Offline.user.js
           if-no-files-found: error

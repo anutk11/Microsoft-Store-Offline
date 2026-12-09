@@ -1,6 +1,6 @@
 # Microsoft Store Offline
 
-**0.4.0 — FE3 resolver plus native local-package installer POC; not yet a single-file browser-generated installer.**
+**0.5.0 — FE3 resolver plus native local-package installer POC; not yet a single-file browser-generated installer.**
 
 Goal: one Tampermonkey script producing a single offline installer for compatible Windows Store apps, without a private server or helper program.
 
@@ -28,3 +28,6 @@ The native stub can now read its own overlay, validate the canonical manifest, s
 
 ## Dependency planning
 The userscript now offers a manual main-package selection and target OS/architecture, then inspects bounded HTTP ranges of candidate MSIX files. It reads nested stored bundle members and resolves required framework dependencies by exact publisher, name, architecture, target OS and numeric version, with bounded backtracking. The plan is diagnostic only: no authenticated complete download, no browser archive writer, no offline claim. See docs/DEPENDENCIES.md.
+
+## Experimental browser EXE export
+Use the CI-built userscript artifact (not the source file) to enable export. After selecting a main package and resolving dependencies, export requires exact FE3 identity and SHA-256, x64 target, Chrome/Edge save picker and successful bounded range downloads. The writer streams 4 MiB chunks into ZIP64 Store mode with CRC and incremental SHA-256, appends the verified native stub, and aborts the writable file on errors. Offline licensing and installation remain unproven. No signature on the outer EXE. See docs/WRITER.md.
