@@ -12,3 +12,8 @@ jobs:
           node-version: '22'
       - run: node --check userscript/Microsoft-Store-Offline.user.js
       - run: node --test tests/*.test.cjs
+      - name: Browser XML fixtures
+        run: |
+          google-chrome --headless --no-sandbox --disable-gpu --dump-dom "file://$PWD/tests/browser.html" > /tmp/fe3-browser.html
+          cat /tmp/fe3-browser.html
+          grep -q '<body>BROWSER_XML_PASS</body>' /tmp/fe3-browser.html

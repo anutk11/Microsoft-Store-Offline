@@ -1,0 +1,16 @@
+<!doctype html><meta charset="utf-8"><title>FE3 XML fixtures</title><body>WAITING<script>window.module={exports:{}};</script><script src="../userscript/Microsoft-Store-Offline.user.js"></script><script>
+try {
+ const f=module.exports, id='12345678-1234-1234-1234-123456789abc',digest='ab'.repeat(32);
+ const esc=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+ const assert=(v,m)=>{if(!v)throw Error(m)};
+ const core='<UpdateIdentity UpdateID="'+id+'" RevisionNumber="7"/>';
+ const ext='<ExtendedProperties PackageIdentityName="Example.App"/><Files><File FileName="app.msix" InstallerSpecificIdentifier="Example.App_1.0.0.0_x64__abc" Size="100" Digest="'+digest+'"/><File FileName="app.emsix" Digest="'+digest+'"/><File FileName="Abm_app.msix" Digest="'+digest+'" PatchingType="DynamicMetadata"/></Files>';
+ const response='<Envelope><Body><SyncUpdatesResult><NewUpdates><UpdateInfo><ID>5</ID><Xml>'+esc(core)+'</Xml></UpdateInfo></NewUpdates><ExtendedUpdateInfo><Updates><Update><ID>5</ID><Xml>'+esc(ext)+'</Xml></Update></Updates></ExtendedUpdateInfo><NewCookie><Expiration>2099-01-01T00:00:00Z</Expiration><EncryptedData>cookie</EncryptedData></NewCookie></SyncUpdatesResult></Body></Envelope>';
+ const result=f.parseSync(response);
+ assert(result.files.length===2,'file count');assert(result.files[0].architecture==='x64','architecture');assert(result.files[0].revision==='7','revision');assert(result.cookie.data==='cookie','cookie');
+ const locations=f.parseLocations('<Envelope><GetExtendedUpdateInfo2Result><FileLocations><FileLocation><FileDigest>'+digest+'</FileDigest><Url>https://tlu.dl.delivery.mp.microsoft.com/a</Url></FileLocation><FileLocation><FileDigest>'+digest+'</FileDigest><Url>https://attacker.example/a</Url></FileLocation></FileLocations></GetExtendedUpdateInfo2Result></Envelope>');
+ assert(locations.length===1,'CDN validation');const matched=f.matchLocations(result.files,locations);assert(matched[0].url&&matched[1].url===null,'encrypted blocked');
+ let rejected=false;try{f.parseSync('<!DOCTYPE x><x/>')}catch{rejected=true}assert(rejected,'doctype rejected');
+ document.body.textContent='BROWSER_XML_PASS';
+}catch(e){document.body.textContent='BROWSER_XML_FAIL '+e.message;}
+</script>

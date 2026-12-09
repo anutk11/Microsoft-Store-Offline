@@ -13,3 +13,6 @@
 - https://www.tampermonkey.net/documentation.php
 
 FE3 Store-specific request shape is undocumented and may change. The current cookie probe is experimental and not yet validated against live Microsoft endpoints.
+
+## 0.2.0 implementation notes
+The candidate resolver uses an experimental fixed Windows 11 x64 Retail profile and public FE3 category baseline. Sources: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-wusp/2f66a682-164f-47ec-968e-e43c0a85dc21 and https://jackparker.co.uk/blog/generate-direct-microsoft-store-download-links-via-an-undocumented-api/ . Candidate links require HTTPS Microsoft CDN hosts and digest matching; no decryption metadata is requested. No claim of entitlement, offline installation or complete dependency coverage. Live validation remains open. Browser tests use synthetic fixtures.
