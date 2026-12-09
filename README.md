@@ -1,6 +1,6 @@
 # Microsoft Store Offline
 
-**0.2.0 — FE3 candidate link resolver POC, not an offline installer.**
+**0.3.0 — FE3 resolver plus native local-package installer POC; not yet a single-file browser-generated installer.**
 
 Goal: one Tampermonkey script producing a single offline installer for compatible Windows Store apps, without a private server or helper program.
 
@@ -13,6 +13,9 @@ Fixtures are synthetic. CI runs syntax, Node unit tests and browser-native XML t
 
 ## Status
 Implemented: product URL detection, SPA polling, isolated panel, catalog/StoreEdge requests, package classification, anonymous FE3 cookie request and candidate URL resolution.
-Pending: live validation of FE3 (including redirects, cookie validity and metadata variants), dependency graph, streaming ZIP64, native installer and disconnected Windows tests.
-No license bypass, no policy changes, no user account tokens, no executable generated.
+Pending: live validation of FE3 (including redirects, cookie validity and metadata variants), dependency graph, streaming ZIP64, embedded installer archive and disconnected Windows tests.
+No license bypass, no policy changes, no user account tokens, no browser-generated executable yet.
 See docs/ROADMAP.md.
+
+## Native installer
+See installer/README.md. A separate experimental Windows console binary performs local SHA-256/manifest identity checks and per-user deployment through PackageManager. Windows CI builds it and runs non-installing smoke tests. The browser pipeline does not yet embed this binary.

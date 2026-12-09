@@ -1,0 +1,37 @@
+name: Native installer
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  windows-build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure and build x64
+        run: |
+          cmake -S installer -B build -A x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Native smoke tests (no deployment)
+        shell: pwsh
+        run: ./installer/tests/smoke.ps1 -Exe ./build/Release/StoreOfflineInstaller.exe
+      - name: Check DLL imports and record binary hash
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$dumpbin) { throw 'dumpbin not found' }
+          $imports = & $dumpbin.FullName /dependents build/Release/StoreOfflineInstaller.exe
+          $imports | Out-Host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (($imports -join "`n") -match '(?i)(VCRUNTIME|MSVCP|MSVCR)[0-9_]+.*\.dll') { throw 'Dynamic VC runtime dependency' }
+          (Get-FileHash build/Release/StoreOfflineInstaller.exe -Algorithm SHA256).Hash | Set-Content build/Release/StoreOfflineInstaller.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-installer-x64-poc
+          path: |
+            build/Release/StoreOfflineInstaller.exe
+            build/Release/StoreOfflineInstaller.sha256
+          if-no-files-found: error

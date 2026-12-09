@@ -1,0 +1,21 @@
+# Native local package POC
+
+Windows 10/11 x64, Visual Studio 2022 MSVC and Windows SDK. Build:
+```powershell
+cmake -S installer -B build -A x64
+cmake --build build --config Release
+```
+The resulting console executable has an asInvoker manifest and static MSVC runtime. It uses Windows Appx Packaging APIs to read identities for packages/bundles, BCrypt for SHA-256, and the OS PackageManager.AddPackageAsync for current-user deployment. No PowerShell child process or policy changes.
+
+```powershell
+.\build\Release\StoreOfflineInstaller.exe --inspect C:\Packages\app.msixbundle
+.\build\Release\StoreOfflineInstaller.exe --check C:\Packages\app.msixbundle EXPECTED_SHA256 EXPECTED_FULL_NAME
+.\build\Release\StoreOfflineInstaller.exe --install C:\Packages\app.msixbundle EXPECTED_SHA256 EXPECTED_FULL_NAME C:\Packages\dep.appx DEP_SHA256 DEP_FULL_NAME
+```
+Replace placeholders with independently obtained trusted metadata. The first triple is the main package, all others are dependencies. Inspection is not signature verification; deployment is subject to Windows signature, license, policy and compatibility checks. Hash/identity matching cannot establish trust if metadata itself is untrusted. Use a trusted local folder; input file handles deny writes/deletes during preflight and deployment, but a complete hardened extraction/TOCTOU design is not implemented. The EXE is unsigned, does not yet contain embedded packages, and is not an offline compatibility guarantee. No automatic elevation, removal, downgrade, provisioning or license bypass.
+
+CI builds and runs non-installing tests only. Actual Store deployment and app launch must be verified in a clean disconnected Windows VM. Use snapshot and disconnect VM network. No test should alter trust stores or disable Defender.
+
+References:
+- https://learn.microsoft.com/en-us/uwp/api/windows.management.deployment.packagemanager.addpackageasync
+- https://learn.microsoft.com/en-us/windows/win32/appxpkg/how-to-query-package-identity-information

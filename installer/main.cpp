@@ -1,0 +1,215 @@
+// Native local-package proof of concept. No network requests or shell execution.
+#include <windows.h>
+#include <bcrypt.h>
+#include <shlwapi.h>
+#include <appxpackaging.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Management.Deployment.h>
+#include <array>
+#include <iostream>
+#include <memory>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <vector>
+#include <cwctype>
+
+using namespace winrt;
+using namespace Windows::Foundation;
+using namespace Windows::Management::Deployment;
+
+static void require(bool ok, const char* msg) { if (!ok) throw std::runtime_error(msg); }
+static void nt(NTSTATUS s) { if (s < 0) throw std::runtime_error("BCrypt operation failed"); }
+static std::wstring lower(std::wstring s) {
+    for(auto& c:s) if(c>=L'A'&&c<=L'Z') c=static_cast<wchar_t>(c+32);
+    return s;
+}
+static bool hashValid(const std::wstring& s) {
+    if(s.size()!=64) return false;
+    for(wchar_t c:lower(s)) if(!((c>=L'0'&&c<=L'9')||(c>=L'a'&&c<=L'f'))) return false;
+    return true;
+}
+static bool drivePath(const std::wstring& s) {
+    return s.size()>3 && ((s[0]>=L'A'&&s[0]<=L'Z')||(s[0]>=L'a'&&s[0]<=L'z')) &&
+           s[1]==L':' && s[2]==L'\\' && s.find(L':',2)==std::wstring::npos;
+}
+static bool isBundle(const std::wstring& p) {
+    auto ext=lower(p.substr(p.find_last_of(L'.')==std::wstring::npos?p.size():p.find_last_of(L'.')));
+    return ext==L".appxbundle"||ext==L".msixbundle";
+}
+static bool packagePath(const std::wstring& p) {
+    auto ext=lower(p.substr(p.find_last_of(L'.')==std::wstring::npos?p.size():p.find_last_of(L'.')));
+    return ext==L".appx"||ext==L".msix"||isBundle(p);
+}
+static std::wstring fileUri(const std::wstring& p) {
+    require(drivePath(p),"Not a local absolute path");
+    const int n=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,p.data(),static_cast<int>(p.size()),nullptr,0,nullptr,nullptr);
+    require(n>0,"Invalid path encoding");
+    std::string utf8(static_cast<size_t>(n),'\0');
+    require(WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,p.data(),static_cast<int>(p.size()),utf8.data(),n,nullptr,nullptr)==n,"Path encoding failed");
+    constexpr wchar_t hex[]=L"0123456789ABCDEF";
+    std::wstring out=L"file:///";
+    for(size_t i=0;i<utf8.size();++i) {
+        const auto c=static_cast<unsigned char>(utf8[i]);
+        if(c=='\\') out+=L'/';
+        else if((i==1&&c==':')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='_'||c=='.'||c=='~') out+=static_cast<wchar_t>(c);
+        else {out+=L'%';out+=hex[c>>4];out+=hex[c&15];}
+    }
+    return out;
+}
+struct LocalFile {
+    HANDLE h=INVALID_HANDLE_VALUE;
+    std::wstring path;
+    explicit LocalFile(const std::wstring& input) {
+        require(drivePath(input)&&packagePath(input),"Use an absolute local APPX/MSIX path (encrypted packages rejected)");
+        // Reject remote drives and device paths before opening.
+        const auto root=input.substr(0,3);
+        const auto drive=GetDriveTypeW(root.c_str());
+        require(drive==DRIVE_FIXED||drive==DRIVE_REMOVABLE,"Only local fixed/removable drives supported");
+        HANDLE opened=CreateFileW(input.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_SEQUENTIAL_SCAN,nullptr);
+        if(opened==INVALID_HANDLE_VALUE) throw_last_error();
+        try {
+            BY_HANDLE_FILE_INFORMATION info{};
+            check_bool(GetFileInformationByHandle(opened,&info));
+            require(!(info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))&&GetFileType(opened)==FILE_TYPE_DISK,"Not a regular file");
+            std::wstring finalPath(32768,L'\0');
+            DWORD n=GetFinalPathNameByHandleW(opened,finalPath.data(),static_cast<DWORD>(finalPath.size()),FILE_NAME_NORMALIZED|VOLUME_NAME_DOS);
+            require(n>4&&n<finalPath.size(),"Cannot resolve local file path");
+            finalPath.resize(n);
+            require(finalPath.rfind(L"\\\\?\\",0)==0,"Unexpected path namespace");
+            path=finalPath.substr(4);
+            require(drivePath(path)&&packagePath(path),"Resolved path is not a local package");
+            auto finalDrive=GetDriveTypeW(path.substr(0,3).c_str());
+            require(finalDrive==DRIVE_FIXED||finalDrive==DRIVE_REMOVABLE,"Resolved path is not on a local drive");
+            h=opened;
+        } catch(...) {CloseHandle(opened);throw;}
+    }
+    LocalFile(const LocalFile&)=delete;
+    LocalFile& operator=(const LocalFile&)=delete;
+    ~LocalFile(){if(h!=INVALID_HANDLE_VALUE)CloseHandle(h);}
+};
+struct HashContext {
+    BCRYPT_ALG_HANDLE alg{};
+    BCRYPT_HASH_HANDLE hash{};
+    std::vector<unsigned char> object;
+    HashContext() {
+        try {
+            nt(BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,0));
+            DWORD n=0,got=0;
+            nt(BCryptGetProperty(alg,BCRYPT_OBJECT_LENGTH,reinterpret_cast<PUCHAR>(&n),sizeof(n),&got,0));
+            require(got==sizeof(n)&&n>0&&n<1024*1024,"Unexpected hash object length");
+            object.resize(n);
+            nt(BCryptCreateHash(alg,&hash,object.data(),n,nullptr,0,0));
+        } catch(...) {if(hash)BCryptDestroyHash(hash);if(alg)BCryptCloseAlgorithmProvider(alg,0);throw;}
+    }
+    ~HashContext(){if(hash)BCryptDestroyHash(hash);if(alg)BCryptCloseAlgorithmProvider(alg,0);}
+    void add(unsigned char* p,ULONG n){nt(BCryptHashData(hash,p,n,0));}
+    std::wstring finish(){
+        std::array<unsigned char,32> digest{};
+        nt(BCryptFinishHash(hash,digest.data(),static_cast<ULONG>(digest.size()),0));
+        constexpr wchar_t hex[]=L"0123456789abcdef";
+        std::wstring out;
+        for(auto b:digest){out+=hex[b>>4];out+=hex[b&15];}
+        return out;
+    }
+};
+static std::wstring sha256(HANDLE h) {
+    LARGE_INTEGER zero{};
+    check_bool(SetFilePointerEx(h,zero,nullptr,FILE_BEGIN));
+    HashContext hash;
+    std::vector<unsigned char> buf(1024*1024);
+    DWORD n=0;
+    for(;;){check_bool(ReadFile(h,buf.data(),static_cast<DWORD>(buf.size()),&n,nullptr));if(!n)break;hash.add(buf.data(),n);}
+    return hash.finish();
+}
+static std::wstring takeString(LPWSTR p){
+    std::unique_ptr<wchar_t,decltype(&CoTaskMemFree)> holder(p,&CoTaskMemFree);
+    require(p!=nullptr,"Missing manifest string");
+    return p;
+}
+struct Identity {std::wstring full,publisher;};
+static Identity identity(const LocalFile& file){
+    com_ptr<IStream> stream;
+    check_hresult(SHCreateStreamOnFileEx(file.path.c_str(),STGM_READ|STGM_SHARE_DENY_WRITE,0,FALSE,nullptr,stream.put()));
+    com_ptr<IAppxManifestPackageId> id;
+    if(isBundle(file.path)){
+        auto factory=create_instance<IAppxBundleFactory>(__uuidof(AppxBundleFactory));
+        com_ptr<IAppxBundleReader> reader;
+        check_hresult(factory->CreateBundleReader(stream.get(),reader.put()));
+        com_ptr<IAppxBundleManifestReader> manifest;
+        check_hresult(reader->GetManifest(manifest.put()));
+        check_hresult(manifest->GetPackageId(id.put()));
+    }else{
+        auto factory=create_instance<IAppxFactory>(__uuidof(AppxFactory));
+        com_ptr<IAppxPackageReader> reader;
+        check_hresult(factory->CreatePackageReader(stream.get(),reader.put()));
+        com_ptr<IAppxManifestReader> manifest;
+        check_hresult(reader->GetManifest(manifest.put()));
+        check_hresult(manifest->GetPackageId(id.put()));
+    }
+    LPWSTR full=nullptr,publisher=nullptr;
+    check_hresult(id->GetPackageFullName(&full));
+    auto name=takeString(full);
+    check_hresult(id->GetPublisher(&publisher));
+    return {name,takeString(publisher)};
+}
+static void selfTest(){
+    require(hashValid(std::wstring(64,L'A'))&&!hashValid(L"bad"),"hash input test");
+    require(packagePath(L"C:\\x.MSIX")&&isBundle(L"C:\\x.AppxBundle")&&!packagePath(L"C:\\x.emsix"),"extension test");
+    require(!drivePath(L"\\\\server\\share\\a.msix")&&!drivePath(L"C:\\x.msix:stream"),"path test");
+    require(fileUri(L"C:\\a #%.msix")==L"file:///C:/a%20%23%25.msix","URI escape test");
+    HashContext ctx;unsigned char abc[]={'a','b','c'};ctx.add(abc,3);
+    require(ctx.finish()==L"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","SHA-256 known answer");
+    std::wcout<<L"SELF_TEST_PASS\n";
+}
+static void usage(){
+    std::wcout<<L"StoreOfflineInstaller (local POC)\n"
+       L"  --self-test\n  --inspect <absolute package path>\n"
+       L"  --check|--install <path> <sha256> <package full name> [dependency path/hash/full name ...]\n"
+       L"Use independently trusted digests and expected identities. --inspect alone is not trust verification.\n"
+       L"Installation is per current user; no policy or license changes. Windows enforces trust.\n";
+}
+static int run(int argc,wchar_t** argv){
+    if(argc==1||(argc==2&&std::wstring(argv[1])==L"--help")){usage();return 0;}
+    if(argc==2&&std::wstring(argv[1])==L"--self-test"){selfTest();return 0;}
+    const std::wstring mode=argv[1];
+    if(mode==L"--inspect"&&argc==3){
+        LocalFile f(argv[2]);auto digest=sha256(f.h);auto id=identity(f);
+        std::wcout<<L"SHA256: "<<digest<<L"\nPackageFullName: "<<id.full<<L"\nPublisher: "<<id.publisher<<L"\nTrust: NOT VERIFIED\n";
+        return 0;
+    }
+    require((mode==L"--check"||mode==L"--install")&&argc>=5&&(argc-2)%3==0&&(argc-2)/3<=128,"Invalid arguments (see --help)");
+    std::vector<std::unique_ptr<LocalFile>> files;
+    std::vector<Uri> uris;
+    std::set<std::wstring> names,paths;
+    for(int i=2;i<argc;i+=3){
+        const std::wstring expectedHash=lower(argv[i+1]),expectedName=argv[i+2];
+        require(hashValid(expectedHash)&&!expectedName.empty()&&expectedName.size()<=255,"Invalid expected hash or identity");
+        auto file=std::make_unique<LocalFile>(argv[i]);
+        require(paths.insert(lower(file->path)).second,"Duplicate package path");
+        require(sha256(file->h)==expectedHash,"SHA-256 mismatch");
+        auto id=identity(*file);
+        require(lower(id.full)==lower(expectedName),"Package identity mismatch");
+        require(names.insert(lower(id.full)).second,"Duplicate package identity");
+        std::wcout<<L"Checked "<<id.full<<L"\nPublisher: "<<id.publisher<<L"\n";
+        uris.emplace_back(fileUri(file->path));
+        files.push_back(std::move(file));
+    }
+    if(mode==L"--check"){std::wcout<<L"PREFLIGHT_PASS (hash and identity only; Windows trust not yet checked)\n";return 0;}
+    std::vector<Uri> deps(uris.begin()+1,uris.end());
+    auto dependencies=single_threaded_vector<Uri>(std::move(deps));
+    PackageManager manager;
+    std::wcout<<L"Installing for the current user using Windows deployment services...\n";
+    auto operation=manager.AddPackageAsync(uris.front(),dependencies,DeploymentOptions::None);
+    operation.Progress([](auto const&,DeploymentProgress const& p){std::wcout<<L"Deployment progress: "<<p.percentage<<L"%\n";});
+    auto result=operation.get();
+    check_hresult(result.ExtendedErrorCode());
+    std::wcout<<L"INSTALL_SUCCESS\n";
+    return 0;
+}
+int wmain(int argc,wchar_t** argv){
+    try{init_apartment(apartment_type::multi_threaded);return run(argc,argv);}
+    catch(hresult_error const& e){std::wcerr<<L"Windows error 0x"<<std::hex<<static_cast<uint32_t>(e.code().value)<<L": "<<e.message().c_str()<<L"\n";return 3;}
+    catch(std::exception const& e){std::cerr<<e.what()<<"\n";return 2;}
+}
