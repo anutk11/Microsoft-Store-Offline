@@ -46,17 +46,16 @@ static bool packagePath(const std::wstring& p) {
 }
 static std::wstring fileUri(const std::wstring& p) {
     require(drivePath(p),"Not a local absolute path");
-    const int n=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,p.data(),static_cast<int>(p.size()),nullptr,0,nullptr,nullptr);
-    require(n>0,"Invalid path encoding");
-    std::string utf8(static_cast<size_t>(n),'\0');
-    require(WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,p.data(),static_cast<int>(p.size()),utf8.data(),n,nullptr,nullptr)==n,"Path encoding failed");
+    // Windows.Foundation.Uri uses the system code page for percent decoding
+    // of local file paths. Preserve native UTF-16 rather than UTF-8 escaping.
     constexpr wchar_t hex[]=L"0123456789ABCDEF";
     std::wstring out=L"file:///";
-    for(size_t i=0;i<utf8.size();++i) {
-        const auto c=static_cast<unsigned char>(utf8[i]);
-        if(c=='\\') out+=L'/';
-        else if((i==1&&c==':')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='_'||c=='.'||c=='~') out+=static_cast<wchar_t>(c);
-        else {out+=L'%';out+=hex[c>>4];out+=hex[c&15];}
+    for(size_t i=0;i<p.size();++i) {
+        const wchar_t c=p[i];
+        require(c>=32,"Control character in package path");
+        if(c==L'\\')out+=L'/';
+        else if(c>=128||(i==1&&c==L':')||(c>=L'a'&&c<=L'z')||(c>=L'A'&&c<=L'Z')||(c>=L'0'&&c<=L'9')||c==L'-'||c==L'_'||c==L'.'||c==L'~')out+=c;
+        else{out+=L'%';out+=hex[(c>>4)&15];out+=hex[c&15];}
     }
     return out;
 }
@@ -156,14 +155,36 @@ static Identity identity(const LocalFile& file){
     check_hresult(id->GetPublisher(&publisher));
     return {name,takeString(publisher)};
 }
+static Uri deploymentUri(const std::wstring& path){
+    Uri uri{fileUri(path)};
+    require(uri.SchemeName()==L"file"&&uri.Host().empty(),"Deployment URI is not a local file");
+    // Confirm the canonical Windows URI decodes to exactly the validated path.
+    std::wstring decoded(32768,L'\0');
+    DWORD count=static_cast<DWORD>(decoded.size());
+    check_hresult(PathCreateFromUrlW(uri.AbsoluteUri().c_str(),decoded.data(),&count,0));
+    decoded.resize(wcslen(decoded.c_str()));
+    require(CompareStringOrdinal(path.c_str(),-1,decoded.c_str(),-1,TRUE)==CSTR_EQUAL,"Deployment URI path round-trip mismatch");
+    return uri;
+}
 static int deploy(const std::vector<Uri>& uris){
     std::vector<Uri> deps(uris.begin()+1,uris.end());
     auto dependencies=single_threaded_vector<Uri>(std::move(deps));
     PackageManager manager;
     std::wcout<<L"Installing for the current user using Windows deployment services...\n";
+    std::wcout<<L"Submitting "<<uris.size()<<L" verified local package paths.\n"<<std::flush;
     auto operation=manager.AddPackageAsync(uris.front(),dependencies,DeploymentOptions::None);
     operation.Progress([](auto const&,DeploymentProgress const& p){std::wcout<<L"Deployment progress: "<<p.percentage<<L"%\n"<<std::flush;});
-    auto result=operation.get();
+    DeploymentResult result{nullptr};
+    try{result=operation.get();}
+    catch(hresult_error const&){
+        // The failed operation may still expose deployment details.
+        try{
+            auto detail=operation.GetResults();
+            if(detail)std::wcerr<<L"Deployment activity: "<<to_hstring(detail.ActivityId()).c_str()<<L"\n"<<detail.ErrorText().c_str()<<L"\n";
+        }catch(...){}
+        throw;
+    }
+    std::wcout<<L"Deployment activity: "<<to_hstring(result.ActivityId()).c_str()<<L"\n";
     const auto error=result.ExtendedErrorCode();
     if(error.value<0){
         std::wcerr<<L"Deployment error 0x"<<std::hex<<static_cast<uint32_t>(error.value)<<L": "<<result.ErrorText().c_str()<<L"\n";
@@ -178,6 +199,10 @@ static void selfTest(){
     require(packagePath(L"C:\\x.MSIX")&&isBundle(L"C:\\x.AppxBundle")&&!packagePath(L"C:\\x.emsix"),"extension test");
     require(!drivePath(L"\\\\server\\share\\a.msix")&&!drivePath(L"C:\\x.msix:stream"),"path test");
     require(fileUri(L"C:\\a #%.msix")==L"file:///C:/a%20%23%25.msix","URI escape test");
+    const std::wstring unicode=L"C:\\Users\\\u05e9\u05dc\u05d5\u05dd\\Temp\\main.msix";
+    require(fileUri(unicode)==L"file:///C:/Users/\u05e9\u05dc\u05d5\u05dd/Temp/main.msix","Unicode URI must preserve UTF-16");
+    (void)deploymentUri(unicode);
+    (void)deploymentUri(L"C:\\a #%.msix");
     HashContext ctx;unsigned char abc[]={'a','b','c'};ctx.add(abc,3);
     require(ctx.finish()==L"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","SHA-256 known answer");
     std::wcout<<L"SELF_TEST_PASS\n";
@@ -219,7 +244,7 @@ static int run(int argc,wchar_t** argv){
         require(lower(id.full)==lower(expectedName),"Package identity mismatch");
         require(names.insert(lower(id.full)).second,"Duplicate package identity");
         std::wcout<<L"Checked "<<id.full<<L"\nPublisher: "<<id.publisher<<L"\n";
-        uris.emplace_back(fileUri(file->path));
+        uris.push_back(deploymentUri(file->path));
         files.push_back(std::move(file));
     }
     if(mode==L"--check"){std::wcout<<L"PREFLIGHT_PASS (hash and identity only; Windows trust not yet checked)\n";return 0;}
