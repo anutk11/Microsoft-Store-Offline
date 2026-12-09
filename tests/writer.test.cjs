@@ -77,3 +77,12 @@ test('save picker does not retry after denial or cancellation',async()=>{
  const page={showSaveFilePicker(){n++;return Promise.reject(Object.assign(Error('Cancelled'),{name:'AbortError'}));}};
  await assert.rejects(savePicker(page,{}),{name:'AbortError'});assert.equal(n,1);
 });
+
+test('aggregate progress advances across packages without resetting',async()=>{
+ const a=Buffer.from('abc'),b=Buffer.from('12345');
+ const items=[a,b].map((data,i)=>({file:i?'dep-001.msix':'main.msix',size:data.length,sha256:hash(data),identity:'Example.App'+i+'_1.0.0.0_x64__0000000000000'}));
+ const seen=[];
+ async function* source(item,notify){const data=item===items[0]?a:b;notify(1,data.length);yield data.subarray(0,1);notify(data.length,data.length);yield data.subarray(1);}
+ await buildArchive({write:async()=>{}},Buffer.from('MZ'),items,source,(msg,p)=>{assert.equal(p.total,8);seen.push(p.received);});
+ assert.deepEqual(seen,[0,1,3,3,3,4,8,8,8]);
+});
