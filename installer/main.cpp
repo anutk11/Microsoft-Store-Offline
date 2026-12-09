@@ -260,6 +260,23 @@ static int deploy(const std::vector<Uri>& uris,const std::vector<Identity>& iden
     std::wcout<<L"INSTALL_SUCCESS\n";
     return 0;
 }
+// Explorer launches normally have a private console. Redirected test/CLI
+// input must never open modal UI or wait for a graphical acknowledgement.
+static bool graphical=false;
+static bool ownInteractiveConsole(){
+    DWORD input=0,output=0,processes[2]{};
+    return GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE),&input)&&
+           GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE),&output)&&
+           GetConsoleProcessList(processes,2)==1;
+}
+static constexpr wchar_t installerTitle[]=L"Microsoft Store Offline";
+static bool confirmGui(const std::vector<Identity>& ids){
+    require(!ids.empty(),"No main package");
+    std::wstring message=L"Install this application for the current Windows user?\n\n"+ids.front().full+
+        L"\nPublisher (manifest): "+ids.front().publisher+L"\n\nIncluded dependencies: "+std::to_wstring(ids.size()-1)+
+        L"\nExisting compatible frameworks are reused.\n\nThe outer installer is unsigned. Manifest metadata is not proof of trust. Windows checks package signatures, licensing and policy. Continue only if you trust the source.";
+    return MessageBoxW(GetConsoleWindow(),message.c_str(),installerTitle,MB_ICONQUESTION|MB_YESNO|MB_DEFBUTTON2)==IDYES;
+}
 #include "embedded.hpp"
 static void selfTest(){
     require(hashValid(std::wstring(64,L'A'))&&!hashValid(L"bad"),"hash input test");
@@ -282,13 +299,13 @@ static void selfTest(){
 }
 static void usage(){
     std::wcout<<L"StoreOfflineInstaller (local POC)\n"
-       L"  --self-test\n  --embedded-check <archive or EXE path>\n  --archive-check <archive or EXE path>\n  --inspect <absolute package path>\n"
+       L"  --gui (embedded installer; interactive console required)\n  --self-test\n  --embedded-check <archive or EXE path>\n  --archive-check <archive or EXE path>\n  --inspect <absolute package path>\n"
        L"  --check|--install <path> <sha256> <package full name> [dependency path/hash/full name ...]\n"
        L"Use independently trusted digests and expected identities. --inspect alone is not trust verification.\n"
        L"Installation is per current user; no policy or license changes. Windows enforces trust.\n";
 }
 static int run(int argc,wchar_t** argv){
-    if(argc==1){const auto path=selfPath();if(hasOverlay(path))return embedded(path,true);usage();return 0;}
+    if(argc==1||(argc==2&&std::wstring(argv[1])==L"--gui")){const auto path=selfPath();if(hasOverlay(path))return embedded(path,true);usage();return 0;}
     if(argc==2&&std::wstring(argv[1])==L"--help"){usage();return 0;}
     if(argc==2&&std::wstring(argv[1])==L"--self-test"){selfTest();return 0;}
     const std::wstring mode=argv[1];
@@ -331,11 +348,23 @@ static bool interactiveConsole(){
            GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE),&output);
 }
 int wmain(int argc,wchar_t** argv){
-    const bool keepOpen=argc==1&&interactiveConsole();
+    const bool implicitGui=argc==1&&ownInteractiveConsole();
+    const bool explicitGui=argc==2&&std::wstring(argv[1])==L"--gui";
+    graphical=(implicitGui||explicitGui)&&interactiveConsole();
+    const bool keepOpen=argc==1&&interactiveConsole()&&!graphical;
     int code=0;
+    std::wstring detail;
     try{init_apartment(apartment_type::multi_threaded);code=run(argc,argv);}
-    catch(hresult_error const& e){std::wcerr<<L"Windows error 0x"<<std::hex<<static_cast<uint32_t>(e.code().value)<<L": "<<e.message().c_str()<<L"\n";code=3;}
-    catch(std::exception const& e){std::cerr<<e.what()<<"\n";code=2;}
+    catch(hresult_error const& e){std::wcerr<<L"Windows error 0x"<<std::hex<<static_cast<uint32_t>(e.code().value)<<L": "<<e.message().c_str()<<L"\n";code=3; wchar_t hex[16]{};swprintf_s(hex,L"0x%08X",static_cast<unsigned>(e.code().value));detail=std::wstring(hex)+L": "+e.message().c_str();}
+    catch(std::exception const& e){std::cerr<<e.what()<<"\n";code=2;detail=to_hstring(e.what()).c_str();}
+    if(graphical){
+        if(code==0)MessageBoxW(GetConsoleWindow(),L"Installation finished successfully.\n\nOpen the application from the Start menu.",installerTitle,MB_OK|MB_ICONINFORMATION);
+        else if(code!=4){
+            const auto msg=L"Installation did not complete.\n\n"+detail+L"\n\nSee the console for deployment details. No Windows security settings were changed.";
+            MessageBoxW(GetConsoleWindow(),msg.c_str(),installerTitle,MB_OK|MB_ICONERROR);
+            if(interactiveConsole()){std::wcout<<L"\nPress Enter to close..."<<std::flush;std::wstring ignored;std::getline(std::wcin,ignored);}
+        }
+    }
     if(keepOpen){
         std::wcout<<L"\nResult code: "<<std::dec<<code<<L"\nPress Enter to close..."<<std::flush;
         std::wstring ignored;std::getline(std::wcin,ignored);
