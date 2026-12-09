@@ -121,6 +121,10 @@ static int embedded(const std::wstring& path,bool install){
         uris.push_back(deploymentUri(file->path));identities.push_back(id);files.push_back(std::move(file));
     }
     if(!install){std::wcout<<L"EMBEDDED_PREFLIGHT_PASS (hash/identity only; not trust)\n";return 0;}
+    if(graphical){
+        if(!confirmGui(identities)){std::wcout<<L"Installation cancelled.\n";return 4;}
+        return deploy(uris,identities);
+    }
     std::wcout<<L"\nPackage metadata is supplied by the outer unsigned installer; it is not proof of publisher trust.\n"
         L"Windows will enforce its package trust, licensing and policy checks. Install the packages listed above for this user? Type INSTALL: "<<std::flush;
     std::wstring answer;
