@@ -1,0 +1,29 @@
+<!doctype html><meta charset="utf-8"><title>Dependency fixtures</title><body>WAITING<script>window.module={exports:{}};</script><script src="../userscript/Microsoft-Store-Offline.user.js"></script><script>
+(async()=>{
+ const f=module.exports,te=new TextEncoder(),assert=(v,m)=>{if(!v)throw Error(m)};
+ const crc=b=>{let c=0xffffffff;for(const x of b){c^=x;for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0);}return(c^0xffffffff)>>>0;};
+ function pack(entries){
+   const parts=[],centrals=[];let offset=0,centralSize=0;
+   for(const [name,bytes] of entries){
+     const n=te.encode(name),l=new Uint8Array(30+n.length),d=new DataView(l.buffer),c=new Uint8Array(46+n.length),v=new DataView(c.buffer);
+     d.setUint32(0,0x04034b50,true);d.setUint16(4,20,true);d.setUint32(14,crc(bytes),true);d.setUint32(18,bytes.length,true);d.setUint32(22,bytes.length,true);d.setUint16(26,n.length,true);l.set(n,30);
+     v.setUint32(0,0x02014b50,true);v.setUint16(4,20,true);v.setUint16(6,20,true);v.setUint32(16,crc(bytes),true);v.setUint32(20,bytes.length,true);v.setUint32(24,bytes.length,true);v.setUint16(28,n.length,true);v.setUint32(42,offset,true);c.set(n,46);
+     parts.push(l,bytes);centrals.push(c);offset+=l.length+bytes.length;centralSize+=c.length;
+   }
+   const end=new Uint8Array(22),d=new DataView(end.buffer);d.setUint32(0,0x06054b50,true);d.setUint16(8,entries.length,true);d.setUint16(10,entries.length,true);d.setUint32(12,centralSize,true);d.setUint32(16,offset,true);
+   const all=new Uint8Array(offset+centralSize+22);let p=0;for(const b of [...parts,...centrals,end]){all.set(b,p);p+=b.length;}return all;
+ }
+ const source=b=>({size:b.length,read:async(o,n)=>b.slice(o,o+n)});
+ const xml='<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"><Identity Name="Example.App" Publisher="CN=Example" Version="1.2.3.4" ProcessorArchitecture="x64"/><Properties><Framework>false</Framework></Properties><Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0"/><PackageDependency Name="Example.Lib" MinVersion="2.0.0.0" Publisher="CN=Example"/></Dependencies></Package>';
+ const inner=pack([['AppxManifest.xml',te.encode(xml)]]);
+ const a=await f.inspectPackage(source(inner),'msix','x64');assert(a.name==='Example.App'&&a.requirements[0].min==='2.0.0.0','app manifest');
+ const bundle='<Bundle xmlns="http://schemas.microsoft.com/appx/2013/bundle"><Identity Name="Example.App" Publisher="CN=Example" Version="1.2.3.4"/><Packages><Package Type="application" Architecture="x64" FileName="app.msix" Version="1.2.3.4"/><Package Type="resource" Architecture="neutral" FileName="resource.msix"/></Packages></Bundle>';
+ const outer=pack([['AppxMetadata/AppxBundleManifest.xml',te.encode(bundle)],['app.msix',inner]]);
+ const b=await f.inspectPackage(source(outer),'msixbundle','x64');assert(b.bundle&&b.requirements.length===1,'nested bundle');
+ let bad=false;try{await f.inspectPackage(source(outer),'msixbundle','arm64');}catch{bad=true;}assert(bad,'wrong architecture rejected');
+ bad=false;try{await f.zipDirectory(source(pack([['AppxManifest.xml',te.encode(xml)],['appxmanifest.xml',te.encode(xml)]])));}catch{bad=true;}assert(bad,'duplicate rejected');
+ const corrupt=inner.slice();corrupt[30+'AppxManifest.xml'.length+10]^=1;
+ bad=false;try{await f.inspectPackage(source(corrupt),'msix','x64');}catch{bad=true;}assert(bad,'CRC rejected');
+ document.body.textContent='DEPENDENCY_FIXTURES_PASS';
+})().catch(e=>{document.body.textContent='DEPENDENCY_FIXTURES_FAIL '+e.message;});
+</script>

@@ -25,3 +25,6 @@ Native build 0.3.0 compiled successfully. Its smoke assertions passed but the sh
 
 ## 0.3.2 staging and consent
 Added strict canonical JSON manifest, exact file coverage, bounded CRC/SHA-256 copying to a randomized user/SYSTEM ACL-protected staging directory, second preflight after staging, and self-overlay consent before the existing deployment call. CI exercises unsigned synthetic MSIX preflight and cancellation only; same-user hostile processes and abrupt termination are not fully mitigated. No trust-policy changes or actual deployment in CI. Next: browser-side writer and dependency resolver; gate 2 still requires disconnected VM deployment.
+
+## 0.4.0 dependency POC
+Added bounded ZIP32/ZIP64 central-directory range reader, manifest CRC/inflate caps, nested stored bundle inspection, target family/architecture checks, bounded recursive framework solver and UI selection. Candidate list limited to 24, network metadata budget 32 MiB/220 requests, central directory limit 4 MiB and manifest limit 1 MiB. No full-download fallback, language/resource provisioning, optional bundle support, publisher canonicalization, authenticating full package hashes or automatic product-to-main binding yet. FE3 target profile remains x64. Live Store API and offline deployment remain open. Next gate: browser ZIP64 writer and trusted digest/identity binding.

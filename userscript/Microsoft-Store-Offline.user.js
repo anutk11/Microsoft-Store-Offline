@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Store Offline - FE3 POC
 // @namespace    ms-store-offline
-// @version      0.2.0
+// @version      0.4.0
 // @description  Inspect Microsoft Store package metadata; offline EXE generation is not implemented yet.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -10,6 +10,8 @@
 // @connect      storeedgefd.dsx.mp.microsoft.com
 // @connect      fe3.delivery.mp.microsoft.com
 // @connect      fe3cr.delivery.mp.microsoft.com
+// @connect      delivery.mp.microsoft.com
+// @connect      download.windowsupdate.com
 // @noframes
 // ==/UserScript==
 (function () {
@@ -229,7 +231,237 @@
     const unique=[...new Map(files.map(f=>[f.updateId+':'+f.revision+':'+f.digest,f])).values()];
     return {status:unique.some(f=>f.url)?'candidate-links':'no-links',files:unique,warnings,offlineStatus:'unverified'};
   }
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations};return;}
+
+  // Dependency planning POC: bounded metadata reads, no package installation or signature claim.
+  const zipLimit=4*1024*1024, manifestLimit=1024*1024;
+  function need(ok,message){if(!ok)throw Error(message);}
+  const dv=b=>new DataView(b.buffer,b.byteOffset,b.byteLength);
+  const u16=(b,p)=>dv(b).getUint16(p,true),u32=(b,p)=>dv(b).getUint32(p,true);
+  function u64(b,p){const v=dv(b).getBigUint64(p,true);need(v<=BigInt(Number.MAX_SAFE_INTEGER),'ZIP64 value exceeds safe range');return Number(v);}
+  const textDecoder=new TextDecoder('utf-8',{fatal:true});
+  const zipCrcTable=Uint32Array.from({length:256},(_,i)=>{for(let j=0;j<8;j++)i=(i>>>1)^((i&1)?0xedb88320:0);return i>>>0;});
+  function crc32(b){let c=0xffffffff;for(const x of b)c=(c>>>8)^zipCrcTable[(c^x)&255];return (c^0xffffffff)>>>0;}
+  function validSpan(size,offset,length){need(Number.isSafeInteger(size)&&Number.isSafeInteger(offset)&&Number.isSafeInteger(length)&&offset>=0&&length>=0&&offset<=size&&length<=size-offset,'Invalid ZIP span');}
+  function rangeReply(response,start,end,total){
+    need(response.status===206,'Server did not honor HTTP Range');
+    need(safeCdn(response.finalUrl),'Unexpected range response host');
+    const h=new Map();
+    for(const line of String(response.responseHeaders||'').split(/\r?\n/)){
+      const p=line.indexOf(':');if(p<0)continue;const k=line.slice(0,p).trim().toLowerCase();
+      if(k==='content-range'||k==='content-encoding'){need(!h.has(k),'Duplicate range header');h.set(k,line.slice(p+1).trim());}
+    }
+    need(!h.has('content-encoding')||h.get('content-encoding').toLowerCase()==='identity','Encoded range response');
+    const m=h.get('content-range')?.match(/^bytes (\d+)-(\d+)\/(\d+)$/i);
+    need(m&&Number(m[1])===start&&Number(m[2])===end&&Number(m[3])===total,'Content-Range mismatch');
+    need(response.response instanceof ArrayBuffer&&response.response.byteLength===end-start+1,'Range body length mismatch');
+    return new Uint8Array(response.response);
+  }
+  function rangeSource(file,budget){
+    need(file.kind==='msix'&&safeCdn(file.url)&&Number.isSafeInteger(file.size)&&file.size>0,'Candidate has no usable HTTPS URL or size');
+    const url=safeCdn(file.url);
+    return {size:file.size,async read(offset,length){
+      validSpan(file.size,offset,length);need(length>0&&length<=zipLimit,'Range too large');
+      need(budget.requests>0&&budget.bytes>=length,'Metadata budget exhausted');
+      budget.requests--;budget.bytes-=length;
+      return new Promise((resolve,reject)=>{
+        let handle,stopped=false;
+        const stop=msg=>{if(stopped)return;stopped=true;reject(Error(msg));handle?.abort();};
+        handle=GM_xmlhttpRequest({method:'GET',url,anonymous:true,timeout:20000,responseType:'arraybuffer',headers:{Range:'bytes='+offset+'-'+(offset+length-1),'Accept-Encoding':'identity'},
+          onreadystatechange:r=>{if(r.readyState===2&&r.status!==206)stop('Server did not honor HTTP Range');},
+          onprogress:r=>{if(r.loaded>length)stop('Oversized range response');},
+          onload:r=>{if(stopped)return;try{resolve(rangeReply({...r,finalUrl:r.finalUrl||url},offset,offset+length-1,file.size));}catch(e){reject(e);}},
+          onerror:()=>stop('Range network error'),ontimeout:()=>stop('Range timeout'),onabort:()=>stop('Range aborted')});
+        if(stopped)handle?.abort();
+      });
+    }};
+  }
+  function subSource(source,offset,size){
+    validSpan(source.size,offset,size);
+    return {size,read(o,n){validSpan(size,o,n);return source.read(offset+o,n);}};
+  }
+  async function readExact(source,o,n){
+    validSpan(source.size,o,n);need(n<=zipLimit,'ZIP read too large');
+    if(!n)return new Uint8Array();
+    const b=await source.read(o,n);need(b instanceof Uint8Array&&b.length===n,'Short ZIP read');return b;
+  }
+  function zip64Extra(extra,values){
+    let p=0,found=null;
+    while(p<extra.length){
+      need(p+4<=extra.length,'Truncated ZIP extra');
+      const id=u16(extra,p),n=u16(extra,p+2);p+=4;need(n<=extra.length-p,'Truncated ZIP extra payload');
+      if(id===1){need(!found,'Duplicate ZIP64 extra');found=extra.subarray(p,p+n);}p+=n;
+    }
+    let q=0;return values.map(v=>{if(v!==0xffffffff)return v;need(found&&q+8<=found.length,'Missing ZIP64 extra value');const x=u64(found,q);q+=8;return x;});
+  }
+  async function zipDirectory(source){
+    need(source.size>=22,'Not a ZIP archive');
+    const n=Math.min(source.size,65557),tail=await readExact(source,source.size-n,n);
+    let e=-1;
+    for(let p=n-22;p>=0;p--)if(u32(tail,p)===0x06054b50&&p+22+u16(tail,p+20)===n){e=p;break;}
+    need(e>=0,'ZIP end not found');
+    const eAbs=source.size-n+e;
+    need(u16(tail,e+4)===0&&u16(tail,e+6)===0&&u16(tail,e+8)===u16(tail,e+10),'Multi-disk ZIP unsupported');
+    let count=u16(tail,e+10),size=u32(tail,e+12),offset=u32(tail,e+16),end=eAbs;
+    if(count===65535||size===0xffffffff||offset===0xffffffff){
+      const l=await readExact(source,eAbs-20,20);need(u32(l,0)===0x07064b50&&u32(l,4)===0&&u32(l,16)===1,'Invalid ZIP64 locator');
+      const z=u64(l,8),r=await readExact(source,z,56);
+      need(u32(r,0)===0x06064b50&&u64(r,4)===44&&z+56===eAbs-20&&u32(r,16)===0&&u32(r,20)===0&&u64(r,24)===u64(r,32),'Invalid ZIP64 end');
+      const nc=u64(r,32),ns=u64(r,40),no=u64(r,48);
+      need((count===65535||count===nc)&&(size===0xffffffff||size===ns)&&(offset===0xffffffff||offset===no),'ZIP64 end mismatch');
+      count=nc;size=ns;offset=no;end=z;
+    }
+    need(count>0&&count<=30000&&size<=zipLimit&&offset<=end&&size===end-offset,'ZIP central directory exceeds limits or is malformed');
+    const b=await readExact(source,offset,size),entries=new Map();
+    let p=0;
+    for(let i=0;i<count;i++){
+      need(p+46<=b.length&&u32(b,p)===0x02014b50,'Invalid central ZIP entry');
+      const flags=u16(b,p+8),method=u16(b,p+10),crc=u32(b,p+16);
+      const n=u16(b,p+28),x=u16(b,p+30),c=u16(b,p+32);
+      need(n>0&&n<=4096&&p+46+n+x+c<=b.length&&u16(b,p+34)===0,'Invalid ZIP entry fields');
+      const name=textDecoder.decode(b.subarray(p+46,p+46+n));
+      const [uncompressed,compressed,local]=zip64Extra(b.subarray(p+46+n,p+46+n+x),[u32(b,p+24),u32(b,p+20),u32(b,p+42)]);
+      need(local<offset&&compressed<=offset-local,'ZIP entry outside data area');
+      const key=name.toLowerCase();need(!entries.has(key),'Duplicate ZIP entry');
+      entries.set(key,{name,flags,method,crc,uncompressed,compressed,local,central:offset});p+=46+n+x+c;
+    }
+    need(p===b.length,'Trailing ZIP central data');return entries;
+  }
+  async function entrySource(source,entry){
+    need(entry&&!(entry.flags&~0x80e)&&[0,8].includes(entry.method),'Unsupported ZIP entry flags or method');
+    const h=await readExact(source,entry.local,30);
+    need(u32(h,0)===0x04034b50&&u16(h,6)===entry.flags&&u16(h,8)===entry.method,'ZIP local header mismatch');
+    const n=u16(h,26),x=u16(h,28);need(n>0&&n<=4096&&x<=65535,'Invalid local name or extra');
+    const name=textDecoder.decode(await readExact(source,entry.local+30,n));
+    need(name===entry.name,'ZIP local filename mismatch');
+    const data=entry.local+30+n+x;
+    need(data<=entry.central&&entry.compressed<=entry.central-data,'ZIP entry crosses central directory');
+    return subSource(source,data,entry.compressed);
+  }
+  async function manifestEntry(source,entry){
+    need(entry&&entry.uncompressed>0&&entry.uncompressed<=manifestLimit&&entry.compressed>0&&entry.compressed<=manifestLimit,'Missing or oversized manifest');
+    const region=await entrySource(source,entry),b=await readExact(region,0,region.size);
+    let out=b;
+    if(entry.method===8){
+      const reader=new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+      const chunks=[];let total=0;
+      try{for(;;){const {done,value}=await reader.read();if(done)break;total+=value.length;need(total<=entry.uncompressed&&total<=manifestLimit,'Manifest inflate limit exceeded');chunks.push(value);}}
+      catch(e){await reader.cancel().catch(()=>{});throw e;}
+      finally{reader.releaseLock();}
+      out=new Uint8Array(total);let off=0;for(const chunk of chunks){out.set(chunk,off);off+=chunk.length;}
+    }
+    need(out.length===entry.uncompressed&&crc32(out)===entry.crc,'Manifest size or CRC mismatch');
+    // XML in Windows packages may be UTF-8 or UTF-16 with a BOM.
+    const encoding=out[0]===255&&out[1]===254?'utf-16le':out[0]===254&&out[1]===255?'utf-16be':'utf-8';
+    return new TextDecoder(encoding,{fatal:true}).decode(out);
+  }
+  function version(v){
+    need(typeof v==='string'&&/^\d{1,5}(?:\.\d{1,5}){3}$/.test(v),'Invalid package version');
+    const a=v.split('.').map(Number);need(a.every(n=>n<=65535),'Version component out of range');return a;
+  }
+  function compareVersion(a,b){a=version(a);b=version(b);for(let i=0;i<4;i++)if(a[i]!==b[i])return a[i]-b[i];return 0;}
+  const childList=(n,k)=>Array.from(n?.children||[]).filter(x=>x.localName===k);
+  function onlyChild(n,k){const a=childList(n,k);need(a.length===1,'Missing or duplicate '+k);return a[0];}
+  function packageIdentity(n){
+    const name=n.getAttribute('Name')||'',publisher=n.getAttribute('Publisher')||'',v=n.getAttribute('Version')||'';
+    need(/^[A-Za-z0-9.-]{3,50}$/.test(name)&&publisher.length>0&&publisher.length<=8192,'Invalid package identity');
+    version(v);return {name,publisher,version:v};
+  }
+  function parseAppManifest(raw){
+    const root=parseXML(raw).documentElement;
+    need(root.localName==='Package'&&/^http:\/\/schemas\.microsoft\.com\/appx\/(?:manifest\/foundation\/windows10|2010\/manifest|2013\/manifest)$/.test(root.namespaceURI||''),'Unsupported app manifest namespace');
+    const node=onlyChild(root,'Identity'),id=packageIdentity(node);
+    const architecture=node.getAttribute('ProcessorArchitecture')||'neutral';
+    need(['x86','x64','arm','arm64','neutral'].includes(architecture),'Unsupported architecture');
+    const properties=onlyChild(root,'Properties'),deps=onlyChild(root,'Dependencies');
+    const frameworks=childList(properties,'Framework'),resources=childList(properties,'ResourcePackage');
+    const requirements=[],families=[],unsupported=[];
+    for(const d of Array.from(deps.children)){
+      if(d.localName==='TargetDeviceFamily'){
+        const name=d.getAttribute('Name')||'',min=d.getAttribute('MinVersion')||'';version(min);families.push({name,min});
+      }else if(d.localName==='PackageDependency'){
+        const name=d.getAttribute('Name')||'',publisher=d.getAttribute('Publisher')||id.publisher,min=d.getAttribute('MinVersion')||'0.0.0.0';
+        need(/^[A-Za-z0-9.-]{3,50}$/.test(name)&&publisher.length<=8192,'Invalid dependency identity');version(min);
+        const optional=Array.from(d.attributes).some(a=>a.localName==='Optional'&&a.value==='true');
+        requirements.push({name,publisher,min,optional});
+      }else unsupported.push(d.localName);
+    }
+    return {...id,architecture,framework:frameworks.some(x=>x.textContent.trim()==='true'),resource:resources.some(x=>x.textContent.trim()==='true'),requirements,families,unsupported};
+  }
+  function parseBundleManifest(raw,arch){
+    const root=parseXML(raw).documentElement;
+    need(root.localName==='Bundle'&&/^http:\/\/schemas\.microsoft\.com\/appx\/\d{4}\/bundle$/.test(root.namespaceURI||''),'Unsupported bundle namespace');
+    const id=packageIdentity(onlyChild(root,'Identity'));
+    const all=childList(onlyChild(root,'Packages'),'Package').filter(p=>p.getAttribute('Type')==='application');
+    const exact=all.filter(p=>p.getAttribute('Architecture')===arch),neutral=all.filter(p=>(p.getAttribute('Architecture')||'neutral')==='neutral');
+    const chosen=exact.length?exact:neutral;
+    need(chosen.length===1,'Bundle application selection is ambiguous or missing');
+    const p=chosen[0],file=p.getAttribute('FileName')||'';
+    need(/^[A-Za-z0-9_.-]+\.(?:appx|msix)$/i.test(file)&&p.getAttribute('IsStub')!=='true','Unsupported bundle member or stub');
+    return {...id,file,innerArchitecture:p.getAttribute('Architecture')||'neutral',innerVersion:p.getAttribute('Version')||null};
+  }
+  async function inspectPackage(source,kind,arch){
+    const directory=await zipDirectory(source);
+    if(!kind.endsWith('bundle'))return parseAppManifest(await manifestEntry(source,directory.get('appxmanifest.xml')));
+    const bundle=parseBundleManifest(await manifestEntry(source,directory.get('appxmetadata/appxbundlemanifest.xml')),arch);
+    const entry=directory.get(bundle.file.toLowerCase());
+    need(entry&&entry.method===0&&entry.uncompressed===entry.compressed,'Compressed or missing inner package; bounded full-download fallback not implemented');
+    const inner=await entrySource(source,entry),inside=await zipDirectory(inner);
+    const app=parseAppManifest(await manifestEntry(inner,inside.get('appxmanifest.xml')));
+    need(app.name===bundle.name&&app.publisher===bundle.publisher&&app.architecture===bundle.innerArchitecture&&(!bundle.innerVersion||compareVersion(app.version,bundle.innerVersion)===0),'Bundle/inner package identity mismatch');
+    return {...app,bundle:true,bundleVersion:bundle.version};
+  }
+  function targetCompatible(m,arch,os){
+    return !m.resource&&!m.unsupported.length&&(m.architecture===arch||m.architecture==='neutral')&&m.families.some(f=>['Windows.Desktop','Windows.Universal'].includes(f.name)&&compareVersion(os,f.min)>=0);
+  }
+  const familyKey=m=>m.name.toLowerCase()+'\0'+m.publisher;
+  function solveDependencies(main,candidates,arch,os){
+    need(['x64','x86','arm64'].includes(arch),'Invalid target architecture');version(os);
+    need(!main.manifest.framework&&targetCompatible(main.manifest,arch,os),'Main application not compatible with target or has unsupported dependencies');
+    let steps=0;
+    const eligible=candidates.filter(c=>c.manifest.framework&&targetCompatible(c.manifest,arch,os));
+    function search(pending,selected,edges){
+      need(++steps<=4096,'Dependency search limit exceeded');
+      if(!pending.length)return selected;
+      const [next,...rest]=pending,dep=next.dep,key=familyKey(dep);
+      if(dep.optional)return search(rest,selected,edges);
+      const options=selected.has(key)?[selected.get(key)]:eligible.filter(c=>familyKey(c.manifest)===key).sort((a,b)=>compareVersion(b.manifest.version,a.manifest.version)||Number(b.manifest.architecture===arch)-Number(a.manifest.architecture===arch));
+      for(const option of options){
+        if(compareVersion(option.manifest.version,dep.min)<0)continue;
+        if(next.ancestors.includes(key))continue;
+        if(selected.has(key)){const r=search(rest,selected,edges);if(r)return r;continue;}
+        const s=new Map(selected);s.set(key,option);
+        const more=option.manifest.requirements.map(d=>({dep:d,ancestors:[...next.ancestors,key]}));
+        const r=search([...more,...rest],s,edges);if(r)return r;
+      }
+      return null;
+    }
+    const chosen=search(main.manifest.requirements.map(dep=>({dep,ancestors:[familyKey(main.manifest)]})),new Map(),[]);
+    need(chosen,'Missing, conflicting, or cyclic required framework dependencies');
+    return {main,dependencies:[...chosen.values()],status:'manifest-plan-unverified'};
+  }
+  async function planCandidates(files,mainIndex,arch,os,notify=()=>{}){
+    need(Number.isInteger(mainIndex)&&files[mainIndex]?.kind==='msix','Select a main candidate');
+    version(os);need(['x64','x86','arm64'].includes(arch),'Invalid architecture');
+    const selected=files[mainIndex],pool=[selected,...files.filter((f,i)=>i!==mainIndex&&f.kind==='msix'&&f.url)];
+    need(pool.length<=24,'Too many candidates for bounded inspection; refine candidate list');
+    const budget={requests:220,bytes:32*1024*1024},inspected=[],warnings=[];
+    for(const file of pool){
+      notify('Inspecting '+(inspected.length+warnings.length+1)+'/'+pool.length+' manifests…');
+      try{
+        const kind=file.name.split('.').pop().toLowerCase(),manifest=await inspectPackage(rangeSource(file,budget),kind,arch);
+        // The metadata is not authenticated until the complete package is verified.
+        inspected.push({file,manifest});
+      }catch(e){
+        if(file===selected)throw Error('Main manifest: '+e.message);
+        warnings.push({file:file.identifier||file.name,error:e.message});
+      }
+    }
+    const result=solveDependencies(inspected[0],inspected.slice(1),arch,os);
+    return {...result,warnings,bytesRead:32*1024*1024-budget.bytes,requests:220-budget.requests,
+      offlineStatus:'unverified',note:'Required manifest frameworks only. Optional/resource/language/external content and licensing not proven. Candidate set may be incomplete.'};
+  }
+
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies};return;}
   const ID='ms-offline-poc';
   let current=null;
   function refresh(){
@@ -241,11 +473,21 @@
     host=document.createElement('div');host.id=ID;
     host.style.cssText='position:fixed!important;bottom:24px!important;left:24px!important;z-index:2147483647!important;display:block!important';
     const shadow=host.attachShadow({mode:'open'});
-    shadow.innerHTML='<style>button,select{font:14px Arial;padding:10px;border:1px solid #aaa;border-radius:8px}button{background:#0067c0;color:white;cursor:pointer}button:disabled{opacity:.6}section{width:min(560px,85vw);max-height:65vh;overflow:auto;background:#fff;color:#111;border:1px solid #999;padding:14px;border-radius:10px;box-shadow:0 4px 24px #0004;font:14px Arial}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px monospace}a{color:#005ca8;overflow-wrap:anywhere}section[hidden]{display:none}</style><button id="toggle">בדיקת התקנה אופליין</button><section hidden><strong>Catalog POC 0.2.0</strong><p>בדיקת מידע בלבד – לא נוצר EXE.</p><label>שוק <select><option>US</option><option>IL</option></select></label> <button id="check">בדוק חבילות</button><pre></pre><div id="links"></div></section>';
+    shadow.innerHTML='<style>button,select{font:14px Arial;padding:10px;border:1px solid #aaa;border-radius:8px}button{background:#0067c0;color:white;cursor:pointer}button:disabled{opacity:.6}section{width:min(560px,85vw);max-height:65vh;overflow:auto;background:#fff;color:#111;border:1px solid #999;padding:14px;border-radius:10px;box-shadow:0 4px 24px #0004;font:14px Arial}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px monospace}a{color:#005ca8;overflow-wrap:anywhere}section[hidden]{display:none}</style><button id="toggle">בדיקת התקנה אופליין</button><section hidden><strong>Catalog POC 0.4.0</strong><p>בדיקת מידע בלבד – לא נוצר EXE.</p><label>שוק <select><option>US</option><option>IL</option></select></label> <button id="check">בדוק חבילות</button><pre></pre><div id="links"></div><div id="planPanel" hidden><hr><label>חבילה ראשית <select id="mainCandidate"></select></label><br><label>ארכיטקטורה <select id="arch"><option>x64</option><option>x86</option><option>arm64</option></select></label><br><label>גרסת Windows <input id="os" value="10.0.22621.0"></label> <button id="plan">בדוק תלויות</button><pre id="planResult"></pre></div></section>';
     const section=shadow.querySelector('section'),check=shadow.querySelector('#check'),out=shadow.querySelector('pre'),links=shadow.querySelector('#links');
     shadow.querySelector('#toggle').onclick=()=>{section.hidden=!section.hidden;};
+    const planPanel=shadow.querySelector('#planPanel'),planSelect=shadow.querySelector('#mainCandidate'),planButton=shadow.querySelector('#plan'),planResult=shadow.querySelector('#planResult');
+    let candidates=[];
+    planButton.onclick=async()=>{
+      planButton.disabled=true;check.disabled=true;planResult.textContent='Reading package manifests…';
+      try{
+        const plan=await planCandidates(candidates,Number(planSelect.value),shadow.querySelector('#arch').value,shadow.querySelector('#os').value,msg=>{planResult.textContent=msg;});
+        planResult.textContent=JSON.stringify(plan,null,2);
+      }catch(e){planResult.textContent='Cannot establish dependency plan: '+e.message;}
+      finally{planButton.disabled=false;check.disabled=false;}
+    };
     check.onclick=async()=>{
-      check.disabled=true;out.textContent='Checking Microsoft endpoints…';links.replaceChildren();
+      check.disabled=true;out.textContent='Checking Microsoft endpoints…';links.replaceChildren();planPanel.hidden=true;planSelect.replaceChildren();planResult.textContent='';candidates=[];
       try{
         const urls=endpoints(id,shadow.querySelector('select').value);
         const market=shadow.querySelector('select').value;
@@ -257,6 +499,13 @@
         if(r[1].status==='fulfilled')for(const item of r[1].value){
           if(item.kind!=='win32')continue;
           const a=document.createElement('a');a.href=item.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent='Original '+item.type+' ('+(item.architecture||'unknown arch')+') – offline and hash not verified';links.append(a,document.createElement('br'));
+        }
+        if(r[2].status==='fulfilled'){
+          candidates=r[2].value.files.filter(f=>f.kind==='msix'&&f.url);
+          for(const [index,f] of candidates.entries()){
+            const option=document.createElement('option');option.value=String(index);option.textContent=f.identifier||f.name;planSelect.append(option);
+          }
+          planPanel.hidden=!candidates.length;
         }
         if(r[2].status==='fulfilled')for(const f of r[2].value.files){
           if(!f.url)continue;
