@@ -1,0 +1,47 @@
+<!doctype html><meta charset="utf-8"><title>Range transport browser regression</title><body>WAITING<script>window.module={exports:{}};</script><script src="../userscript/Microsoft-Store-Offline.user.js"></script><script>
+(async()=>{
+ const f=module.exports;
+ const assert=(v,m)=>{if(!v)throw Error(m)};
+ const reject=async(fn,pattern)=>{let error;try{await fn()}catch(e){error=e}assert(error&&pattern.test(error.message),'Expected '+pattern+', got '+error)};
+ const frame=document.createElement('iframe');document.body.append(frame);
+ const other=frame.contentWindow;
+ const foreign=new other.Uint8Array([10,20,30,40]).buffer;
+ assert(!(foreign instanceof ArrayBuffer),'fixture must use another realm');
+ const url='https://tlu.dl.delivery.mp.microsoft.com/a';
+ const original='http://tlu.dl.delivery.mp.microsoft.com/filestreamingservice/files/abc';
+ const file={kind:'msix',url,httpUrl:original,size:100,sha256:'a'.repeat(64)};
+ let mode='ok',aborts=0,calls=0;
+ window.GM_xmlhttpRequest=o=>{
+   calls++;
+   assert(o.responseType==='arraybuffer'&&o.anonymous===true&&o.redirect==='error','transport options');
+   assert(o.headers.Range==='bytes=7-10','range header');
+   const h={abort(){aborts++;o.onabort?.()}};
+   queueMicrotask(()=>{
+     if(mode==='status'){o.onreadystatechange({readyState:2,status:200});return}
+     if(mode==='oversize'){o.onprogress({loaded:5});return}
+     if(mode==='network'){o.onerror({diagnosticCode:'ERR_TEST'});return}
+     const response=mode==='short'?new other.ArrayBuffer(3):foreign;
+     const props={status:206,finalUrl:mode==='missingUrl'?'':mode==='redirect'?'https://evil.example/':o.url,responseHeaders:mode==='headers'?'Content-Range: bytes 7-11/100':'Content-Range: bytes 7-10/100',response};
+     const prototype={};
+     for(const [k,v] of Object.entries(props))Object.defineProperty(prototype,k,{get:()=>v,enumerable:false});
+     o.onload(Object.create(prototype));
+   });
+   return h;
+ };
+ const read=(allow=false,budget={requests:1,bytes:4})=>f.rangeSource(file,budget,allow).read(7,4);
+ const b=await read();assert(b instanceof Uint8Array&&b.join(',')==='10,20,30,40','cross-realm bytes through full GM callback');
+ assert(aborts===0,'successful response should not abort');
+ const http=await read(true);assert(http.join(',')==='10,20,30,40','exact original HTTP');
+ for(const [state,error] of [['short',/expected 4 bytes, received 3/],['headers',/Content-Range mismatch/],['redirect',/Unexpected range response/],['status',/did not honor/],['oversize',/Oversized/],['network',/ERR_TEST/]]){
+   mode=state;await reject(()=>read(),error);
+ }
+ mode='missingUrl';await reject(()=>read(true),/Unexpected range response/);
+ mode='ok';const count=calls;await reject(()=>read(false,{requests:0,bytes:4}),/budget exhausted/);assert(calls===count,'budget rejected before network');
+ window.GM_xmlhttpRequest=o=>{
+   o.onload({status:206,finalUrl:url,responseHeaders:'Content-Range: bytes 7-10/100',response:foreign});
+   return {abort(){throw Error('Must not abort completed success')}};
+ };
+ assert((await read()).length===4,'synchronous callback');
+ document.body.textContent='RANGE_BROWSER_PASS';
+})().catch(e=>{document.body.textContent='RANGE_BROWSER_FAIL '+e.message});
+</script>
