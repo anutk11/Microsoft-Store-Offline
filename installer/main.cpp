@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 #include <cwctype>
+#include <iterator>
 #include "archive.hpp"
 
 using namespace winrt;
@@ -155,6 +156,19 @@ static Identity identity(const LocalFile& file){
     check_hresult(id->GetPublisher(&publisher));
     return {name,takeString(publisher)};
 }
+static int deploy(const std::vector<Uri>& uris){
+    std::vector<Uri> deps(uris.begin()+1,uris.end());
+    auto dependencies=single_threaded_vector<Uri>(std::move(deps));
+    PackageManager manager;
+    std::wcout<<L"Installing for the current user using Windows deployment services...\n";
+    auto operation=manager.AddPackageAsync(uris.front(),dependencies,DeploymentOptions::None);
+    operation.Progress([](auto const&,DeploymentProgress const& p){std::wcout<<L"Deployment progress: "<<p.percentage<<L"%\n";});
+    auto result=operation.get();
+    check_hresult(result.ExtendedErrorCode());
+    std::wcout<<L"INSTALL_SUCCESS\n";
+    return 0;
+}
+#include "embedded.hpp"
 static void selfTest(){
     require(hashValid(std::wstring(64,L'A'))&&!hashValid(L"bad"),"hash input test");
     require(packagePath(L"C:\\x.MSIX")&&isBundle(L"C:\\x.AppxBundle")&&!packagePath(L"C:\\x.emsix"),"extension test");
@@ -166,15 +180,17 @@ static void selfTest(){
 }
 static void usage(){
     std::wcout<<L"StoreOfflineInstaller (local POC)\n"
-       L"  --self-test\n  --archive-check <archive or EXE path>\n  --inspect <absolute package path>\n"
+       L"  --self-test\n  --embedded-check <archive or EXE path>\n  --archive-check <archive or EXE path>\n  --inspect <absolute package path>\n"
        L"  --check|--install <path> <sha256> <package full name> [dependency path/hash/full name ...]\n"
        L"Use independently trusted digests and expected identities. --inspect alone is not trust verification.\n"
        L"Installation is per current user; no policy or license changes. Windows enforces trust.\n";
 }
 static int run(int argc,wchar_t** argv){
-    if(argc==1||(argc==2&&std::wstring(argv[1])==L"--help")){usage();return 0;}
+    if(argc==1){const auto path=selfPath();if(hasOverlay(path))return embedded(path,true);usage();return 0;}
+    if(argc==2&&std::wstring(argv[1])==L"--help"){usage();return 0;}
     if(argc==2&&std::wstring(argv[1])==L"--self-test"){selfTest();return 0;}
     const std::wstring mode=argv[1];
+    if(mode==L"--embedded-check"&&argc==3)return embedded(argv[2],false);
     if(mode==L"--archive-check"&&argc==3){
         msozip::Reader reader{std::filesystem::path(argv[2])};reader.verify();
         for(const auto& entry:reader.entries)std::cout<<entry.name<<" "<<entry.size<<" bytes\n";
@@ -203,16 +219,7 @@ static int run(int argc,wchar_t** argv){
         files.push_back(std::move(file));
     }
     if(mode==L"--check"){std::wcout<<L"PREFLIGHT_PASS (hash and identity only; Windows trust not yet checked)\n";return 0;}
-    std::vector<Uri> deps(uris.begin()+1,uris.end());
-    auto dependencies=single_threaded_vector<Uri>(std::move(deps));
-    PackageManager manager;
-    std::wcout<<L"Installing for the current user using Windows deployment services...\n";
-    auto operation=manager.AddPackageAsync(uris.front(),dependencies,DeploymentOptions::None);
-    operation.Progress([](auto const&,DeploymentProgress const& p){std::wcout<<L"Deployment progress: "<<p.percentage<<L"%\n";});
-    auto result=operation.get();
-    check_hresult(result.ExtendedErrorCode());
-    std::wcout<<L"INSTALL_SUCCESS\n";
-    return 0;
+    return deploy(uris);
 }
 int wmain(int argc,wchar_t** argv){
     try{init_apartment(apartment_type::multi_threaded);return run(argc,argv);}

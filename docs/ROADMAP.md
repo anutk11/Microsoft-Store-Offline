@@ -22,3 +22,6 @@ Added an x64 MSVC /MT console implementation with local-file checks, SHA-256 and
 
 ## 0.3.1 archive reader
 Native build 0.3.0 compiled successfully. Its smoke assertions passed but the shell propagated the final expected nonzero exit; fixed the test harness. Added a bounded, strict ZIP/ZIP64 structural and CRC reader with synthetic archive fixtures. Extraction, metadata authenticity, browser writer and actual deployment remain separate gates.
+
+## 0.3.2 staging and consent
+Added strict canonical JSON manifest, exact file coverage, bounded CRC/SHA-256 copying to a randomized user/SYSTEM ACL-protected staging directory, second preflight after staging, and self-overlay consent before the existing deployment call. CI exercises unsigned synthetic MSIX preflight and cancellation only; same-user hostile processes and abrupt termination are not fully mitigated. No trust-policy changes or actual deployment in CI. Next: browser-side writer and dependency resolver; gate 2 still requires disconnected VM deployment.

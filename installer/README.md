@@ -21,3 +21,5 @@ References:
 - https://learn.microsoft.com/en-us/windows/win32/appxpkg/how-to-query-package-identity-information
 
 `--archive-check <path>` verifies the restricted ZIP/ZIP64 format documented in docs/ARCHIVE.md. This does not authenticate packages, extract them or deploy them.
+
+`--embedded-check <archive or EXE path>` validates metadata, stages and checks packages, then cleans up without deploying. Running a stub with its own valid overlay and no arguments stages and checks the packages, displays their identities and requires typing INSTALL before deployment. A plain stub without an overlay displays help. Outer metadata is not authenticated; Windows trust checks occur only on deployment. Staging cleanup is best effort on normal exit/errors, not guaranteed after crash/power loss. Same-user hostile processes are out of scope for this POC.

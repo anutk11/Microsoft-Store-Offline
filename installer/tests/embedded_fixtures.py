@@ -1,0 +1,64 @@
+"""End-to-end staging preflight with a synthetic unsigned package. Never deploys."""
+import hashlib, io, json, os, pathlib, struct, subprocess, sys, tempfile, zipfile
+exe=pathlib.Path(sys.argv[1]).resolve()
+makeappx=sys.argv[2]
+
+def run(args, expected, marker, env=None):
+    p=subprocess.run([str(exe),*map(str,args)],capture_output=True,text=True,errors='replace',env=env)
+    if p.returncode!=expected or marker not in p.stdout+p.stderr:
+        raise AssertionError((args,p.returncode,p.stdout,p.stderr))
+    return p.stdout
+
+def overlay(data, metadata, prefix=b'MZ'):
+    b=io.BytesIO()
+    with zipfile.ZipFile(b,'w',compression=zipfile.ZIP_STORED) as z:
+        z.writestr('manifest.json',metadata)
+        z.writestr('main.msix',data)
+        z.comment=b'\0'*24
+    raw=bytearray(b.getvalue())
+    raw[-24:]=struct.pack('<8sQQ',b'MSOZIP01',len(prefix),len(raw))
+    return prefix+raw
+
+with tempfile.TemporaryDirectory() as d:
+    root=pathlib.Path(d)
+    source=root/'package';source.mkdir()
+    (source/'AppxManifest.xml').write_text('''<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">
+ <Identity Name="Example.MSOFixture" Publisher="CN=MSO Fixture" Version="1.0.0.0" ProcessorArchitecture="neutral"/>
+ <Properties><DisplayName>MSO Fixture</DisplayName><PublisherDisplayName>MSO Fixture</PublisherDisplayName><Logo>logo.png</Logo><Framework>true</Framework></Properties>
+ <Dependencies><TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0"/></Dependencies>
+ <Resources><Resource Language="en-us"/></Resources>
+</Package>''',encoding='utf-8')
+    import base64
+    (source/'logo.png').write_bytes(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aFZkAAAAASUVORK5CYII='))
+    package=root/'fixture.msix'
+    subprocess.run([makeappx,'pack','/d',str(source),'/p',str(package),'/nv','/o'],check=True)
+    inspected=run(['--inspect',package],0,'PackageFullName:')
+    identity=next(line.split(': ',1)[1].strip() for line in inspected.splitlines() if line.startswith('PackageFullName:'))
+    data=package.read_bytes()
+    item={'file':'main.msix','sha256':hashlib.sha256(data).hexdigest(),'identity':identity}
+    def metadata(obj):return json.dumps(obj,separators=(',',':')).encode('ascii')
+    valid={'version':1,'files':[item]}
+    archive=root/'fixture.exe'
+    temp=root/'staging';temp.mkdir()
+    env=dict(os.environ,TEMP=str(temp),TMP=str(temp))
+    def check(label,meta,expected,marker,payload=data):
+        archive.write_bytes(overlay(payload,meta))
+        run(['--embedded-check',archive],expected,marker,env)
+        assert not list(temp.iterdir()),('staging cleanup',label,list(temp.iterdir()))
+        print('PASS',label)
+    check('valid unsigned package preflight',metadata(valid),0,'EMBEDDED_PREFLIGHT_PASS')
+    check('hash mismatch',metadata({'version':1,'files':[dict(item,sha256='0'*64)]}),2,'Embedded SHA-256 mismatch')
+    check('identity mismatch',metadata({'version':1,'files':[dict(item,identity='Wrong_1.0.0.0_neutral__abc')]}),2,'Embedded package identity mismatch')
+    check('duplicate key',metadata(valid).replace(b'"version":1',b'"version":1,"version":1'),2,'Invalid canonical manifest')
+    check('extra file',metadata({'version':1,'files':[item,dict(item,file='dep-001.msix',identity='Other')]}),2,'Manifest/archive file count mismatch')
+    check('traversal',metadata({'version':1,'files':[dict(item,file='../main.msix')]}),2,'Invalid manifest character')
+    check('trailing metadata',metadata(valid)+b' ',2,'Trailing manifest data')
+    check('invalid package',metadata({'version':1,'files':[dict(item,sha256=hashlib.sha256(b'bad').hexdigest())]}),3,'Windows error',b'bad')
+    # Real compiled stub plus payload, with explicit cancellation; no deployment.
+    own=root/'self.exe';own.write_bytes(overlay(data,metadata(valid),exe.read_bytes()))
+    p=subprocess.run([str(own)],input='NO\n',capture_output=True,text=True,errors='replace',env=env)
+    assert p.returncode==4 and 'Installation cancelled' in p.stdout,(p.returncode,p.stdout,p.stderr)
+    assert not list(temp.iterdir())
+    print('PASS self-overlay consent cancellation')
+print('EMBEDDED_FIXTURES_PASS')

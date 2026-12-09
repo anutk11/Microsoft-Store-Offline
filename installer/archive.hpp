@@ -1,6 +1,6 @@
 #pragma once
 // Strict Store-only ZIP/ZIP64 reader for our own archive format.
-// No extraction or execution. All offsets are relative to the declared ZIP span.
+// Bounded reads and callback-based copying. All offsets are relative to the declared ZIP span.
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
@@ -135,12 +135,17 @@ public:
         for(auto s:spans){ok(s.first==last&&s.second>s.first,"ZIP overlapping or noncontiguous entries");last=s.second;}
         ok(last==cd,"Unexpected bytes before central directory");
     }
-    void verify(){
-        for(const auto& e:entries){U crc=0xffffffffU,left=e.size,p=e.data;
-            while(left){const auto n=static_cast<size_t>((std::min)(left,U(1024*1024)));crc=crcUpdate(crc,z(p,n));p+=n;left-=n;}
-            ok((crc^0xffffffffU)==e.crc,"ZIP CRC mismatch");
+    template<class Sink> void copy(const Entry& entry,Sink sink){
+        const auto it=std::find_if(entries.begin(),entries.end(),[&](const Entry& e){return e.name==entry.name&&e.size==entry.size&&e.data==entry.data&&e.local==entry.local&&e.crc==entry.crc;});
+        ok(it!=entries.end(),"Unknown archive entry");
+        U crc=0xffffffffU,left=it->size,p=it->data;
+        while(left){
+            const auto n=static_cast<size_t>((std::min)(left,U(1024*1024)));
+            auto bytes=z(p,n);crc=crcUpdate(crc,bytes);sink(bytes);p+=n;left-=n;
         }
+        ok((crc^0xffffffffU)==it->crc,"ZIP CRC mismatch");
     }
+    void verify(){for(const auto& e:entries)copy(e,[](const B&){});}
 private:
     std::vector<std::pair<U,U>> spans;
 };

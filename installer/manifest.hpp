@@ -1,0 +1,53 @@
+#pragma once
+// Deliberately narrow canonical JSON grammar: no escape sequences, unknown keys,
+// duplicate keys or numbers other than the version literal. ASCII package identifiers.
+#include "archive.hpp"
+#include <map>
+namespace msomanifest {
+struct Item {std::string file,sha256,identity;};
+class Parser {
+    const std::string& s;size_t p=0;
+    void lit(const std::string& x){msozip::ok(s.compare(p,x.size(),x)==0,"Invalid canonical manifest");p+=x.size();}
+    std::string field(size_t max){
+        const auto start=p;
+        while(p<s.size()&&s[p]!='"'){
+            const char c=s[p++];
+            msozip::ok((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='.'||c=='-'||c=='_',"Invalid manifest character");
+            msozip::ok(p-start<=max,"Manifest field too long");
+        }
+        msozip::ok(p>start&&p<s.size(),"Empty or unterminated manifest field");
+        auto value=s.substr(start,p-start);++p;return value;
+    }
+public:
+    explicit Parser(const std::string& input):s(input){}
+    std::vector<Item> parse(){
+        lit("{\"version\":1,\"files\":[");
+        std::vector<Item> items;std::set<std::string> seen,identities;
+        do{
+            if(!items.empty())lit(",");
+            msozip::ok(items.size()<128,"Too many manifest files");
+            lit("{\"file\":\"");auto file=field(64);
+            lit(",\"sha256\":\"");auto hash=field(64);
+            lit(",\"identity\":\"");auto identity=field(255);lit("}");
+            msozip::ok(msozip::safeName(file)&&file!="manifest.json","Invalid manifest filename");
+            msozip::ok(hash.size()==64&&std::all_of(hash.begin(),hash.end(),[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f');}),"Invalid SHA-256 in manifest");
+            msozip::ok((items.empty()&&file.rfind("main.",0)==0)||(!items.empty()&&file.rfind("dep-",0)==0),"Main must be first, then dependencies");
+            auto folded=identity;for(auto& c:folded)if(c>='A'&&c<='Z')c=char(c+32);
+            msozip::ok(seen.insert(file).second&&identities.insert(folded).second,"Duplicate manifest entry");
+            items.push_back({file,hash,identity});
+        }while(p<s.size()&&s[p]==',');
+        lit("]}");msozip::ok(p==s.size(),"Trailing manifest data");return items;
+    }
+};
+inline std::vector<Item> plan(msozip::Reader& reader){
+    const auto it=std::find_if(reader.entries.begin(),reader.entries.end(),[](const auto& e){return e.name=="manifest.json";});
+    msozip::ok(it!=reader.entries.end(),"Missing manifest");
+    std::string raw;raw.reserve(static_cast<size_t>(it->size));
+    reader.copy(*it,[&](const msozip::B& b){raw.append(reinterpret_cast<const char*>(b.data()),b.size());});
+    auto items=Parser(raw).parse();
+    msozip::ok(items.size()+1==reader.entries.size(),"Manifest/archive file count mismatch");
+    for(const auto& item:items)
+        msozip::ok(std::any_of(reader.entries.begin(),reader.entries.end(),[&](const auto& e){return e.name==item.file;}),"Manifest file missing from archive");
+    return items;
+}
+}
