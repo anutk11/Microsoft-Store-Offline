@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Store Offline - FE3 POC
 // @namespace    ms-store-offline
-// @version      0.5.0
+// @version      0.5.1
 // @description  Experimental offline installer builder; offline compatibility not guaranteed.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -149,6 +149,17 @@
     if(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(s))return s.toLowerCase();
     try{const b=atob(s);if(b.length!==20&&b.length!==32)return null;return Array.from(b,c=>c.charCodeAt(0).toString(16).padStart(2,'0')).join('');}catch{return null;}
   }
+  function fileSha256(f,digest){
+    const extra=childList(f,'AdditionalDigest').filter(n=>/^sha-?256$/i.test(n.getAttribute('Algorithm')||''));
+    const values=extra.map(n=>digestKey(n.textContent.trim()));
+    if(values.some(x=>x?.length!==64))return null;
+    if(digest?.length===64){
+      const alg=f.getAttribute('DigestAlgorithm');
+      if(alg&&!/^sha-?256$/i.test(alg))return null;
+      values.push(digest);
+    }
+    return new Set(values).size===1?values[0]:null;
+  }
   function parseSync(raw){
     const d=parseXML(raw),result=first(d,'SyncUpdatesResult');
     if(!result)throw Error('Missing SyncUpdatesResult');
@@ -172,8 +183,7 @@
           const identifier=f.getAttribute('InstallerSpecificIdentifier')||packageIdentity;
           const architecture=identifier.match(/_(x64|x86|arm64|arm|neutral)_/i)?.[1]?.toLowerCase()||'unknown';
           const bytes=Number(f.getAttribute('Size'));
-          const extraHashes=nodes(f,'AdditionalDigest').filter(n=>/sha-?256/i.test(n.getAttribute('Algorithm')||'')).map(n=>digestKey(n.textContent.trim())).filter(x=>x?.length===64);
-          const sha256=digest.length===64?digest:extraHashes.length===1?extraHashes[0]:null;
+          const sha256=fileSha256(f,digest);
           files.push({updateId,revision,name,identifier,packageIdentity,architecture,kind,digest,sha256,size:Number.isSafeInteger(bytes)&&bytes>0?bytes:null});
         }
       }catch{warnings.push('Unparseable revision '+id);}
@@ -184,13 +194,23 @@
   function safeCdn(s){
     const url=safeHttps(s);
     if(!url)return null;
-    const host=new URL(url).hostname;
+    const parsed=new URL(url),host=parsed.hostname;
+    if(parsed.port)return null;
     return host.endsWith('.delivery.mp.microsoft.com')||host.endsWith('.download.windowsupdate.com')?url:null;
+  }
+  // FE3 can advertise HTTP URLs. Upgrade only recognized Microsoft CDN hosts;
+  // the actual download must still succeed over HTTPS. Never fall back to HTTP.
+  function httpsCdnCandidate(raw){
+    try{
+      const u=new URL(raw);
+      if(u.protocol==='http:'&&!u.port&&!u.username&&!u.password)u.protocol='https:';
+      return safeCdn(u.href);
+    }catch{return null;}
   }
   function parseLocations(raw){
     const d=parseXML(raw),r=first(d,'GetExtendedUpdateInfo2Result');
     if(!r)throw Error('Missing file-location result');
-    return nodes(r,'FileLocation').map(n=>({digest:digestKey(val(n,'FileDigest')),url:safeCdn(val(n,'Url'))})).filter(x=>x.digest&&x.url);
+    return nodes(r,'FileLocation').map(n=>({digest:digestKey(val(n,'FileDigest')),url:httpsCdnCandidate(val(n,'Url'))})).filter(x=>x.digest&&x.url);
   }
   function matchLocations(files,locations,now=Date.now()){
     const byDigest=new Map();
@@ -595,7 +615,7 @@
     need(new Sha256().update(b).finish()===EMBEDDED_STUB.sha256,'Native stub SHA-256 mismatch');return b;
   }
 
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText};return;}
   const ID='ms-offline-poc';
   let current=null;
   function refresh(){
@@ -607,7 +627,7 @@
     host=document.createElement('div');host.id=ID;
     host.style.cssText='position:fixed!important;bottom:24px!important;left:24px!important;z-index:2147483647!important;display:block!important';
     const shadow=host.attachShadow({mode:'open'});
-    shadow.innerHTML='<style>button,select{font:14px Arial;padding:10px;border:1px solid #aaa;border-radius:8px}button{background:#0067c0;color:white;cursor:pointer}button:disabled{opacity:.6}section{width:min(560px,85vw);max-height:65vh;overflow:auto;background:#fff;color:#111;border:1px solid #999;padding:14px;border-radius:10px;box-shadow:0 4px 24px #0004;font:14px Arial}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px monospace}a{color:#005ca8;overflow-wrap:anywhere}section[hidden]{display:none}</style><button id="toggle">בדיקת התקנה אופליין</button><section hidden><strong>Catalog POC 0.5.0</strong><p>גרסה ניסיונית – תאימות אופליין טרם אומתה.</p><label>שוק <select><option>US</option><option>IL</option></select></label> <button id="check">בדוק חבילות</button><pre></pre><div id="links"></div><div id="planPanel" hidden><hr><label>חבילה ראשית <select id="mainCandidate"></select></label><br><label>ארכיטקטורה <select id="arch"><option>x64</option><option>x86</option><option>arm64</option></select></label><br><label>גרסת Windows <input id="os" value="10.0.22621.0"></label> <button id="plan">בדוק תלויות</button><pre id="planResult"></pre><button id="save" disabled>הורד EXE ניסיוני</button> <button id="cancel" disabled>ביטול</button><pre id="downloadStatus"></pre></div></section>';
+    shadow.innerHTML='<style>button,select{font:14px Arial;padding:10px;border:1px solid #aaa;border-radius:8px}button{background:#0067c0;color:white;cursor:pointer}button:disabled{opacity:.6}section{width:min(560px,85vw);max-height:65vh;overflow:auto;background:#fff;color:#111;border:1px solid #999;padding:14px;border-radius:10px;box-shadow:0 4px 24px #0004;font:14px Arial}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px monospace}a{color:#005ca8;overflow-wrap:anywhere}section[hidden]{display:none}</style><button id="toggle">בדיקת התקנה אופליין</button><section hidden><strong>Catalog POC 0.5.1</strong><p>גרסה ניסיונית – תאימות אופליין טרם אומתה.</p><label>שוק <select><option>US</option><option>IL</option></select></label> <button id="check">בדוק חבילות</button><pre></pre><div id="links"></div><div id="planPanel" hidden><hr><label>חבילה ראשית <select id="mainCandidate"></select></label><br><label>ארכיטקטורה <select id="arch"><option>x64</option><option>x86</option><option>arm64</option></select></label><br><label>גרסת Windows <input id="os" value="10.0.22621.0"></label> <button id="plan">בדוק תלויות</button><pre id="planResult"></pre><button id="save" disabled>הורד EXE ניסיוני</button> <button id="cancel" disabled>ביטול</button><pre id="downloadStatus"></pre></div></section>';
     const section=shadow.querySelector('section'),check=shadow.querySelector('#check'),out=shadow.querySelector('pre'),links=shadow.querySelector('#links');
     shadow.querySelector('#toggle').onclick=()=>{section.hidden=!section.hidden;};
     const planPanel=shadow.querySelector('#planPanel'),planSelect=shadow.querySelector('#mainCandidate'),planButton=shadow.querySelector('#plan'),planResult=shadow.querySelector('#planResult');
@@ -618,10 +638,12 @@
     cancel.onclick=()=>{cancelled=true;downloadStatus.textContent='Cancelling after current request…';};
     save.onclick=async()=>{
       if(!ready)return;
-      const selected=ready,stub=nativeStub();
+      const selected=ready;
+      let stub;
       save.disabled=true;check.disabled=true;planButton.disabled=true;cancel.disabled=false;cancelled=false;
       let sink;
       try{
+        stub=nativeStub();
         need(typeof window.showSaveFilePicker==='function','Chrome/Edge save picker required');
         const handle=await window.showSaveFilePicker({suggestedName:'OfflineSetup-'+id+'-x64.exe',types:[{description:'Windows installer',accept:{'application/octet-stream':['.exe']}}]});
         sink=await handle.createWritable();

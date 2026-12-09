@@ -31,3 +31,6 @@ Added bounded ZIP32/ZIP64 central-directory range reader, manifest CRC/inflate c
 
 ## 0.5.0 browser builder POC
 Added bounded range-to-disk streaming (not GM responseType stream), incremental SHA-256, strict ZIP64 writer, publisher-ID binding, x64-only export and CI embedding of the native stub. Build artifact is the standalone userscript. Export requires a SHA-256 from FE3 metadata and refuses ambiguous/failed manifest inspections. No server-side code or helper. Live API compatibility, genuine offline deployment, language/resource selection, signature of outer EXE and browser save-picker integration remain to be verified.
+
+## 0.5.1 live diagnostics
+0.5.0 Windows build, cross-language ZIP64 check, userscript embedding and browser/unit fixtures passed. Added independent live endpoint workflow, restricted HTTPS upgrade for FE3 CDN URLs, explicit SHA-256 algorithm/conflict validation, and caught stub errors in the export handler. Live probe uses a CI-only pinned browser driver and a restricted Node transport, not Tampermonkey. No full download or offline deployment claim. Reference for HTTP FE3 URLs: https://jackparker.co.uk/blog/generate-direct-microsoft-store-download-links-via-an-undocumented-api/ .
