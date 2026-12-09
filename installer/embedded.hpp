@@ -106,6 +106,7 @@ static int embedded(const std::wstring& path,bool install){
     require(total<=available.QuadPart,"Insufficient disk space for staging");
     std::vector<std::unique_ptr<LocalFile>> files;
     std::vector<Uri> uris;
+    std::vector<Identity> identities;
     std::set<std::wstring> names;
     for(const auto& item:plan){
         const auto it=std::find_if(reader.entries.begin(),reader.entries.end(),[&](const auto& e){return e.name==item.file;});
@@ -117,12 +118,12 @@ static int embedded(const std::wstring& path,bool install){
         require(lower(id.full)==lower(name),"Embedded package identity mismatch");
         require(names.insert(lower(id.full)).second,"Duplicate embedded identity");
         std::wcout<<L"Checked "<<id.full<<L"\nPublisher: "<<id.publisher<<L"\n";
-        uris.push_back(deploymentUri(file->path));files.push_back(std::move(file));
+        uris.push_back(deploymentUri(file->path));identities.push_back(id);files.push_back(std::move(file));
     }
     if(!install){std::wcout<<L"EMBEDDED_PREFLIGHT_PASS (hash/identity only; not trust)\n";return 0;}
     std::wcout<<L"\nPackage metadata is supplied by the outer unsigned installer; it is not proof of publisher trust.\n"
         L"Windows will enforce its package trust, licensing and policy checks. Install the packages listed above for this user? Type INSTALL: "<<std::flush;
     std::wstring answer;
     if(!std::getline(std::wcin,answer)||answer!=L"INSTALL"){std::wcout<<L"Installation cancelled.\n";return 4;}
-    return deploy(uris);
+    return deploy(uris,identities);
 }
