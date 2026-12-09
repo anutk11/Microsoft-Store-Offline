@@ -4,6 +4,7 @@
 #include <shlwapi.h>
 #include <appxpackaging.h>
 #include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.ApplicationModel.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Management.Deployment.h>
 #include <array>
@@ -175,12 +176,67 @@ static Uri deploymentUri(const std::wstring& path){
     require(uriMatchesPath(explicitUri,path),"Deployment URI path round-trip mismatch");
     return explicitUri;
 }
-static int deploy(const std::vector<Uri>& uris){
-    std::vector<Uri> deps(uris.begin()+1,uris.end());
-    auto dependencies=single_threaded_vector<Uri>(std::move(deps));
+struct FrameworkKey {
+    std::wstring family,arch;
+    std::array<unsigned,4> version{};
+};
+static bool frameworkKey(const std::wstring& full,FrameworkKey& key){
+    std::array<std::wstring,5> fields;
+    size_t start=0;
+    for(size_t i=0;i<fields.size();++i){
+        const auto end=full.find(L'_',start);
+        if((i<4&&end==std::wstring::npos)||(i==4&&end!=std::wstring::npos))return false;
+        fields[i]=full.substr(start,end==std::wstring::npos?end:end-start);
+        if(end!=std::wstring::npos)start=end+1;
+    }
+    if(fields[0].empty()||fields[4].empty()||!fields[3].empty())return false;
+    if(fields[2]!=L"x64"&&fields[2]!=L"x86"&&fields[2]!=L"arm64"&&fields[2]!=L"arm"&&fields[2]!=L"neutral")return false;
+    key.family=lower(fields[0]+L"_"+fields[4]);key.arch=fields[2];
+    start=0;
+    for(size_t i=0;i<4;++i){
+        const auto end=fields[1].find(L'.',start);
+        if((i<3&&end==std::wstring::npos)||(i==3&&end!=std::wstring::npos))return false;
+        const auto part=fields[1].substr(start,end==std::wstring::npos?end:end-start);
+        if(part.empty()||part.size()>5)return false;
+        unsigned n=0;
+        for(const auto c:part){if(c<L'0'||c>L'9')return false;n=n*10+static_cast<unsigned>(c-L'0');}
+        if(n>65535)return false;
+        key.version[i]=n;
+        if(end!=std::wstring::npos)start=end+1;
+    }
+    return true;
+}
+static bool frameworkCovers(const FrameworkKey& wanted,const FrameworkKey& installed){
+    return wanted.family==installed.family&&wanted.arch==installed.arch&&installed.version>=wanted.version;
+}
+static bool existingFramework(const PackageManager& manager,const Identity& identity){
+    FrameworkKey wanted;
+    if(!frameworkKey(identity.full,wanted))return false;
+    try{
+        for(const auto& package:manager.FindPackagesForUser(L"",wanted.family)){
+            if(!package.IsFramework()||package.IsResourcePackage()||!package.Status().VerifyIsOK())continue;
+            const auto id=package.Id();
+            FrameworkKey installed;
+            if(std::wstring(id.Publisher())!=identity.publisher||!frameworkKey(std::wstring(id.FullName()),installed)||!frameworkCovers(wanted,installed))continue;
+            std::wcout<<L"Already available: "<<id.FullName().c_str()<<L" (skip redundant framework deployment)\n";
+            return true;
+        }
+    }catch(hresult_error const& e){
+        std::wcerr<<L"Framework query unavailable (0x"<<std::hex<<static_cast<uint32_t>(e.code().value)<<std::dec<<L"); keeping bundled dependency.\n";
+    }
+    return false;
+}
+static int deploy(const std::vector<Uri>& uris,const std::vector<Identity>& identities){
+    require(!uris.empty()&&uris.size()==identities.size(),"Deployment identity count mismatch");
     PackageManager manager;
+    std::vector<Uri> deps;
+    for(size_t i=1;i<uris.size();++i){
+        if(!existingFramework(manager,identities[i]))deps.push_back(uris[i]);
+    }
+    const size_t submitCount=deps.size()+1;
+    auto dependencies=single_threaded_vector<Uri>(std::move(deps));
     std::wcout<<L"Installing for the current user using Windows deployment services...\n";
-    std::wcout<<L"Submitting "<<uris.size()<<L" verified local package paths.\n"<<std::flush;
+    std::wcout<<L"Submitting "<<submitCount<<L" verified local package paths.\n"<<std::flush;
     auto operation=manager.AddPackageAsync(uris.front(),dependencies,DeploymentOptions::None);
     operation.Progress([](auto const&,DeploymentProgress const& p){std::wcout<<L"Deployment progress: "<<p.percentage<<L"%\n"<<std::flush;});
     DeploymentResult result{nullptr};
@@ -198,6 +254,8 @@ static int deploy(const std::vector<Uri>& uris){
     if(error.value<0){
         std::wcerr<<L"Deployment error 0x"<<std::hex<<static_cast<uint32_t>(error.value)<<L": "<<result.ErrorText().c_str()<<L"\n";
     }
+    if(static_cast<uint32_t>(error.value)==0x80073D02u)
+        std::wcerr<<L"Packages are in use. Close the listed applications normally, or restart Windows and retry. No processes were forcibly closed.\n";
     check_hresult(error);
     std::wcout<<L"INSTALL_SUCCESS\n";
     return 0;
@@ -213,6 +271,11 @@ static void selfTest(){
     (void)deploymentUri(unicode);
     (void)deploymentUri(L"C:\\a #%.msix");
     (void)deploymentUri(L"C:\\a %20 #.msix");
+    FrameworkKey wanted,newer,older,wrongArch,wrongPublisher,resource;
+    require(frameworkKey(L"Example.Lib_2.0.0.0_x64__abc",wanted)&&frameworkKey(L"Example.Lib_2.1.0.0_x64__abc",newer)&&frameworkKey(L"Example.Lib_1.9.0.0_x64__abc",older),"framework identity test");
+    require(frameworkKey(L"Example.Lib_3.0.0.0_x86__abc",wrongArch)&&frameworkKey(L"Example.Lib_3.0.0.0_x64__other",wrongPublisher),"framework identity mismatch test");
+    require(frameworkCovers(wanted,wanted)&&frameworkCovers(wanted,newer)&&!frameworkCovers(wanted,older)&&!frameworkCovers(wanted,wrongArch)&&!frameworkCovers(wanted,wrongPublisher),"framework reuse selection test");
+    require(!frameworkKey(L"Example.Lib_3.0.0.0_x64_en-us_abc",resource)&&!frameworkKey(L"Example.Lib_65536.0.0.0_x64__abc",resource),"framework rejects resource or malformed version");
     HashContext ctx;unsigned char abc[]={'a','b','c'};ctx.add(abc,3);
     require(ctx.finish()==L"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","SHA-256 known answer");
     std::wcout<<L"SELF_TEST_PASS\n";
@@ -243,6 +306,7 @@ static int run(int argc,wchar_t** argv){
     require((mode==L"--check"||mode==L"--install")&&argc>=5&&(argc-2)%3==0&&(argc-2)/3<=128,"Invalid arguments (see --help)");
     std::vector<std::unique_ptr<LocalFile>> files;
     std::vector<Uri> uris;
+    std::vector<Identity> identities;
     std::set<std::wstring> names,paths;
     for(int i=2;i<argc;i+=3){
         const std::wstring expectedHash=lower(argv[i+1]),expectedName=argv[i+2];
@@ -255,10 +319,11 @@ static int run(int argc,wchar_t** argv){
         require(names.insert(lower(id.full)).second,"Duplicate package identity");
         std::wcout<<L"Checked "<<id.full<<L"\nPublisher: "<<id.publisher<<L"\n";
         uris.push_back(deploymentUri(file->path));
+        identities.push_back(id);
         files.push_back(std::move(file));
     }
     if(mode==L"--check"){std::wcout<<L"PREFLIGHT_PASS (hash and identity only; Windows trust not yet checked)\n";return 0;}
-    return deploy(uris);
+    return deploy(uris,identities);
 }
 static bool interactiveConsole(){
     DWORD input=0,output=0;
