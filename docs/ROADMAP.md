@@ -49,3 +49,6 @@ Run 48414957929 proved FE3 end-to-end metadata on Windows: 57/64/34 files and SH
 
 ## 0.5.6 real package integration
 Windows live probe confirmed full verified bytes for Media Player 1.5.216.0 and Calculator 10.2103.8.0; Paint 11.2507.371.0 manifest only. Added deterministic main candidate ranking, stale UI selection protection, and a real Calculator overlay integration job with bounded candidate attempts and 384 MiB output cap. This job uses the same solver, writer, range-replay and native preflight paths as production but an emulated browser transport and Node sink. Actual deployment, Tampermonkey save picker, licensing, and Linux TLS remain open. CI deletes the temporary app-containing EXE and publishes only diagnostics.
+
+## 0.5.7 offline acceptance and UI auto selection
+Live Calculator overlay run 48422634628 succeeded: six original packages, 40,123,427 bytes, native preflight exit 0. Added shared bounded automatic candidate planner and UI button for Calculator, Paint and Media Player, with stale-selection and concurrency checks. Added explicit offline desktop VM harness with transfer hash, adapter/default-route guard, absent-before check, native deployment, registration and human-confirmed activation. Harness not yet executed in a disconnected desktop guest. Linux FE3 TLS and actual Tampermonkey integration remain open.

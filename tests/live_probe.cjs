@@ -88,21 +88,14 @@ async function transport(o){
       out.stages.fe3={ok:resolved.files.some(x=>x.url),count:resolved.files.length,warnings:resolved.warnings.length};
       const ranked=f.rankMainCandidates(resolved.files,'Microsoft.WindowsCalculator','x64');
       out.stages.ranking={count:ranked.length,candidates:ranked.slice(0,5).map(x=>({version:x.version,bundle:x.bundle,architecture:x.architecture}))};
-      let selected=null;const failures=[];
-      for(const candidate of ranked.slice(0,5)){
-       try{
-        const plan=await f.planCandidates(resolved.files,candidate.index,'x64','10.0.26100.0',()=>{},true);
-        if(plan.main.manifest.name.toLowerCase()!=='microsoft.windowscalculator')throw Error('Unexpected main manifest identity');
-        if(plan.warnings.length)throw Error('Uninspected required framework candidates: '+plan.warnings.length);
-        const items=f.packagePlan(plan);
-        const size=items.reduce((n,x)=>n+x.size,0);
-        if(size>cap-8*1024*1024)throw Error('Package total exceeds integration budget');
-        selected=items;
-        out.stages.plan={ok:true,version:candidate.version,packages:items.map(x=>({identity:x.identity,size:x.size})),bytes:size};
-        break;
-       }catch(e){failures.push({version:candidate.version,error:e.message});}
-      }
-      if(!selected){out.stages.plan={ok:false,failures};return out;}
+      let selected;
+      try{
+       const result=await f.autoPlan(resolved.files,'Microsoft.WindowsCalculator','x64','10.0.26100.0',()=>{},true);
+       selected=result.items;
+       const size=selected.reduce((n,x)=>n+x.size,0);
+       if(size>cap-8*1024*1024)throw Error('Package total exceeds integration budget');
+       out.stages.plan={ok:true,version:result.candidate.version,packages:selected.map(x=>({identity:x.identity,size:x.size})),bytes:size};
+      }catch(e){out.stages.plan={ok:false,error:e.message};return out;}
       const sink={async write(b){
        let binary='';
        for(let p=0;p<b.length;p+=32768)binary+=String.fromCharCode(...b.subarray(p,p+32768));

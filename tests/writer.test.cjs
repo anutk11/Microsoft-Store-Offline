@@ -45,3 +45,20 @@ test('rank actual main candidates by version and architecture, exclude resource 
  const list=[row('1.0.0.0'),row('2.0.0.0','x86'),row('3.0.0.0','neutral','~',{name:'app.msixbundle'}),row('3.0.0.0'),row('4.0.0.0','neutral','en-us'),row('5.0.0.0','x64','',{sha256:null})];
  assert.deepEqual(rankMainCandidates(list,'Example.App','x64').map(x=>x.index),[2,3,0]);
 });
+
+test('automatic selection is limited to established product bindings',()=>{
+ const {knownProductFamily}=require('../userscript/Microsoft-Store-Offline.user.js');
+ assert.equal(knownProductFamily('9WZDNCRFHVN5'),'Microsoft.WindowsCalculator');
+ assert.equal(knownProductFamily('unknown'),null);
+ assert.equal(knownProductFamily('toString'),null);
+});
+test('automatic planning tries compatible versions and verifies identity',async()=>{
+ const {autoPlan,publisherId}=require('../userscript/Microsoft-Store-Offline.user.js');
+ const publisher='CN=Test',name='Example.App',suffix=publisherId(publisher);
+ const files=['2.0.0.0','1.0.0.0'].map(v=>({name:'main.msix',identifier:name+'_'+v+'_x64__'+suffix,kind:'msix',url:'https://tlu.dl.delivery.mp.microsoft.com/a',sha256:'a'.repeat(64),size:3}));
+ const tried=[];
+ const fake=async(f,i)=>{tried.push(i);if(i===0)throw Error('missing dependency');return {status:'manifest-plan-unverified',main:{file:f[i],manifest:{name,publisher,version:'1.0.0.0',architecture:'x64'}},dependencies:[],warnings:[]};};
+ const r=await autoPlan(files,name,'x64','10.0.26100.0',()=>{},false,fake);
+ assert.deepEqual(tried,[0,1]);assert.equal(r.candidate.version,'1.0.0.0');assert.equal(r.items.length,1);
+ await assert.rejects(autoPlan(files,'Wrong.App','x64','10.0.26100.0',()=>{},false,fake),/No compatible/);
+});
