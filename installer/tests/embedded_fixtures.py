@@ -55,6 +55,13 @@ with tempfile.TemporaryDirectory() as d:
     check('traversal',metadata({'version':1,'files':[dict(item,file='../main.msix')]}),2,'Invalid manifest character')
     check('trailing metadata',metadata(valid)+b' ',2,'Trailing manifest data')
     check('invalid package',metadata({'version':1,'files':[dict(item,sha256=hashlib.sha256(b'bad').hexdigest())]}),3,'Windows error',b'bad')
+    # Hebrew and URI-special characters in the staging root, with no deployment.
+    unicode_temp=root/'\u05e9\u05dc\u05d5\u05dd # %';unicode_temp.mkdir()
+    unicode_env=dict(os.environ,TEMP=str(unicode_temp),TMP=str(unicode_temp))
+    archive.write_bytes(overlay(data,metadata(valid)))
+    run(['--embedded-check',archive],0,'EMBEDDED_PREFLIGHT_PASS',unicode_env)
+    assert not list(unicode_temp.iterdir())
+    print('PASS Unicode staging path round-trip')
     # Real compiled stub plus payload, with explicit cancellation; no deployment.
     own=root/'self.exe';own.write_bytes(overlay(data,metadata(valid),exe.read_bytes()))
     p=subprocess.run([str(own)],input='NO\n',capture_output=True,text=True,errors='replace',env=env)
