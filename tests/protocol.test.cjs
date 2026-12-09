@@ -86,3 +86,10 @@ test('main selector for known product excludes framework candidates while retain
  assert.deepEqual(f.mainChoices(rows,'Microsoft.WindowsCalculator','arm64'),[2]);
  assert.deepEqual(f.mainChoices(rows,null,'x64'),[0,1,2]);
 });
+
+test('range diagnostics identify transport without exposing signed URL or server content',()=>{
+ const url='http://tlu.dl.delivery.mp.microsoft.com/filestreamingservice/files/abc?P1=secret';
+ assert.equal(f.rangeNetworkDetail({status:0,error:'net::ERR_BLOCKED_BY_CLIENT '+url},url),'http://tlu.dl.delivery.mp.microsoft.com; status 0; ERR_BLOCKED_BY_CLIENT');
+ assert.equal(f.rangeNetworkDetail({status:0,error:'@connect permission denied '+url},url),'http://tlu.dl.delivery.mp.microsoft.com; status 0; permission denied');
+ assert.equal(f.rangeNetworkDetail({status:403,error:'arbitrary response body secret'},url),'http://tlu.dl.delivery.mp.microsoft.com; status 403');
+});
