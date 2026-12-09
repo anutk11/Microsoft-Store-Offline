@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Store Offline - FE3 POC
 // @namespace    ms-store-offline
-// @version      0.5.1
+// @version      0.5.2
 // @description  Experimental offline installer builder; offline compatibility not guaranteed.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -32,6 +32,7 @@
     if (!validId(id) || !/^[A-Z]{2}$/.test(market)) throw Error('Invalid product or market');
     return {
       catalog: 'https://displaycatalog.mp.microsoft.com/v7.0/products/'+id+'?fieldsTemplate=Details&market='+market+'&languages=en-US%2Cneutral&catalogIds=4',
+      edgeCatalog: 'https://storeedgefd.dsx.mp.microsoft.com/v9.0/products/'+id+'?market='+market+'&locale=en-us&deviceFamily=Windows.Desktop',
       manifest: 'https://storeedgefd.dsx.mp.microsoft.com/v9.0/packageManifests/'+id+'?Market='+market
     };
   }
@@ -100,6 +101,30 @@
       for(const p of arr(sku?.Properties?.Packages)){collect(p?.FulfillmentData);collect(p);}
     }
     return [...categories];
+  }
+  function edgeCategories(body){
+    const skus=body?.Payload?.Skus;
+    need(Array.isArray(skus),'Unexpected StoreEdge product schema');
+    const out=new Set();
+    for(const sku of skus){
+      let d=sku?.FulfillmentData;
+      if(typeof d==='string'){try{d=JSON.parse(d);}catch{continue;}}
+      if(guid(d?.WuCategoryId))out.add(d.WuCategoryId.toLowerCase());
+    }
+    return [...out];
+  }
+  async function discoverCatalog(id,market,fetchJSON=getJSON){
+    const urls=endpoints(id,market),errors=[];
+    try{
+      const body=await fetchJSON(urls.catalog),categories=catalogCategories(body),packages=parseCatalog(body);
+      if(categories.length)return {source:'DisplayCatalog',categories,packages,errors};
+      errors.push('DisplayCatalog: no package category');
+    }catch(e){errors.push('DisplayCatalog: '+e.message);}
+    try{
+      const body=await fetchJSON(urls.edgeCatalog),categories=edgeCategories(body);
+      return {source:'StoreEdge products',categories,packages:[],errors};
+    }catch(e){errors.push('StoreEdge products: '+e.message);}
+    throw Error(errors.join('; '));
   }
   const BASELINE=[1,2,3,10,11,17,19,2359974,2359977,5143990,5169043,5169044,5169047,8788830,8806526,9125350,9154769,10809856,23110993,23110994,23110995,23110996,23110999,23111000,23111001,23111002,23111003,23111004,24513870,28880263,30077688,30486944,59830006,59830007,59830008,60484010,62450018,62450019,62450020,98959022,98959023,98959024,98959025,98959026,105939029,105995585,106017178,107825194,117765322,129905029,130040030,130040031,130040032,130040033,133399034,138372035,138372036,139536037,139536038,139536039,139536040,142045136,158941041,158941042,158941043,158941044,159776047,160733048,160733049,160733050,160733051,160733055,160733056,161870057,161870058,161870059];
   function deviceAttributes(market){
@@ -615,7 +640,7 @@
     need(new Sha256().update(b).finish()===EMBEDDED_STUB.sha256,'Native stub SHA-256 mismatch');return b;
   }
 
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog};return;}
   const ID='ms-offline-poc';
   let current=null;
   function refresh(){
@@ -627,7 +652,7 @@
     host=document.createElement('div');host.id=ID;
     host.style.cssText='position:fixed!important;bottom:24px!important;left:24px!important;z-index:2147483647!important;display:block!important';
     const shadow=host.attachShadow({mode:'open'});
-    shadow.innerHTML='<style>button,select{font:14px Arial;padding:10px;border:1px solid #aaa;border-radius:8px}button{background:#0067c0;color:white;cursor:pointer}button:disabled{opacity:.6}section{width:min(560px,85vw);max-height:65vh;overflow:auto;background:#fff;color:#111;border:1px solid #999;padding:14px;border-radius:10px;box-shadow:0 4px 24px #0004;font:14px Arial}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px monospace}a{color:#005ca8;overflow-wrap:anywhere}section[hidden]{display:none}</style><button id="toggle">בדיקת התקנה אופליין</button><section hidden><strong>Catalog POC 0.5.1</strong><p>גרסה ניסיונית – תאימות אופליין טרם אומתה.</p><label>שוק <select><option>US</option><option>IL</option></select></label> <button id="check">בדוק חבילות</button><pre></pre><div id="links"></div><div id="planPanel" hidden><hr><label>חבילה ראשית <select id="mainCandidate"></select></label><br><label>ארכיטקטורה <select id="arch"><option>x64</option><option>x86</option><option>arm64</option></select></label><br><label>גרסת Windows <input id="os" value="10.0.22621.0"></label> <button id="plan">בדוק תלויות</button><pre id="planResult"></pre><button id="save" disabled>הורד EXE ניסיוני</button> <button id="cancel" disabled>ביטול</button><pre id="downloadStatus"></pre></div></section>';
+    shadow.innerHTML='<style>button,select{font:14px Arial;padding:10px;border:1px solid #aaa;border-radius:8px}button{background:#0067c0;color:white;cursor:pointer}button:disabled{opacity:.6}section{width:min(560px,85vw);max-height:65vh;overflow:auto;background:#fff;color:#111;border:1px solid #999;padding:14px;border-radius:10px;box-shadow:0 4px 24px #0004;font:14px Arial}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px monospace}a{color:#005ca8;overflow-wrap:anywhere}section[hidden]{display:none}</style><button id="toggle">בדיקת התקנה אופליין</button><section hidden><strong>Catalog POC 0.5.2</strong><p>גרסה ניסיונית – תאימות אופליין טרם אומתה.</p><label>שוק <select><option>US</option><option>IL</option></select></label> <button id="check">בדוק חבילות</button><pre></pre><div id="links"></div><div id="planPanel" hidden><hr><label>חבילה ראשית <select id="mainCandidate"></select></label><br><label>ארכיטקטורה <select id="arch"><option>x64</option><option>x86</option><option>arm64</option></select></label><br><label>גרסת Windows <input id="os" value="10.0.22621.0"></label> <button id="plan">בדוק תלויות</button><pre id="planResult"></pre><button id="save" disabled>הורד EXE ניסיוני</button> <button id="cancel" disabled>ביטול</button><pre id="downloadStatus"></pre></div></section>';
     const section=shadow.querySelector('section'),check=shadow.querySelector('#check'),out=shadow.querySelector('pre'),links=shadow.querySelector('#links');
     shadow.querySelector('#toggle').onclick=()=>{section.hidden=!section.hidden;};
     const planPanel=shadow.querySelector('#planPanel'),planSelect=shadow.querySelector('#mainCandidate'),planButton=shadow.querySelector('#plan'),planResult=shadow.querySelector('#planResult');
@@ -666,8 +691,8 @@
       try{
         const urls=endpoints(id,shadow.querySelector('select').value);
         const market=shadow.querySelector('select').value;
-        const catalog=getJSON(urls.catalog);
-        const r=await Promise.allSettled([catalog.then(parseCatalog),getJSON(urls.manifest).then(parseManifest),catalog.then(catalogCategories).then(c=>resolveFE3(c,market))]);
+        const catalog=discoverCatalog(id,market);
+        const r=await Promise.allSettled([catalog,getJSON(urls.manifest).then(parseManifest),catalog.then(c=>resolveFE3(c.categories,market))]);
         if(!host.isConnected||current!==id)return;
         const value=x=>x.status==='fulfilled'?x.value:{error:String(x.reason)};
         out.textContent=JSON.stringify({productId:id,offlineStatus:'unverified',catalog:value(r[0]),installers:value(r[1]),fe3:value(r[2])},null,2);

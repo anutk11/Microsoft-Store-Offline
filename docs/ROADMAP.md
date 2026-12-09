@@ -34,3 +34,6 @@ Added bounded range-to-disk streaming (not GM responseType stream), incremental 
 
 ## 0.5.1 live diagnostics
 0.5.0 Windows build, cross-language ZIP64 check, userscript embedding and browser/unit fixtures passed. Added independent live endpoint workflow, restricted HTTPS upgrade for FE3 CDN URLs, explicit SHA-256 algorithm/conflict validation, and caught stub errors in the export handler. Live probe uses a CI-only pinned browser driver and a restricted Node transport, not Tampermonkey. No full download or offline deployment claim. Reference for HTTP FE3 URLs: https://jackparker.co.uk/blog/generate-direct-microsoft-store-download-links-via-an-undocumented-api/ .
+
+## 0.5.2 catalog fallback
+Live diagnostic run 48413352748 returned HTTP 403 for all three DisplayCatalog product requests; no package URL or manifest reached. Added the alternate public StoreEdge v9 product endpoint and Payload.Skus fulfillment parser, with fallback unit tests. FE3 cookie is now independently probed when catalog fails. HTTPS remains mandatory; no assertion that StoreEdge or FE3 is reachable yet. Reference: https://github.com/1NobleCyber/Get-MSStoreDownloadLinks/blob/main/Get-MSStoreDownloadLinks.ps1 .

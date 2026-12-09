@@ -12,7 +12,7 @@ function allowed(raw,method){
  const u=new URL(raw);
  if(u.protocol!=='https:'||u.username||u.password||u.port)return false;
  if(method==='GET'&&u.hostname==='displaycatalog.mp.microsoft.com')return /^\/v7\.0\/products\/[A-Z0-9]{12,16}$/i.test(u.pathname);
- if(method==='GET'&&u.hostname==='storeedgefd.dsx.mp.microsoft.com')return /^\/v9\.0\/packageManifests\/[A-Z0-9]{12,16}$/i.test(u.pathname);
+ if(method==='GET'&&u.hostname==='storeedgefd.dsx.mp.microsoft.com')return /^\/v9\.0\/(?:packageManifests|products)\/[A-Z0-9]{12,16}$/i.test(u.pathname);
  if(method==='POST'&&u.hostname==='fe3.delivery.mp.microsoft.com')return /^\/ClientWebService\/client\.asmx(?:\/secured)?$/.test(u.pathname);
  return method==='GET'&&(u.hostname.endsWith('.delivery.mp.microsoft.com')||u.hostname.endsWith('.download.windowsupdate.com'));
 }
@@ -62,15 +62,15 @@ async function transport(o){
     const f=module.exports,out={label,id,stages:{}};
     const mark=(stage,detail)=>out.stages[stage]=detail;
     let categories;
-    try{const data=await f.getJSON(f.endpoints(id).catalog);categories=f.catalogCategories(data);mark('catalog',{ok:categories.length>0,categories:categories.length});}
-    catch(e){mark('catalog',{ok:false,error:e.message});return out;}
-    if(!categories.length)return out;
+    try{const data=await f.discoverCatalog(id,'US');categories=data.categories;mark('catalog',{ok:categories.length>0,source:data.source,categories:categories.length,errors:data.errors});}
+    catch(e){categories=[];mark('catalog',{ok:false,error:e.message});}
     const endpoint='https://fe3.delivery.mp.microsoft.com/ClientWebService/client.asmx';
     const call=async(url,body)=>f.requestText(url,'POST',body,'application/soap+xml; charset=utf-8');
     const uuid=()=>crypto.randomUUID(),now=()=>new Date().toISOString();
     let cookie,parsed;
     try{const d=f.parseXML(await call(endpoint,f.cookieEnvelope(uuid(),now())));cookie=f.readCookie(d.getElementsByTagNameNS('*','GetCookieResult')[0]);mark('cookie',{ok:true});}
     catch(e){mark('cookie',{ok:false,error:e.message});return out;}
+    if(!categories.length)return out;
     try{parsed=f.parseSync(await call(endpoint,f.syncEnvelope(categories[0],cookie,'US',uuid(),now())));if(parsed.cookie)cookie=parsed.cookie;
      mark('sync',{ok:parsed.files.length>0,files:parsed.files.length,unencrypted:parsed.files.filter(x=>x.kind==='msix').length,withSha256:parsed.files.filter(x=>x.sha256).length,warnings:parsed.warnings.length});}
     catch(e){mark('sync',{ok:false,error:e.message});return out;}

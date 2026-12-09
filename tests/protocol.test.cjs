@@ -14,3 +14,15 @@ test('SHA256 metadata must be explicit and consistent',()=>{
  assert.equal(f.fileSha256(file([],'SHA256'),h),h);
  assert.equal(f.fileSha256(file([node(h,'NotSHA256')]),'c'.repeat(40)),null);
 });
+
+test('alternate catalog schema extracts only valid unique categories',()=>{
+ const id='12345678-1234-1234-1234-123456789abc';
+ assert.deepEqual(f.edgeCategories({Payload:{Skus:[{FulfillmentData:JSON.stringify({WuCategoryId:id})},{FulfillmentData:{WuCategoryId:id.toUpperCase()}},{FulfillmentData:'bad'}]}}),[id]);
+ assert.throws(()=>f.edgeCategories({}));
+});
+test('catalog discovery falls back without credentials',async()=>{
+ const calls=[],id='12345678-1234-1234-1234-123456789abc';
+ const r=await f.discoverCatalog('9WZDNCRFJ3PT','US',async url=>{calls.push(url);if(url.includes('displaycatalog'))throw Error('HTTP 403');return {Payload:{Skus:[{FulfillmentData:{WuCategoryId:id}}]}};});
+ assert.equal(r.source,'StoreEdge products');assert.deepEqual(r.categories,[id]);assert.equal(calls.length,2);assert.match(r.errors[0],/403/);
+ await assert.rejects(f.discoverCatalog('9WZDNCRFJ3PT','US',async()=>{throw Error('HTTP 403');}),/StoreEdge products/);
+});
