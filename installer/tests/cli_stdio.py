@@ -14,7 +14,7 @@ def run(args, expected, marker, **kwargs):
     assert marker in p.stdout+p.stderr,(args,p.stdout,p.stderr)
     return p
 
-help_result=run(["--help"],0,"Microsoft Store Offline installer",input="")
+help_result=run(["--help"],0,"StorePack Offline installer",input="")
 assert ("--self-test" in help_result.stdout)==diagnostics
 if diagnostics:
     run(["--self-test"],0,"SELF_TEST_PASS",input="")
@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory() as d:
     with out.open("wb") as o,err.open("wb") as e:
         p=subprocess.run([exe,"--help"],stdin=subprocess.DEVNULL,stdout=o,stderr=e,timeout=30)
         assert p.returncode==0,p.returncode
-    assert b"Microsoft Store Offline installer" in out.read_bytes()
+    assert b"StorePack Offline installer" in out.read_bytes()
     assert not err.read_bytes()
     with out.open("wb") as o,err.open("wb") as e:
         p=subprocess.run([exe,"--install"],stdin=subprocess.DEVNULL,stdout=o,stderr=e,timeout=30)
