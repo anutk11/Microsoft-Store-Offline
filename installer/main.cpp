@@ -302,7 +302,7 @@ static int deploy(const std::vector<Uri>& uris,const std::vector<Identity>& iden
     if(progressWindow.active()){
         while(operation.Status()==AsyncStatus::Started){
             progressWindow.update(progress->load(std::memory_order_relaxed));
-            MsgWaitForMultipleObjectsEx(0,nullptr,100,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+            Sleep(100); // Bounded UI polling; unrelated console messages cannot cause a busy loop.
         }
         progressWindow.update(progress->load(std::memory_order_relaxed));
     }
