@@ -371,8 +371,8 @@ static bool confirmGui(const std::vector<Identity>& ids){
 }
 #include "embedded.hpp"
 static void selfTest(){
-    const Identity app{L"App",L"CN=Test",false,false},framework{L"Framework",L"CN=Test",true,false},resource{L"Resource",L"CN=Test",false,true};
-    require(validDeploymentRoles({app})&&validDeploymentRoles({app,framework})&&!validDeploymentRoles({framework})&&!validDeploymentRoles({app,app})&&!validDeploymentRoles({app,resource})&&!validDeploymentRoles({}),"deployment role validation");
+    const Identity app{L"App",L"CN=Test",false,false},framework{L"Framework",L"CN=Test",true,false},resourceIdentity{L"Resource",L"CN=Test",false,true};
+    require(validDeploymentRoles({app})&&validDeploymentRoles({app,framework})&&!validDeploymentRoles({framework})&&!validDeploymentRoles({app,app})&&!validDeploymentRoles({app,resourceIdentity})&&!validDeploymentRoles({}),"deployment role validation");
     require(boundedProgress(0)==0&&boundedProgress(62)==62&&boundedProgress(100)==100&&boundedProgress(999)==100,"progress bounds");
     require(hashValid(std::wstring(64,L'A'))&&!hashValid(L"bad"),"hash input test");
     require(packagePath(L"C:\\x.MSIX")&&isBundle(L"C:\\x.AppxBundle")&&!packagePath(L"C:\\x.emsix"),"extension test");
