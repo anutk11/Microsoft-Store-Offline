@@ -362,9 +362,11 @@ static bool ownInteractiveConsole(){
            GetConsoleProcessList(processes,2)==1;
 }
 static constexpr wchar_t installerTitle[]=L"Microsoft Store Offline";
-static bool confirmGui(const std::vector<Identity>& ids){
+static bool confirmGui(const std::vector<Identity>& ids,const std::wstring& label={}){
     require(!ids.empty(),"No main package");
-    std::wstring message=L"Install this application for the current Windows user?\n\n"+ids.front().full+
+    std::wstring message=L"Install this application for the current Windows user?\n\n";
+    if(!label.empty())message+=L"Display name (untrusted label): "+label+L"\n";
+    message+=ids.front().full+
         L"\nPublisher (manifest): "+ids.front().publisher+L"\n\nIncluded dependencies: "+std::to_wstring(ids.size()-1)+
         L"\nExisting compatible frameworks are reused.\n\nThe outer installer is unsigned. Manifest metadata is not proof of trust. Windows checks package signatures, licensing and policy. Continue only if you trust the source.";
     return MessageBoxW(GetConsoleWindow(),message.c_str(),installerTitle,MB_ICONQUESTION|MB_YESNO|MB_DEFBUTTON2)==IDYES;
