@@ -353,7 +353,10 @@ static bool validDeploymentRoles(const std::vector<Identity>& identities){
     if(identities.empty()||identities.front().framework||identities.front().resource)return false;
     return std::all_of(identities.begin()+1,identities.end(),[](const Identity& id){return id.framework&&!id.resource;});
 }
-static int deploy(const std::vector<Uri>& uris,const std::vector<Identity>& identities){
+static DeploymentOptions resourceOptions(bool bundle,bool all){
+    return bundle&&all?DeploymentOptions::InstallAllResources:DeploymentOptions::None;
+}
+static int deploy(const std::vector<Uri>& uris,const std::vector<Identity>& identities,bool bundle=false,bool allResources=false){
     require(!uris.empty()&&uris.size()==identities.size(),"Deployment identity count mismatch");
     require(validDeploymentRoles(identities),"Invalid deployment roles: main must be an application and dependencies must be standalone frameworks");
     PackageManager manager;
@@ -367,7 +370,9 @@ static int deploy(const std::vector<Uri>& uris,const std::vector<Identity>& iden
     std::wcout<<L"Submitting "<<submitCount<<L" verified local package paths.\n"<<std::flush;
     DeploymentWindow progressWindow(graphical);
     auto progress=std::make_shared<std::atomic<unsigned>>(0);
-    auto operation=manager.AddPackageAsync(uris.front(),dependencies,DeploymentOptions::None);
+    const auto options=resourceOptions(bundle,allResources);
+    if(options==DeploymentOptions::InstallAllResources)std::wcout<<L"Installing all included bundle resources.\n";
+    auto operation=manager.AddPackageAsync(uris.front(),dependencies,options);
     operation.Progress([progress](auto const&,DeploymentProgress const& p){
         progress->store(boundedProgress(p.percentage),std::memory_order_relaxed);
         std::wcout<<L"Deployment progress: "<<p.percentage<<L"%\n"<<std::flush;
@@ -415,7 +420,7 @@ static std::wstring friendlyError(uint32_t code){
     default:return tr(L"See the technical details. Windows trust and policy checks have not been bypassed.",L"יש לעיין בפרטים הטכניים. בדיקות האמון והמדיניות של Windows לא נעקפו.");
     }
 }
-static HRESULT showTask(const wchar_t* heading,const std::wstring& body,const std::wstring& details,bool consent,bool error,int& result){
+static HRESULT showTask(const wchar_t* heading,const std::wstring& body,const std::wstring& details,bool consent,bool error,int& result,BOOL* allResources=nullptr){
     TASKDIALOG_BUTTON buttons[]={{IDYES,tr(L"Install",L"התקנה")},{IDCANCEL,tr(L"Cancel",L"ביטול")},{IDOK,tr(L"Close",L"סגירה")}};
     TASKDIALOGCONFIG config{};
     config.cbSize=sizeof(config);
@@ -427,14 +432,18 @@ static HRESULT showTask(const wchar_t* heading,const std::wstring& body,const st
     config.pszContent=body.c_str();
     config.cButtons=consent?2u:1u;config.pButtons=consent?buttons:buttons+2;
     config.nDefaultButton=consent?IDCANCEL:IDOK;
+    if(consent&&allResources){
+        *allResources=FALSE;
+        config.pszVerificationText=tr(L"Install all languages and display resources included in this bundle (uses more disk space)",L"התקנת כל השפות ומשאבי התצוגה הכלולים בחבילה (דורש יותר מקום בדיסק)");
+    }
     if(!details.empty()){
         config.pszExpandedInformation=details.c_str();
         config.pszExpandedControlText=tr(L"Show technical details",L"הצגת פרטים טכניים");
         config.pszCollapsedControlText=tr(L"Hide technical details",L"הסתרת פרטים טכניים");
     }
-    return TaskDialogIndirect(&config,&result,nullptr,nullptr);
+    return TaskDialogIndirect(&config,&result,nullptr,allResources);
 }
-static bool confirmGui(const std::vector<Identity>& ids,const std::wstring& label={}){
+static bool confirmGui(const std::vector<Identity>& ids,const std::wstring& label={},bool* allResources=nullptr){
     require(!ids.empty(),"No main package");
     std::wstring body;
     if(!label.empty())body=std::wstring(tr(L"Display name (untrusted label): ",L"שם תצוגה (לא מאומת כאמין): "))+label+L"\n\n";
@@ -447,7 +456,12 @@ static bool confirmGui(const std::vector<Identity>& ids,const std::wstring& labe
     for(const auto& id:ids){if(details.size()+id.full.size()+2>8192){details+=L"...";break;}details+=id.full+L"\n";}
     int result=IDCANCEL;
     const auto heading=tr(L"Install for the current Windows user?",L"התקנה עבור משתמש Windows הנוכחי?");
-    if(SUCCEEDED(showTask(heading,body,details,true,false,result)))return result==IDYES;
+    BOOL selected=FALSE;
+    if(allResources)*allResources=false;
+    if(SUCCEEDED(showTask(heading,body,details,true,false,result,allResources?&selected:nullptr))){
+        if(allResources)*allResources=result==IDYES&&selected!=FALSE;
+        return result==IDYES;
+    }
     return MessageBoxW(nullptr,body.c_str(),heading,MB_ICONQUESTION|MB_YESNO|MB_DEFBUTTON2|(hebrewUi?(MB_RTLREADING|MB_RIGHT):0))==IDYES;
 }
 static void showOutcome(int code,uint32_t hr,const std::wstring& detail){
@@ -465,6 +479,8 @@ static void showOutcome(int code,uint32_t hr,const std::wstring& detail){
 #include "embedded.hpp"
 #ifdef MSO_ENABLE_SELF_TEST
 static void selfTest(){
+    require(resourceOptions(true,true)==DeploymentOptions::InstallAllResources,"Bundle resource option");
+    require(resourceOptions(false,true)==DeploymentOptions::None&&resourceOptions(true,false)==DeploymentOptions::None,"Resource option must be explicitly selected for bundle");
     const bool originalLanguage=hebrewUi;
     hebrewUi=false;require(friendlyError(0x80073D02u).find(L"Close the applications")!=std::wstring::npos,"English error translation");
     require(friendlyError(0x80073D06u).find(L"newer version")!=std::wstring::npos,"English newer-version translation");
