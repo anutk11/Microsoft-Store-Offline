@@ -14,7 +14,8 @@ payload=b"synthetic preflight bytes"
 item={"file":"main.msix","sha256":hashlib.sha256(payload).hexdigest(),"identity":"Example.App_1.0.0.0_x64__0000000000000"}
 v1={"version":1,"files":[item]}
 v2={"version":2,"displayNameUtf8":"Fixture".encode().hex(),"target":"x64","files":[item]}
-for i,obj in enumerate([v1,v2]):
+v3={"version":3,"displayNameUtf8":v2["displayNameUtf8"],"target":"x64","mainKind":"store-msix","files":[item]}
+for i,obj in enumerate([v1,v2,v3]):
     raw=json.dumps(obj,separators=(",",":")).encode()
     (m/f"valid-{i}").write_bytes(raw)
     for wide in [False,True]:

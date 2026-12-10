@@ -37,9 +37,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data,size_t size){
     try{
         msomanifest::Display display;
         const auto plan=msomanifest::Parser(raw).parse(&display);
-        if(plan.empty()||plan.size()>128||(display.version!=1&&display.version!=2))std::abort();
-        if(display.version==2&&(display.nameUtf8.empty()||display.nameUtf8.size()>512||
+        if(plan.empty()||plan.size()>128||(display.version!=1&&display.version!=2&&display.version!=3))std::abort();
+        if(display.version>=2&&(display.nameUtf8.empty()||display.nameUtf8.size()>512||
            (display.target!="x64"&&display.target!="x86"&&display.target!="arm64")))std::abort();
+        if((display.version==3&&display.mainKind!="store-msix")||(display.version<3&&!display.mainKind.empty()))std::abort();
     }catch(const std::runtime_error&){/* malformed input: expected rejection */}
 #endif
     return 0;

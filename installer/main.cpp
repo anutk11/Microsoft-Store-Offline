@@ -17,6 +17,7 @@
 #include <array>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -358,36 +359,38 @@ static DeploymentOptions resourceOptions(bool bundle,bool all){
 }
 // Read-only post-deployment diagnosis; the unsigned archive hint is not proof.
 using Windows::ApplicationModel::PackageSignatureKind;
-static PackageSignatureKind installedSignature=PackageSignatureKind::None;
-template<class Query> static PackageSignatureKind bestEffortSignature(Query&& query) noexcept {
-    try{return query();}catch(...){return PackageSignatureKind::None;}
+static std::optional<PackageSignatureKind> installedSignature;
+template<class Query> static std::optional<PackageSignatureKind> bestEffortSignature(Query&& query) noexcept {
+    try{return query();}catch(...){return std::nullopt;}
 }
-static PackageSignatureKind queryMainSignature(const PackageManager& manager,const Identity& wanted,bool bundle) noexcept {
-    return bestEffortSignature([&](){
+static std::optional<PackageSignatureKind> queryMainSignature(const PackageManager& manager,const Identity& wanted,bool bundle) noexcept {
+    return bestEffortSignature([&]()->std::optional<PackageSignatureKind>{
         try{
             const auto exact=manager.FindPackageForUser(L"",wanted.full);
             if(exact&&lower(std::wstring(exact.Id().FullName()))==lower(wanted.full))return exact.SignatureKind();
         }catch(...){}
-        if(!bundle)return PackageSignatureKind::None;
+        if(!bundle)return std::nullopt;
         // A bundle can register its selected app rather than its neutral ID.
         // Only a unique current-user app in the exact family is accepted.
         const auto first=wanted.full.find(L'_'),last=wanted.full.rfind(L'_');
-        if(first==std::wstring::npos||last==first)return PackageSignatureKind::None;
+        if(first==std::wstring::npos||last==first)return std::nullopt;
         const auto family=wanted.full.substr(0,first)+wanted.full.substr(last);
-        PackageSignatureKind kind=PackageSignatureKind::None;
+        std::optional<PackageSignatureKind> kind;
         unsigned matches=0;
         for(const auto& package:manager.FindPackagesForUser(L"",family)){
             if(package.IsFramework()||package.IsResourcePackage()||package.IsBundle())continue;
             const auto id=package.Id();
             if(lower(std::wstring(id.FamilyName()))!=lower(family)||std::wstring(id.Publisher())!=wanted.publisher)continue;
-            if(++matches!=1)return PackageSignatureKind::None;
+            if(++matches!=1)return std::nullopt;
             kind=package.SignatureKind();
         }
         return kind;
     });
 }
-static const wchar_t* signatureName(PackageSignatureKind kind) noexcept {
-    switch(kind){
+static const wchar_t* signatureName(std::optional<PackageSignatureKind> kind) noexcept {
+    if(!kind)return L"Unknown";
+    switch(*kind){
+    case PackageSignatureKind::None:return L"None";
     case PackageSignatureKind::Store:return L"Store";
     case PackageSignatureKind::Developer:return L"Developer";
     case PackageSignatureKind::Enterprise:return L"Enterprise";
@@ -557,9 +560,9 @@ static void selfTest(){
     HashContext ctx;unsigned char abc[]={'a','b','c'};ctx.add(abc,3);
     require(ctx.finish()==L"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","SHA-256 known answer");
     require(bestEffortSignature([]{return PackageSignatureKind::Store;})==PackageSignatureKind::Store,"Store signature diagnostic");
-    require(bestEffortSignature([]()->PackageSignatureKind{throw std::runtime_error("simulated");})==PackageSignatureKind::None,"Signature query failure is nonfatal");
-    require(bestEffortSignature([]()->PackageSignatureKind{throw hresult_error(E_FAIL);})==PackageSignatureKind::None,"WinRT signature query failure is nonfatal");
-    require(std::wstring(signatureName(PackageSignatureKind::Store))==L"Store"&&std::wstring(signatureName(PackageSignatureKind::None))==L"Unknown","Signature CLI label");
+    require(bestEffortSignature([]()->PackageSignatureKind{throw std::runtime_error("simulated");})==std::nullopt,"Signature query failure is nonfatal");
+    require(bestEffortSignature([]()->PackageSignatureKind{throw hresult_error(E_FAIL);})==std::nullopt,"WinRT signature query failure is nonfatal");
+    require(std::wstring(signatureName(PackageSignatureKind::Store))==L"Store"&&std::wstring(signatureName(PackageSignatureKind::None))==L"None"&&std::wstring(signatureName(std::nullopt))==L"Unknown","Signature CLI label");
     std::wcout<<L"LICENSE_DIAGNOSTICS_PASS\n";
     std::wcout<<L"SELF_TEST_PASS\n";
 }

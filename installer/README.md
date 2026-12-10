@@ -47,4 +47,4 @@ The default build produces StoreOfflineInstaller.exe without the self-test entry
 
 ## Offline licensing diagnostics
 
-After successful deployment, a best-effort read-only current-user PackageManager query reports SignatureKind=Store (or Developer, Enterprise, System, Unknown). The Store-only informational note appears on the GUI success screen and CLI. Query errors or ambiguous bundle registration do not change INSTALL_SUCCESS or its exit code. No automatic launch, license acquisition or policy changes are performed.
+After successful deployment, a best-effort read-only current-user PackageManager query reports SignatureKind=Store (or Developer, Enterprise, System, None, Unknown). The Store-only informational note appears on the GUI success screen and CLI. Query errors or ambiguous bundle registration do not change INSTALL_SUCCESS or its exit code. No automatic launch, license acquisition or policy changes are performed.
