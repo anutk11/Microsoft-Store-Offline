@@ -138,7 +138,7 @@ test('bounded retry only for transient failures, never integrity or permission f
 test('Win32 offers are visible separately and never treated as MSIX payloads',()=>{
  const installer={kind:'win32',type:'exe',url:'https://vendor.example/setup.exe'};
  const offers=f.classifyOffers([installer,{...installer,url:'http://vendor.example/setup.exe'},{...installer,kind:'msix'}],[],null,'x64');
- assert.deepEqual(offers.official,[installer]);assert.equal(offers.compatible,0);assert.equal(offers.encryptedOnly,false);
+ assert.deepEqual(offers.official,[{...installer,compatibility:'unknown'}]);assert.equal(offers.compatible,0);assert.equal(offers.encryptedOnly,false);
 });
 test('encrypted main product cannot be mistaken for a downloadable framework',()=>{
  const family='example.app_8wekyb3d8bbwe',base={name:'app.msix',kind:'msix',url:'https://tlu.dl.delivery.mp.microsoft.com/a',sha256:'a'.repeat(64)};
@@ -432,4 +432,24 @@ test('catalog title is sanitized and bound to main family; filename cannot conta
  assert.equal(f.namedPlan(plan,'Real title','Other.App').displayName,undefined);
  assert.equal(f.namedPlan(plan,'Real title','Example.App').displayName,'Real title');
  assert.equal(f.installerFileName({identity:main.file.identifier,displayName:'../Test: App'},'x64'),'-Test- App-1.0.0.0-x64.exe');
+});
+
+test('expanded market profiles use consistent catalog and FE3 locales',()=>{
+ const profiles={US:'en-US',IL:'he-IL',GB:'en-GB',CA:'en-CA',AU:'en-AU',DE:'de-DE',FR:'fr-FR'};
+ for(const [market,locale] of Object.entries(profiles)){
+  const urls=f.endpoints('9WZDNCRFHVN5',market),profile=f.targetProfile(market);
+  assert.equal(profile.language,locale);
+  assert.equal(new URL(urls.edgeCatalog).searchParams.get('locale'),locale.toLowerCase());
+  assert.equal(new URL(urls.catalog).searchParams.get('languages').split(',')[0],locale);
+  assert.match(f.deviceAttributes(market),new RegExp('InstallLanguage='+locale+';OSUILocale='+locale+';'));
+ }
+ assert.throws(()=>f.targetProfile('ZZ'),/Unsupported market/);
+});
+test('Win32 offers prioritize matching architecture without asserting binary trust',()=>{
+ const base={kind:'win32',url:'https://vendor.example/setup.exe',sha256:'a'.repeat(64)};
+ const offers=f.classifyOffers([{...base,architecture:'x86'},{...base},{...base,architecture:'AMD64'}],[],null,'x64');
+ assert.deepEqual(offers.official.map(x=>x.compatibility),['match','unknown','different']);
+ assert.equal(offers.official[0].sha256,base.sha256);
+ assert.equal(f.officialCompatibility({architecture:'ARM64'},'arm64'),'match');
+ assert.equal(f.officialCompatibility({architecture:'x64'},'arm64'),'different');
 });
