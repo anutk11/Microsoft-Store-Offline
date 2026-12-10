@@ -1,0 +1,33 @@
+# Microsoft Store Offline — release candidate
+
+This package contains one standalone Tampermonkey userscript for compatible Microsoft Store applications. It does not contain any Microsoft Store app packages. No separate helper or server is required.
+
+## Install and use
+
+1. Extract this ZIP. Check the SHA-256 of Microsoft-Store-Offline.user.js against SHA256SUMS.txt, using `Get-FileHash -Algorithm SHA256 -LiteralPath .\Microsoft-Store-Offline.user.js` in PowerShell. Compare the ZIP itself to the separately downloaded SHA256SUMS.txt from the same CI artifact. Hashes are integrity checks, not a publisher signature.
+2. Install Tampermonkey in Chrome or Edge from its official distribution. Import the included .user.js file into Tampermonkey. Do not import the raw repository source, which lacks the native engines.
+3. Open a product page at https://apps.microsoft.com/. Use the Microsoft Store Offline panel. Choose the target Windows version, market and architecture, then discover packages and resolve dependencies.
+4. Keep HTTPS as the default. If necessary, you may explicitly allow the original Microsoft HTTP payload URL with authenticated SHA-256 metadata. HTTP is not confidential or authenticated transport. Metadata requests still use verified TLS.
+5. When the package plan is ready, choose where to save the EXE. Wait for the completion message. The default Range downloader is recommended for initial acceptance; streaming is optional and still needs real Tampermonkey field tests.
+6. Transfer the generated EXE to the intended Windows computer. Only execute a file whose source you trust. The installer shows package details and requests consent; Windows still checks package trust, licensing and policy. Do not disable Defender, SmartScreen, certificate verification or system policy.
+
+## What is verified and what is not
+
+The CI build validates the production native binaries, resources, archive reader/writer, CLI behavior and embedded stub byte-for-byte round trip. The ARM64 binary is cross-compiled; actual ARM64 execution and deployment are not verified. The x86 runtime smoke test runs on x64 Windows. The outer generated EXE is unsigned. A SHA-256 match does not establish who signed an executable.
+
+Real Windows CI has preflighted Store archives for Calculator, Paint and Media Player, without deploying them. A user reported successful Calculator installation with already installed frameworks on an older version. Clean desktop deployment with missing frameworks, disconnected app launch, real browser streaming/cancellation, and manual Hebrew/English GUI acceptance are still release gates. Windows may require additional resources, app services or licenses. Encrypted packages are unsupported, and original Win32 installer links are not repackaged. Host runtime dependencies and separately delivered resource/language packages are not generally resolved. Linux FE3 certificate validation has failed in diagnostic runs; TLS validation remains enabled.
+
+## עברית — התחלה מהירה
+
+- חלצו את ה-ZIP ובדקו את SHA-256 של הסקריפט מול הקובץ המצורף. אין זו חתימה דיגיטלית.
+- התקינו Tampermonkey ב-Chrome או Edge וייבאו את הקובץ Microsoft-Store-Offline.user.js מתוך החבילה.
+- פתחו דף אפליקציה בחנות Microsoft, בחרו גרסת Windows וארכיטקטורה של מחשב היעד, ואתרו את החבילות והתלויות.
+- אפשרו HTTP מקורי רק אם אתם מסכימים במפורש לכך. אימות הגיבוב והמטא-דאטה נותר חובה.
+- שמרו את המתקין והעבירו אותו למחשב היעד. הפעילו רק קובץ ממקור שאתם סומכים עליו. אין לכבות הגנות אבטחה.
+- זו גרסת מועמדת להפצה, לא גרסה יציבה. לא כל אפליקציה תעבוד ללא אינטרנט.
+
+## Diagnostics
+
+`build-info.json` identifies the source commit, workflow run, script SHA-256, architectures and embedded engine hashes. Report the source commit and the relevant sanitized error. Do not share cookies, signed download URLs, account tokens, or private paths.
+
+Repository: https://github.com/anutk11/Microsoft-Store-Offline
