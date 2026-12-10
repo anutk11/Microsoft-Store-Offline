@@ -36,6 +36,17 @@ jobs:
           path: live-probe-report.json
           if-no-files-found: warn
   real-overlay:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: Calculator
+            product: 9WZDNCRFHVN5
+          - app: Paint
+            product: 9PCFS5B6T72H
+          - app: MediaPlayer
+            product: 9WZDNCRFJ3PT
+    name: real-overlay (${{ matrix.app }})
     runs-on: windows-2022
     timeout-minutes: 20
     steps:
@@ -55,12 +66,12 @@ jobs:
       - name: Install pinned diagnostic browser driver
         shell: bash
         run: npm install --prefix "$RUNNER_TEMP/mso-probe" --no-save --ignore-scripts --package-lock=false playwright-core@1.56.1
-      - name: Build real Calculator overlay and verify natively (no deployment)
+      - name: Build real ${{ matrix.app }} overlay and verify natively (no deployment)
         shell: bash
-        run: NODE_PATH="$RUNNER_TEMP/mso-probe/node_modules" MSO_REAL_OVERLAY=1 node --use-system-ca tests/live_probe.cjs
+        run: NODE_PATH="$RUNNER_TEMP/mso-probe/node_modules" MSO_REAL_OVERLAY=1 MSO_PRODUCT_ID=${{ matrix.product }} node --use-system-ca tests/live_probe.cjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: live-overlay-report
+          name: live-overlay-report-${{ matrix.app }}
           path: live-overlay-report.json
           if-no-files-found: warn
