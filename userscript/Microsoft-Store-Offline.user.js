@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Store Offline
 // @namespace    ms-store-offline
-// @version      0.5.27
+// @version      0.5.28
 // @description  Experimental offline installer builder; offline compatibility not guaranteed.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -1080,10 +1080,33 @@
     need(pageWindow&&typeof pageWindow.showSaveFilePicker==='function','Chrome/Edge save picker required');
     return Reflect.apply(pageWindow.showSaveFilePicker,pageWindow,[options]);
   }
-  function nativeStub(){
-    need(EMBEDDED_STUB&&typeof EMBEDDED_STUB.base64==='string','Install the CI-built userscript containing the native stub');
-    const b=Uint8Array.from(atob(EMBEDDED_STUB.base64),c=>c.charCodeAt(0));
-    need(new Sha256().update(b).finish()===EMBEDDED_STUB.sha256,'Native stub SHA-256 mismatch');return b;
+  const stubMachines={x64:[0x8664,0x20b],x86:[0x14c,0x10b],arm64:[0xaa64,0x20b]};
+  function stubAvailable(arch,entries=EMBEDDED_STUB){
+    return Object.hasOwn(stubMachines,arch)&&!!entries&&Object.hasOwn(entries,arch)&&entries[arch]?.encoding==='deflate-raw';
+  }
+  function verifyStubMachine(bytes,arch){
+    need(Object.hasOwn(stubMachines,arch)&&bytes.length>=64&&bytes[0]===77&&bytes[1]===90,'Invalid native stub');
+    const d=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),p=d.getUint32(60,true);
+    need(p>=64&&p<=bytes.length-26&&d.getUint32(p,true)===0x4550,'Invalid native PE header');
+    const [machine,magic]=stubMachines[arch];
+    need(d.getUint16(p+4,true)===machine&&d.getUint16(p+24,true)===magic,'Native stub architecture mismatch');
+  }
+  async function nativeStub(arch='x64',entries=EMBEDDED_STUB){
+    need(stubAvailable(arch,entries),'Install a CI-built userscript containing the '+arch+' native stub');
+    const e=entries[arch];
+    need(Number.isInteger(e.size)&&e.size>=64&&e.size<8*1024*1024&&/^[a-f0-9]{64}$/.test(e.sha256||'')&&typeof e.base64==='string'&&e.base64.length<=12*1024*1024,'Invalid native stub metadata');
+    const packed=Uint8Array.from(atob(e.base64),c=>c.charCodeAt(0));
+    const reader=new Blob([packed]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+    const b=new Uint8Array(e.size);let p=0,done=false;
+    try{
+      for(;;){
+        const chunk=await reader.read();if(chunk.done)break;
+        need(chunk.value.length<=b.length-p,'Native stub decompression limit exceeded');
+        b.set(chunk.value,p);p+=chunk.value.length;
+      }
+      need(p===b.length&&new Sha256().update(b).finish()===e.sha256,'Native stub SHA-256 or size mismatch');
+      verifyStubMachine(b,arch);done=true;return b;
+    }finally{if(!done)await reader.cancel().catch(()=>{});reader.releaseLock();}
   }
 
   function classifyOffers(installers,files,family,arch){
@@ -1097,7 +1120,7 @@
   }
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     let host=document.getElementById(ID);
@@ -1143,7 +1166,7 @@
     <button id="toggle">יצירת מתקין אופליין</button>
     <section hidden dir="rtl">
       <header><h2>מתקין אופליין</h2><button id="close" aria-label="סגור">×</button></header>
-      <small>Microsoft Store Offline · 0.5.27 · Windows x64</small>
+      <small>Microsoft Store Offline · 0.5.28 · Windows</small>
       <p>יצירת קובץ EXE אחד עם החבילות הנדרשות. התאימות והרישוי תלויים באפליקציה.</p>
       <div class="step"><div class="stepTitle"><span class="num">1</span> איתור האפליקציה</div>
         <button id="check" class="wide">אתר חבילות בחנות</button>
@@ -1227,7 +1250,7 @@
     cancel.onclick=()=>{cancelled=true;downloadStatus.textContent='Cancelling after current request…';};
     save.onclick=async()=>{
       if(!ready||busy)return;busy=true;
-      const selected=ready,useStream=shadow.querySelector('#useStream').checked;
+      const selected=ready,useStream=shadow.querySelector('#useStream').checked,targetArch=shadow.querySelector('#arch').value;
       const controls=[...shadow.querySelectorAll('select,input')];const previous=controls.map(el=>el.disabled);controls.forEach(el=>el.disabled=true);
       progressPanel.hidden=false;progressBar.value=0;progressText.textContent='';
       const started=performance.now();
@@ -1237,9 +1260,9 @@
       try{
         const pageWindow=typeof unsafeWindow!=='undefined'?unsafeWindow:document.defaultView;
         const suggested=selected[0].identity.split('_');
-        const fileName=suggested[0]+'-'+suggested[1]+'-x64.exe';
+        const fileName=suggested[0]+'-'+suggested[1]+'-'+targetArch+'.exe';
         const handle=await savePicker(pageWindow,{suggestedName:fileName,types:[{description:'Windows installer',accept:{'application/octet-stream':['.exe']}}]});
-        stub=nativeStub();
+        stub=await nativeStub(targetArch);
         sink=await handle.createWritable();
         await buildArchive(sink,stub,selected,(item,notify,cancelled)=>downloadChunks(item,notify,cancelled,{stream:useStream}),(msg,progress)=>{
           downloadStatus.textContent=msg;
@@ -1263,7 +1286,7 @@
         if(family)need(matchesFamily(plan.main.file.identifier,family)&&plan.main.manifest.name.toLowerCase()===family.split('_')[0].toLowerCase(),'Main package identity mismatch');
         need(revision===attempt&&host.isConnected&&productId(location.href)===id&&selection.index===Number(planSelect.value)&&selection.arch===shadow.querySelector('#arch').value&&selection.os===shadow.querySelector('#os').value&&selection.http===shadow.querySelector('#allowHttp').checked,'Selection changed during inspection; repeat the check');
         planResult.textContent=JSON.stringify(plan,null,2);
-        try{need(shadow.querySelector('#arch').value==='x64','Native stub supports x64 only');need(!plan.warnings.length,'Uninspected candidates; review before packaging');nativeStub();ready=packagePlan(plan);save.disabled=false;showReady();downloadStatus.textContent='Ready to save experimental EXE; Windows licensing/compatibility not verified.';}catch(e){downloadStatus.textContent='EXE unavailable: '+e.message;}
+        try{need(stubAvailable(selection.arch),'Native installer for this target is not included in this build');need(!plan.warnings.length,'Uninspected candidates; review before packaging');ready=packagePlan(plan);save.disabled=false;showReady();downloadStatus.textContent='Ready to save experimental EXE; Windows licensing/compatibility not verified.';}catch(e){downloadStatus.textContent='EXE unavailable: '+e.message;}
       }catch(e){planNotice('בדיקת התלויות נכשלה: '+e.message);advanced.open=true;}
       finally{busy=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;check.disabled=false;}
     };
@@ -1273,8 +1296,7 @@
       const arch=shadow.querySelector('#arch'),os=shadow.querySelector('#os'),http=shadow.querySelector('#allowHttp'),market=shadow.querySelector('#market');
       const target={arch:arch.value,os:os.value,http:http.checked,main:planSelect.value,market:market.value};
       try{
-        need(target.arch==='x64','Native stub supports x64 only');
-        nativeStub();
+        need(stubAvailable(target.arch),'Native installer for this target is not included in this build');
         const result=await autoPlan(candidates,family,target.arch,target.os,planNotice,target.http);
         need(revision===attempt&&host.isConnected&&productId(location.href)===id&&arch.value===target.arch&&os.value===target.os&&http.checked===target.http&&planSelect.value===target.main&&market.value===target.market,'Selection changed; repeat the check');
         planSelect.value=String(result.candidate.index);
