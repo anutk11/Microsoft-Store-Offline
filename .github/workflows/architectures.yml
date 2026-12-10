@@ -1,0 +1,66 @@
+name: Additional native architectures
+on:
+  push:
+    paths:
+      - 'installer/**'
+      - '.github/workflows/architectures.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cross-build:
+    name: Native build (${{ matrix.arch }})
+    runs-on: windows-2022
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86
+            platform: Win32
+            machine: 332
+          - arch: arm64
+            platform: ARM64
+            machine: 43620
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Configure and compile
+        shell: pwsh
+        run: |
+          cmake -S installer -B build -A "${{ matrix.platform }}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify PE architecture and compute SHA-256
+        shell: pwsh
+        run: |
+          $exe = "build/Release/StoreOfflineInstaller.exe"
+          $f = [System.IO.File]::OpenRead((Resolve-Path $exe).Path)
+          $r = [System.IO.BinaryReader]::new($f)
+          try {
+            if ($r.ReadUInt16() -ne 0x5A4D) { throw "Missing MZ" }
+            $f.Position = 60
+            $offset = $r.ReadUInt32()
+            if ($offset -gt ($f.Length - 6)) { throw "Invalid PE offset" }
+            $f.Position = $offset
+            if ($r.ReadUInt32() -ne 0x4550) { throw "Missing PE signature" }
+            $machine = $r.ReadUInt16()
+            if ($machine -ne ${{ matrix.machine }}) { throw "Unexpected PE machine: $machine" }
+          } finally { $r.Dispose(); $f.Dispose() }
+          $hash = (Get-FileHash -Algorithm SHA256 $exe).Hash
+          "PE machine: $machine; SHA256: $hash" | Tee-Object -FilePath build/architecture-report.txt
+      - name: x86 smoke test on x64 Windows (no deployment)
+        if: matrix.arch == 'x86'
+        shell: pwsh
+        run: |
+          & build/Release/StoreOfflineInstaller.exe --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: experimental-native-${{ matrix.arch }}
+          path: |
+            build/Release/StoreOfflineInstaller.exe
+            build/architecture-report.txt
+          if-no-files-found: error
