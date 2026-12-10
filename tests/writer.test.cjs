@@ -86,3 +86,14 @@ test('aggregate progress advances across packages without resetting',async()=>{
  await buildArchive({write:async()=>{}},Buffer.from('MZ'),items,source,(msg,p)=>{assert.equal(p.total,8);seen.push(p.received);});
  assert.deepEqual(seen,[0,1,3,3,3,4,8,8,8]);
 });
+
+test('v2 canonical metadata retains strict integrity fields and safe display label',()=>{
+ const {archiveManifest}=require('../userscript/Microsoft-Store-Offline.user.js');
+ const item={file:'main.msix',sha256:'a'.repeat(64),identity:'Example.App_1.0.0.0_x64__0000000000000'};
+ assert.equal(archiveManifest([item]).version,1);
+ const main={...item,targetArch:'x64',displayName:'מחשבון'};
+ const v2=archiveManifest([main]);
+ assert.deepEqual(v2,{version:2,displayNameUtf8:Buffer.from('מחשבון').toString('hex'),target:'x64',files:[item]});
+ for(const displayName of ['ms-resource:AppName','\u202eFake','\u0000test','a'.repeat(257),''])assert.equal(Buffer.from(archiveManifest([{...main,displayName}]).displayNameUtf8,'hex').toString(),'Example.App');
+ assert.throws(()=>archiveManifest([{...main,targetArch:'invalid'}]),/Invalid installer target/);
+});
