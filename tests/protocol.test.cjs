@@ -181,3 +181,59 @@ test('integrity failure never renews or restarts download',async()=>{
  const gen=f.downloadChunks(item,()=>{},()=>false,{makeSource:()=>({async read(){throw Error('Content-Range mismatch');}}),renew:async()=>{renewals++;},wait:async()=>{}});
  await assert.rejects(gen.next(),/Content-Range mismatch/);assert.equal(renewals,0);
 });
+
+test('focused renewal matches original digest without replacing trusted metadata',async()=>{
+ const {item,row}=renewalFixture();let requested;
+ const next=await f.renewPayload(item,async x=>{requested=x;return [{digest:item.digest,url:row.url,httpUrl:row.httpUrl}];});
+ assert.equal(requested.updateId,item.updateId);assert.equal(requested.revision,item.revision);
+ assert.equal(next.sha256,item.sha256);assert.equal(next.identity,item.identity);assert.equal(next.size,item.size);assert.equal(next.url,row.url);
+ await assert.rejects(f.renewPayload(item,async()=>[{digest:'f'.repeat(40),url:row.url}]),/unavailable/);
+});
+test('stream header validation rejects 200 on resume, wrong range, encoding and redirect',()=>{
+ const {item}=renewalFixture(),url=item.url;
+ const good={status:206,finalUrl:url,responseHeaders:'Content-Range: bytes 2-'+(item.size-1)+'/'+item.size+'\r\nContent-Length: '+(item.size-2)};
+ assert.doesNotThrow(()=>f.streamHeaders(good,2,item.size,url));
+ assert.throws(()=>f.streamHeaders({...good,status:200},2,item.size,url),/status 200/);
+ assert.throws(()=>f.streamHeaders({...good,responseHeaders:good.responseHeaders.replace('bytes 2-','bytes 0-')},2,item.size,url),/Content-Range/);
+ assert.throws(()=>f.streamHeaders({...good,responseHeaders:good.responseHeaders+'\r\nContent-Encoding: gzip'},2,item.size,url),/Encoded/);
+ assert.throws(()=>f.streamHeaders({...good,finalUrl:'https://example.org/a'},2,item.size,url),/host or redirect/);
+ assert.throws(()=>f.streamHeaders({...good,responseHeaders:good.responseHeaders+'\r\nContent-Length: 2'},2,item.size,url),/Duplicate/);
+ assert.doesNotThrow(()=>f.streamHeaders({status:200,finalUrl:url,responseHeaders:'Content-Length: '+item.size},0,item.size,url));
+});
+test('stream coalescing enforces exact remaining size and discards uncommitted partial data',async()=>{
+ let closed;
+ const chunks=[new Uint8Array([1,2]),new Uint8Array([3,4,5]),new Uint8Array([6,7])];
+ const session={read:async()=>chunks.length?{value:chunks.shift(),done:false}:{done:true},close:x=>{closed=x;}};
+ const out=[];for await(const b of f.coalescedStream(session,7,()=>false,3))out.push([...b]);
+ assert.deepEqual(out,[[1,2,3],[4,5,6],[7]]);assert.equal(closed,false);
+ const over={read:async()=>({value:new Uint8Array(4),done:false}),close:x=>{closed=x;}};
+ await assert.rejects(f.coalescedStream(over,3,()=>false,3).next(),/Download size mismatch/);assert.equal(closed,true);
+});
+test('stream resumes at committed boundary after interruption, dropping buffered tail',async()=>{
+ const {item}=renewalFixture(),size=1024*1024+7,offsets=[],events=[],closures=[];
+ const target={...item,size};
+ const options={stream:true,wait:async()=>{},openStream:async(_,start)=>{
+  offsets.push(start);let calls=0;
+  return {async read(){calls++;if(start===0){if(calls===1)return {done:false,value:new Uint8Array(1024*1024+2).fill(1)};throw Error('Stream interrupted');}
+  return calls===1?{done:false,value:new Uint8Array(7).fill(2)}:{done:true};},close:abort=>closures.push(abort)};
+ }};
+ const it=f.downloadChunks(target,p=>events.push(p),()=>false,options);
+ assert.equal((await it.next()).value.length,1024*1024);assert.deepEqual(events,[]);
+ assert.deepEqual([...(await it.next()).value],Array(7).fill(2));assert.equal((await it.next()).done,true);
+ assert.deepEqual(offsets,[0,1024*1024]);assert.deepEqual(events,[1024*1024,size]);assert.deepEqual(closures,[true,false]);
+});
+test('unsupported stream falls back at current offset, but invalid headers never fall back',async()=>{
+ const {item}=renewalFixture(),target={...item,size:3};let ranges=0;
+ const options={stream:true,openStream:async()=>{throw Error('Stream initialization unavailable');},makeSource:()=>({read:async(p,n)=>{ranges++;assert.equal(p,0);return new Uint8Array(n);}})};
+ const out=[];for await(const b of f.downloadChunks(target,()=>{},()=>false,options))out.push(b.length);
+ assert.deepEqual(out,[3]);assert.equal(ranges,1);
+ await assert.rejects(f.downloadChunks(target,()=>{},()=>false,{...options,openStream:async()=>{throw Error('Stream Content-Range mismatch');}}).next(),/Content-Range/);
+ assert.equal(ranges,1);
+});
+test('idle watchdog aborts stream and cancels reader',async()=>{
+ const {item}=renewalFixture(),target={...item,size:3};let aborted=0,cancelled=0;
+ const request=o=>{o.onloadstart({status:206,finalUrl:target.url,responseHeaders:'Content-Range: bytes 0-2/3',response:{getReader:()=>({read:()=>new Promise(()=>{}),cancel:()=>{cancelled++;return Promise.resolve();}})}});return {abort(){aborted++;}};};
+ const session=await f.openRangeStream(target,0,()=>false,request,5);
+ await assert.rejects(session.read(),/Stream idle timeout/);
+ assert.equal(aborted,1);assert.equal(cancelled,1);
+});
