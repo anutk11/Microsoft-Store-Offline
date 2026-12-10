@@ -1,5 +1,6 @@
 """Synthetic archive acceptance tests. No Windows deployment or network."""
 import io
+import random
 import pathlib
 import struct
 import subprocess
@@ -58,4 +59,21 @@ with tempfile.TemporaryDirectory() as tmp:
     b=bytearray(archive());p=b.index(b'PK\x01\x02');struct.pack_into('<I',b,p+42,0xfffffffe);check('bad local offset',b,False)
     b=bytearray(archive(descriptor=True));p=b.index(b'PK\x07\x08');b[p+4]^=1;check('descriptor CRC',b,False)
     b=bytearray(archive(zip64=True));p=b.index(b'PK\x06\x07');struct.pack_into('<Q',b,p+8,0xffffffffffffffff);check('bad ZIP64 locator',b,False)
+    # Exercise CRC across native one-MiB read boundaries using independent
+    # Python zipfile CRCs. The data is deterministic, not compressed.
+    rng = random.Random(20261210)
+    large = rng.randbytes(3*1024*1024+17)
+    check('multi-chunk CRC ZIP64',archive([('manifest.json',b'{}'),('main.msix',large)],zip64=True,descriptor=True),True)
+    b=bytearray(archive([('manifest.json',b'{}'),('main.msix',large)],zip64=True))
+    b[b.index(large[:32])+1024*1024]^=1
+    check('CRC corruption across chunk boundary',b,False)
+    # Mutate one bit in structural records and payload, and require that
+    # malformed geometry, flags, names or CRCs never pass validation.
+    original=archive(zip64=True,descriptor=True)
+    p=original.index(b'PK\x01\x02')
+    for label,off in [('central signature',p),('central flags',p+9),('central compression',p+10),
+                      ('central CRC',p+16),('central name length',p+28),('central disk',p+34),
+                      ('local signature',len(prefix)),('local flags',len(prefix)+7),
+                      ('local name length',len(prefix)+26),('footer magic',len(original)-24)]:
+        b=bytearray(original);b[off]^=0x40;check('mutated '+label,b,False)
 print('ARCHIVE_FIXTURES_PASS')
