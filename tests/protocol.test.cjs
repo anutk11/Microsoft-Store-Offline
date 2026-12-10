@@ -383,3 +383,19 @@ test('observed CDN internal TLS alert permits only consent-gated original HTTP',
  assert.match(mixed,/permission denied/);
  assert.equal(f.eligibleHttpFallback(Error('Range network error ('+mixed+')')),false);
 });
+
+test('failed metadata in an abandoned newer transitive branch remains blocking',async()=>{
+ const {dep,entry,os}=lazyFixture(),main=entry('Example.App','1.0.0.0',[dep('Example.Lib')],false);
+ const older=entry('Example.Lib','1.0.0.0'),newer=entry('Example.Lib','2.0.0.0',[dep('Example.Child')]),child=entry('Example.Child','1.0.0.0');
+ const unrelated=entry('Unrelated.Lib','1.0.0.0');
+ const map=new Map([[older.file,older],[newer.file,newer]]);
+ const calls=[];
+ const result=await f.lazyDependencyPlan(main,[older.file,newer.file,child.file,unrelated.file],'x64',os,async file=>{
+   calls.push(file);if(file===child.file)throw Error('Range timeout');return map.get(file);
+ });
+ assert.deepEqual(result.dependencies,[older]);
+ assert.equal(result.warnings.length,1);
+ assert.match(result.warnings[0].error,/Unresolved alternate dependency branch/);
+ assert.equal(result.warnings[0].file,child.file.identifier);
+ assert(!calls.includes(unrelated.file));
+});
