@@ -84,6 +84,13 @@
   if(typeof module==='object'&&module.exports)module.exports={validateRequest,boundedBody,request};
   else{
     Object.defineProperty(globalThis,'GM_xmlhttpRequest',{value:request,writable:false,configurable:false});
+    Object.defineProperty(globalThis,'StorePackOriginalHttpMode',{value:()=>true,writable:false,configurable:false});
+    Object.defineProperty(globalThis,'StorePackLoadStub',{value:async(resource,size)=>{
+      if(!/^engines\/(?:x64|x86|arm64)\.deflate$/.test(resource)||!Number.isInteger(size)||size<1||size>8*1024*1024)throw Error('Invalid native resource');
+      const url=chrome.runtime.getURL(resource),response=await fetch(url,{credentials:'omit',redirect:'error'});
+      if(!response.ok||response.url!==url||response.redirected)throw Error('Native resource unavailable');
+      return boundedBody(response,size);
+    },writable:false,configurable:false});
     Object.defineProperty(globalThis,'StorePackHttpPermission',{value:()=>chrome.permissions.request({origins:[httpPattern]}),writable:false,configurable:false});
   }
 })();
