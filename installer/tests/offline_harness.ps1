@@ -10,7 +10,7 @@ if(-not $fn){throw 'Missing process helper'}
 . ([scriptblock]::Create($fn.Extent.Text))
 $exePath=(Resolve-Path $Exe).Path
 $r=Invoke-InstallerProcess -Path $exePath -Arguments '--help'
-if($r.ExitCode -ne 0 -or $r.Stdout -notmatch 'Microsoft Store Offline installer'){throw 'GUI process capture failed'}
+if($r.ExitCode -ne 0 -or $r.Stdout -notmatch 'StorePack Offline installer'){throw 'GUI process capture failed'}
 $r=Invoke-InstallerProcess -Path $exePath -Arguments '--inspect "\\server\share\test.msix"'
 if($r.ExitCode -ne 2 -or $r.Stderr -notmatch 'absolute local'){throw 'GUI error capture failed'}
 Write-Output 'OFFLINE_HARNESS_PROCESS_PASS (no deployment)'
