@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Store Offline
 // @namespace    ms-store-offline
-// @version      0.5.26
+// @version      0.5.27
 // @description  Experimental offline installer builder; offline compatibility not guaranteed.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -322,11 +322,11 @@
     const soap=async(url,body)=>requestText(url,'POST',body,'application/soap+xml; charset=utf-8');
     const uuid=()=>crypto.randomUUID(),now=()=>new Date().toISOString();
     const doc=parseXML(await soap(FE3,cookieEnvelope(uuid(),now())));
-    let cookie=readCookie(first(doc,'GetCookieResult'));
+    let cookie=readCookie(first(doc,'GetCookieResult'));fe3SessionCookie=cookie;
     const files=[],warnings=[];
     for(const category of categories){
       const parsed=parseSync(await soap(FE3,syncEnvelope(category,cookie,market,uuid(),now(),arch,os)));
-      if(parsed.cookie)cookie=parsed.cookie;
+      if(parsed.cookie){cookie=parsed.cookie;fe3SessionCookie=cookie;}
       warnings.push(...parsed.warnings);
       const groups=new Map();
       for(const f of parsed.files){
@@ -389,8 +389,8 @@
     else if(/not allowed|permission|@connect|denied/i.test(raw))bits.push('permission denied');
     else if(/mixed.content/i.test(raw))bits.push('mixed content');
     else if(/redirect/i.test(raw))bits.push('redirect');
-    else if(/failed to fetch|networkerror|network error/i.test(raw))bits.push('fetch failed');
     else if(/certificate|ssl|tls/i.test(raw))bits.push('TLS error');
+    else if(/failed to fetch|networkerror|network error/i.test(raw))bits.push('fetch failed');
     return bits.join('; ');
   }
   async function probePayload(file,allowHttp=false){
@@ -815,10 +815,20 @@
       return {file:(i===0?'main':'dep-'+String(i).padStart(3,'0'))+'.'+ext,sha256:digest,identity,url:file.url,httpUrl:file.httpUrl,allowHttp,ranges,size:file.size,kind:'msix',updateId:file.updateId,revision:file.revision,digest:file.digest,origin:file.origin};
     });
   }
+  function transientNetworkDetail(msg,prefix){
+    if(!msg.startsWith(prefix+' network error (')||!msg.endsWith(')'))return false;
+    const fields=msg.slice((prefix+' network error (').length,-1).split('; ');
+    // Only sanitized diagnostics from rangeNetworkDetail. Never retry a
+    // known certificate, policy, permission or redirect error as generic 0.
+    if(fields.slice(1).some(x=>/^(?:permission denied|mixed content|redirect|TLS error|ERR_CERT_|ERR_SSL_|ERR_BLOCKED_|ERR_ACCESS_DENIED|UNABLE_TO_GET_ISSUER_CERT_LOCALLY)/.test(x)))return false;
+    const status=fields.find(x=>/^status \d+$/.test(x));
+    if(status&&!/^status (?:0|408|429|500|502|503|504)$/.test(status))return false;
+    return fields.slice(1).every(x=>/^(?:status (?:0|408|429|500|502|503|504)|fetch failed|ERR_CONNECTION_RESET|ERR_CONNECTION_CLOSED|ERR_NETWORK_CHANGED|ERR_TIMED_OUT|ERR_INTERNET_DISCONNECTED|ERR_CONNECTION_ABORTED|ECONNRESET|ETIMEDOUT)$/.test(x));
+  }
   function transientRangeError(error){
     const msg=String(error?.message||'');
     return /^Range timeout(?: |$|\()/.test(msg)
-      || /^Range network error \([^)]*(?:ERR_CONNECTION_RESET|ERR_CONNECTION_CLOSED|ERR_NETWORK_CHANGED|ERR_TIMED_OUT|ECONNRESET|ETIMEDOUT|status (?:408|429|500|502|503|504))\b/.test(msg)
+      ||transientNetworkDetail(msg,'Range')
       || /^Server did not honor HTTP Range \(status (?:408|429|500|502|503|504)\)$/.test(msg);
   }
   async function readWithRetry(read,cancelled=()=>false,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
@@ -856,14 +866,24 @@
     need(url&&!urlExpired(url,now),'Renewed package URL unavailable or expired');
     return next;
   }
+  // Session memory only; never include cookie data in a package plan,
+  // diagnostic JSON, output archive or persistent browser storage.
+  let fe3SessionCookie=null;
+  function usableCookie(cookie,now=Date.now()){
+    return !!(cookie&&typeof cookie.data==='string'&&cookie.data.length>0&&cookie.data.length<=65536&&Date.parse(cookie.expires)>now+60000);
+  }
   async function revisionLocations(item){
     const {market,arch,os}=item.origin;
     targetProfile(market,arch,os);
     const soap=(url,body)=>requestText(url,'POST',body,'application/soap+xml; charset=utf-8');
     const uuid=()=>crypto.randomUUID(),now=()=>new Date().toISOString();
-    const doc=parseXML(await soap(FE3,cookieEnvelope(uuid(),now())));
-    const cookie=readCookie(first(doc,'GetCookieResult'));
-    return parseLocations(await soap(FE3_SECURED,infoEnvelope(item,cookie,market,uuid(),now(),arch,os)));
+    if(!usableCookie(fe3SessionCookie)){
+      const doc=parseXML(await soap(FE3,cookieEnvelope(uuid(),now())));
+      fe3SessionCookie=readCookie(first(doc,'GetCookieResult'));
+    }
+    const cookie=fe3SessionCookie;
+    try{return parseLocations(await soap(FE3_SECURED,infoEnvelope(item,cookie,market,uuid(),now(),arch,os)));}
+    catch(e){if(fe3SessionCookie===cookie)fe3SessionCookie=null;throw e;}
   }
   async function renewPayload(item,locationsFor=revisionLocations){
     need(renewable(item),'Missing original authenticated revision metadata');
@@ -901,13 +921,13 @@
     need(url&&start>=0&&start<item.size,'Invalid stream target');
     return new Promise((resolve,reject)=>{
       let reader=null,handle=null,closed=false,opened=false,failure=null,abortPending=false;
-      let connectTimer,poll;
+      let connectTimer,poll,rejectRead=null;
       const abort=()=>{abortPending=true;try{handle?.abort();}catch{}};
       const close=(abortRequest=true)=>{
         if(closed)return;closed=true;clearTimeout(connectTimer);clearInterval(poll);
         if(abortRequest){if(reader){try{Promise.resolve(reader.cancel()).catch(()=>{});}catch{}}abort();}
       };
-      const fail=e=>{if(closed)return;failure=e;close();if(!opened)reject(e);};
+      const fail=e=>{if(closed)return;failure=e;if(rejectRead)rejectRead(e);close();if(!opened)reject(e);};
       connectTimer=setTimeout(()=>fail(Error('Stream initialization unavailable')),25000);
       poll=setInterval(()=>{if(cancelled())fail(Error('Download cancelled'));},200);
       const startStream=r=>{
@@ -921,14 +941,14 @@
               if(failure)throw failure;
               let timer;
               try{
-                const result=await Promise.race([reader.read(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Stream idle timeout')),idleMs);})]);
+                const result=await Promise.race([reader.read(),new Promise((_,reject)=>{rejectRead=reject;timer=setTimeout(()=>reject(Error('Stream idle timeout')),idleMs);})]);
                 if(failure)throw failure;
                 return result;
               }catch(e){
                 if(failure)throw failure;
                 const error=e?.message==='Stream idle timeout'?e:Error('Stream interrupted');
                 fail(error);throw error;
-              }finally{clearTimeout(timer);}
+              }finally{rejectRead=null;clearTimeout(timer);}
             },
             close
           });
@@ -973,7 +993,7 @@
     }finally{session.close(!complete);}
   }
   function transientStreamError(e){
-    return ['Stream idle timeout','Stream interrupted','Stream ended early'].includes(e?.message)||/^Stream network error \([^)]*(?:ERR_CONNECTION_RESET|ERR_CONNECTION_CLOSED|ERR_NETWORK_CHANGED|ERR_TIMED_OUT|ECONNRESET|ETIMEDOUT)\b/.test(String(e?.message||''))||transientRangeError(e);
+    return ['Stream idle timeout','Stream interrupted','Stream ended early'].includes(e?.message)||transientNetworkDetail(String(e?.message||''),'Stream')||transientRangeError(e);
   }
   async function* downloadChunks(item,notify,cancelled,options={}){
     // Each successful read is yielded once. The async generator is resumed
@@ -981,11 +1001,15 @@
     // A failed write terminates the archive; it is never retried here.
     const budget={requests:6*Math.ceil(item.size/zipLimit)+4,bytes:6*item.size+4*zipLimit};
     const makeSource=options.makeSource||rangeSource,renew=options.renew||renewPayload;
-    let current=item,source=null,renewals=0,useStream=options.stream===true,reconnects=0,consecutive=0;
-    async function refresh(){
+    let current=item,source=null,renewals=0,useStream=options.stream===true,reconnects=0,consecutive=0,lastRenewOffset=-1,stalledRenewals=0,lastRenewTime=0;
+    const pause=options.wait||(ms=>new Promise(resolve=>setTimeout(resolve,ms)));
+    async function refresh(offset){
       need(!cancelled(),'Download cancelled');
-      need(renewable(current)&&renewals<2,'Package URL renewal unavailable or limit reached');
-      renewals++;
+      stalledRenewals=offset===lastRenewOffset?stalledRenewals+1:1;
+      need(renewable(current)&&renewals<6&&stalledRenewals<=2,'Package URL renewal unavailable or limit reached');
+      if(renewals){const delay=Math.max(0,2000-(Date.now()-lastRenewTime));if(delay)await pause(delay);}
+      need(!cancelled(),'Download cancelled');
+      renewals++;lastRenewOffset=offset;lastRenewTime=Date.now();
       const next=await renew(current);
       need(!cancelled(),'Download cancelled');
       current=next;source=null;
@@ -993,7 +1017,7 @@
     for(let p=0;p<item.size;){
       need(!cancelled(),'Download cancelled');
       const n=Math.min(zipLimit,item.size-p);
-      if(renewable(current)&&urlExpired(payloadUrl(current,current.allowHttp===true),Date.now(),p===0?120000:30000))await refresh();
+      if(renewable(current)&&urlExpired(payloadUrl(current,current.allowHttp===true),Date.now(),p===0?120000:30000))await refresh(p);
       if(useStream){
         const before=p;
         try{
@@ -1007,7 +1031,7 @@
           if(cancelled())throw Error('Download cancelled');
           if(e?.message==='Stream initialization unavailable'&&p===before){useStream=false;continue;}
           if(p===item.size)throw e;
-          if(renewalError(e)&&renewable(current)){await refresh();continue;}
+          if(renewalError(e)&&renewable(current)){await refresh(p);continue;}
           if(!transientStreamError(e))throw e;
           consecutive=p>before?1:consecutive+1;
           if(++reconnects>12||consecutive>3)throw e;
@@ -1021,7 +1045,7 @@
       catch(e){
         if(cancelled())throw Error('Download cancelled');
         if(!renewalError(e)||!renewable(current))throw e;
-        await refresh();continue;
+        await refresh(p);continue;
       }
       need(b instanceof Uint8Array&&b.length===n,'Invalid downloaded chunk');
       need(!cancelled(),'Download cancelled');
@@ -1073,7 +1097,7 @@
   }
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     let host=document.getElementById(ID);
@@ -1119,7 +1143,7 @@
     <button id="toggle">יצירת מתקין אופליין</button>
     <section hidden dir="rtl">
       <header><h2>מתקין אופליין</h2><button id="close" aria-label="סגור">×</button></header>
-      <small>Microsoft Store Offline · 0.5.26 · Windows x64</small>
+      <small>Microsoft Store Offline · 0.5.27 · Windows x64</small>
       <p>יצירת קובץ EXE אחד עם החבילות הנדרשות. התאימות והרישוי תלויים באפליקציה.</p>
       <div class="step"><div class="stepTitle"><span class="num">1</span> איתור האפליקציה</div>
         <button id="check" class="wide">אתר חבילות בחנות</button>
