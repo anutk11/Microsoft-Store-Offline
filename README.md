@@ -56,3 +56,9 @@ StorePack Offline source code is licensed under the [MIT License](LICENSE). Thir
 `VERSION` is canonical. Run `python tools/sync_version.py` after changing it; CI rejects drift in the checked-in userscript header, panel, manifest and README. Native resources and distribution builders read or validate against VERSION.
 
 GitHub permissions declare only the Winget repository paths, and extension CSP and both transport validators enforce the repository/path allowlist. Chromium ignores path components of host permissions, so they are not a path-level security boundary by themselves. Tampermonkey's @connect is host-level; the shared Winget endpoint validator restricts every request and rejects unexpected redirects.
+
+## Offline installation versus first launch
+
+Offline refers to transferring and installing verified local packages and available dependencies, not a promise of offline activation. A Store-signed app may need a brief online entitlement check at first launch without a cached/OEM license. In a user-reported clean Windows Sandbox with networking disabled, Media Player (Microsoft.ZuneMusic 11.2610.5.0) and four dependencies registered successfully with Status Ok; first launch failed with PLM `0xD0000272`, then ReactiveLicensing `0x800704cf`. Record deployment PASS and launch FAIL separately. Never disable ClipSVC, LicenseManager, TLS or signing policy. See [offline acceptance](docs/OFFLINE_TEST.md).
+
+עברית: אופליין מתייחס להתקנת החבילות והתלויות המאומתות. הפעלה ראשונה של אפליקציה חתומת Store עשויה לדרוש אינטרנט לבדיקת רישיון. בדיקת Media Player ב-Sandbox מנותק הצליחה בהתקנה ונכשלה בהפעלה הראשונה.
