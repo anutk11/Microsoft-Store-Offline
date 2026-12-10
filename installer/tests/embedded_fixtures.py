@@ -49,6 +49,18 @@ with tempfile.TemporaryDirectory() as d:
         assert not list(temp.iterdir()),('staging cleanup',label,list(temp.iterdir()))
         print('PASS',label)
     check('valid unsigned package preflight',metadata(valid),0,'EMBEDDED_PREFLIGHT_PASS')
+    v2={'version':2,'displayNameUtf8':'מחשבון'.encode('utf-8').hex(),'target':'x64','files':[item]}
+    check('v2 UTF-8 display preflight',metadata(v2),0,'Manifest v2 target: x64')
+    check('v2 malformed hex',metadata(dict(v2,displayNameUtf8='zz')),2,'Invalid display name encoding')
+    check('v2 invalid UTF-8',metadata(dict(v2,displayNameUtf8='ff')),2,'Invalid display name UTF-8')
+    check('v2 NUL label',metadata(dict(v2,displayNameUtf8='00')),2,'Unsafe display name character')
+    check('v2 bidi override',metadata(dict(v2,displayNameUtf8='\u202e'.encode('utf-8').hex())),2,'Unsafe display name character')
+    check('v2 wrong architecture',metadata(dict(v2,target='arm64')),2,'Installer target does not match native engine')
+    check('v2 unknown target',metadata(dict(v2,target='arm')),2,'Invalid installer target')
+    check('v2 extra key',metadata(dict(v2,unexpected=True)),2,'Invalid canonical manifest')
+    check('v2 wrong identity despite friendly label',metadata(dict(v2,files=[dict(item,identity='Wrong_1.0.0.0_neutral__abc')])),2,'Embedded package identity mismatch')
+    check('v2 wrong hash despite friendly label',metadata(dict(v2,files=[dict(item,sha256='0'*64)])),2,'Embedded SHA-256 mismatch')
+
     check('hash mismatch',metadata({'version':1,'files':[dict(item,sha256='0'*64)]}),2,'Embedded SHA-256 mismatch')
     check('identity mismatch',metadata({'version':1,'files':[dict(item,identity='Wrong_1.0.0.0_neutral__abc')]}),2,'Embedded package identity mismatch')
     check('duplicate key',metadata(valid).replace(b'"version":1',b'"version":1,"version":1'),2,'Invalid canonical manifest')
