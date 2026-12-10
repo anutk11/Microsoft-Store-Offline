@@ -91,7 +91,7 @@ def main():
             if not dec.eof or dec.unused_data or dec.unconsumed_tail or len(binary)!=e["size"] or hashlib.sha256(binary).hexdigest()!=e["sha256"]:
                 raise ValueError("Engine digest/size mismatch")
             pe=struct.unpack_from("<I",binary,60)[0]
-            if binary[:2]!=b"MZ" or not 64<=pe<=len(binary)-26 or binary[pe:pe+4]!=b"PE\\0\\0" or (struct.unpack_from("<H",binary,pe+4)[0],struct.unpack_from("<H",binary,pe+24)[0])!=machines[arch]:
+            if binary[:2]!=b"MZ" or not 64<=pe<=len(binary)-26 or binary[pe:pe+4]!=b"PE\0\0" or (struct.unpack_from("<H",binary,pe+4)[0],struct.unpack_from("<H",binary,pe+24)[0])!=machines[arch]:
                 raise ValueError("Engine architecture mismatch")
             resource=f"engines/{arch}.deflate"
             (dest/resource).write_bytes(packed)
