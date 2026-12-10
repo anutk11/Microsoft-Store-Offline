@@ -14,7 +14,7 @@ const {chromium}=require('playwright');
    channel:'chromium',headless:true,args:['--disable-extensions-except='+extension,'--load-extension='+extension]
   });
   const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker',{timeout:20000});
-  const origin=new URL(worker.url()).origin;
+  const url=new URL(worker.url()),origin=url.protocol+'//'+url.host;
   assert(origin.startsWith('chrome-extension://'));
   const page=await context.newPage(),errors=[];
   page.on('pageerror',e=>errors.push(e.message));
