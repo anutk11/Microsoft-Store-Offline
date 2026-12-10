@@ -150,3 +150,34 @@ test('encrypted main product cannot be mistaken for a downloadable framework',()
  assert.equal(f.classifyOffers([],[encrypted,dep,clear],family,'x64').encryptedOnly,false);
  assert.equal(f.classifyOffers([],[encrypted,dep],null,'x64').encryptedOnly,false);
 });
+
+const renewalFixture=()=>{
+ const cat='12345678-1234-1234-1234-123456789abc',identity='Example.App_1.0.0.0_x64__8wekyb3d8bbwe';
+ const item={kind:'msix',file:'main.msix',identity,size:4*1024*1024+3,updateId:cat,revision:'1',digest:'a'.repeat(40),sha256:'b'.repeat(64),url:'https://tlu.dl.delivery.mp.microsoft.com/filestreamingservice/files/abc',allowHttp:false,origin:{categories:[cat],market:'US',arch:'x64',os:'10.0.22621.1'}};
+ const row={...item,name:'original.msix',identifier:identity,url:item.url+'?P1=9999999999',httpUrl:item.url.replace('https:','http:')+'?P1=9999999999'};
+ return {item,row};
+};
+test('renewal preserves exact original revision, both digests, size, identity and HTTPS mode',()=>{
+ const {item,row}=renewalFixture();
+ const renewed=f.renewedPayload({...item,allowHttp:true},[row]);
+ assert.equal(renewed.url,row.url);assert.equal(renewed.allowHttp,false);
+ for(const patch of [{size:1},{sha256:'c'.repeat(64)},{digest:'d'.repeat(40)},{revision:'2'},{identifier:'Other.App_1.0.0.0_x64__8wekyb3d8bbwe'},{name:'original.appx'},{kind:'encrypted'}]){
+  assert.throws(()=>f.renewedPayload(item,[{...row,...patch}]),/exact original/);
+ }
+ assert.throws(()=>f.renewedPayload(item,[row,row]),/exact original/);
+ assert.throws(()=>f.renewedPayload(item,[{...row,url:item.url+'?P1=1'}]),/expired/);
+ assert.equal(f.urlExpired(item.url+'?P1=100',99000,30000),true);
+});
+test('chunk renewal resumes at committed offset, not beginning of package',async()=>{
+ const {item,row}=renewalFixture(),offsets=[],events=[];let renewed=false,count=0;
+ const options={makeSource:current=>({async read(p,n){offsets.push(p);if(p>0&&!renewed)throw Error('Server did not honor HTTP Range (status 403)');return new Uint8Array(n).fill(p===0?1:2);}}),renew:async old=>{count++;renewed=true;return f.renewedPayload(old,[row]);},wait:async()=>{}};
+ const stream=f.downloadChunks(item,p=>events.push(p),()=>false,options);
+ const first=await stream.next();assert.equal(first.value.length,4*1024*1024);assert.deepEqual(events,[]);
+ const second=await stream.next();assert.deepEqual([...second.value],[2,2,2]);assert.deepEqual(events,[4*1024*1024]);
+ assert.equal((await stream.next()).done,true);assert.equal(count,1);assert.deepEqual(offsets,[0,4*1024*1024,4*1024*1024]);assert.deepEqual(events,[4*1024*1024,item.size]);
+});
+test('integrity failure never renews or restarts download',async()=>{
+ const {item}=renewalFixture();let renewals=0;
+ const gen=f.downloadChunks(item,()=>{},()=>false,{makeSource:()=>({async read(){throw Error('Content-Range mismatch');}}),renew:async()=>{renewals++;},wait:async()=>{}});
+ await assert.rejects(gen.next(),/Content-Range mismatch/);assert.equal(renewals,0);
+});
