@@ -96,9 +96,11 @@ try {
     if (@(Current-App).Count) { throw 'App already registered. Use a clean test user/VM snapshot without the target app.' }
     $report.absentBefore=$true
     $report.resourcesBefore=@(Current-Resources)
-    if ($AllBundleResources -and -not $ExpectedResourceFullNames.Count) { throw 'Specify expected resource full names from independently inspected signed bundle to verify resource registration.' }
+    if ($AllBundleResources -and -not $ExpectedResourceFullNames.Count) { throw 'Specify expected resource full names from independently inspected signed bundle.' }
     foreach($resource in $ExpectedResourceFullNames){
-        if ($resource -notmatch ('^'+[regex]::Escape($family.Split('_')[0])+'_\d+\.\d+\.\d+\.\d+_neutral_[A-Za-z0-9.-]+_8wekyb3d8bbwe
+        if ($resource -notmatch ('^'+[regex]::Escape($family.Split('_')[0])+'_\d+\.\d+\.\d+\.\d+_neutral_[A-Za-z0-9.-]+_8wekyb3d8bbwe$')) { throw 'Invalid expected resource identity for selected app.' }
+        if($report.resourcesBefore -contains $resource){throw 'Expected resource already registered; use a clean VM snapshot.'}
+    }
     $result = Invoke-InstallerProcess -Path $file -Arguments ('--embedded-check "'+$file+'"')
     $code = $result.ExitCode
     $out = @($result.Stdout -split '\r?\n')
@@ -134,60 +136,6 @@ try {
     $report.missingExpectedResources=@($ExpectedResourceFullNames | Where-Object {$_ -notin $report.resourcesAfter})
     if($report.missingExpectedResources.Count){throw 'Expected resource package registration not verified.'}
     if($AllBundleResources -and $report.deployOutput -notmatch 'Installing all included bundle resources'){throw 'All-resource deployment option was not confirmed.'}
-    $report.registered=$true
-    $report.registeredPackages=@($after | Select-Object Name,PackageFullName,Version,Status)
-    $appIds = @(Get-StartApps | Where-Object { $_.AppID -like "$family!*" })
-    $report.launchEntries=@($appIds | Select-Object Name,AppID)
-    if (-not $appIds.Count) { throw 'No Start menu application entry; launch not verified.' }
-    Start-Process explorer.exe -ArgumentList ('shell:AppsFolder\'+$appIds[0].AppID)
-    $answer = Read-Host 'Did the app actually open and function while offline? Type YES to confirm'
-    Assert-Isolated
-    $report.launchObserved=($answer -ceq 'YES')
-    if (-not $report.launchObserved) { throw 'Application launch was not confirmed.' }
-    $report.status='passed'
-} catch {
-    $report.error=$_.Exception.Message
-} finally {
-    $report.finishedUtc=[DateTime]::UtcNow.ToString('o')
-    $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $ReportPath -Encoding UTF8
-    Write-Host "Report: $ReportPath"
-    Write-Host "Result: $($report.status)"
-}
-if ($report.status -ne 'passed') { exit 1 }
-exit 0
-)) { throw 'Invalid expected resource identity for selected app.' }
-        if($report.resourcesBefore -contains $resource){throw 'Expected resource already registered; use a clean VM snapshot.'}
-    }
-    $result = Invoke-InstallerProcess -Path $file -Arguments ('--embedded-check "'+$file+'"')
-    $code = $result.ExitCode
-    $out = @($result.Stdout -split '\r?\n')
-    $report.preflightStderr=$result.Stderr
-    $report.preflightExitCode=$code
-    if ($code -ne 0 -or ($out -join [Environment]::NewLine) -notmatch 'EMBEDDED_PREFLIGHT_PASS') { throw ('Native preflight failed: '+($out -join [Environment]::NewLine)) }
-    $report.preflight=$true
-    $checked = @($out | ForEach-Object { "$_" } | Where-Object { $_ -match '^Checked ' })
-    $expectedName = $family.Split('_')[0]
-    if (-not $checked.Count -or $checked[0] -notmatch ('^Checked '+[regex]::Escape($expectedName)+'_.*_8wekyb3d8bbwe$')) { throw 'Main package does not match expected application.' }
-    $report.packageIdentities=@($checked | ForEach-Object { $_.Substring(8) })
-    $dependencies=@($report.packageIdentities | Select-Object -Skip 1)
-    $report.frameworksBefore=@(FrameworkEvidence -Identities $dependencies)
-    $report.missingFrameworkCountBefore=@($report.frameworksBefore | Where-Object {-not $_.CompatibleIdentityPresent}).Count
-    if ($RequireMissingFramework -and $report.missingFrameworkCountBefore -eq 0) { throw 'No absent compatible framework identity; use a different clean snapshot.' }
-    if ((Read-Host 'Install the verified application in this disposable offline VM? Type INSTALL to confirm') -cne 'INSTALL') { throw 'Deployment consent not given.' }
-    Assert-Isolated
-    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $actual) { throw 'Installer changed after preflight.' }
-    $result = Invoke-InstallerProcess -Path $file -Arguments '--cli' -InputLine 'INSTALL'
-    $code = $result.ExitCode
-    $report.deployExitCode=$code
-    $report.deployOutput=$result.Stdout
-    $report.deployStderr=$result.Stderr
-    if ($code -ne 0 -or $report.deployOutput -notmatch 'INSTALL_SUCCESS') { throw 'Native deployment did not report success.' }
-    $report.deployed=$true
-    Assert-Isolated
-    $after = @(Current-App)
-    if (-not $after.Count) { throw 'Application not registered after deployment.' }
-    $report.frameworksAfter=@(FrameworkEvidence -Identities $dependencies)
-    if (@($report.frameworksAfter | Where-Object {-not $_.CompatibleIdentityPresent}).Count) { throw 'Required compatible framework identity not registered after deployment.' }
     $report.registered=$true
     $report.registeredPackages=@($after | Select-Object Name,PackageFullName,Version,Status)
     $appIds = @(Get-StartApps | Where-Object { $_.AppID -like "$family!*" })
