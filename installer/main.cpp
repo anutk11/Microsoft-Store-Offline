@@ -254,10 +254,35 @@ static const wchar_t* tr(const wchar_t* en,const wchar_t* he){return hebrewUi?he
 static std::wstring deploymentDiagnostic;
 static unsigned boundedProgress(unsigned value){return value>100?100:value;}
 class DeploymentWindow {
-    HWND window=nullptr,bar=nullptr,status=nullptr;
+    HWND window=nullptr,bar=nullptr,status=nullptr,label=nullptr,note=nullptr;
     HFONT scaledFont=nullptr;
     std::wstring phaseName;
+    void layout(UINT dpi){
+        if(!dpi)dpi=96;
+        const auto scale=[dpi](int n){return MulDiv(n,static_cast<int>(dpi),96);};
+        if(!label||!status||!bar||!note)return;
+        auto font=CreateFontW(-MulDiv(10,static_cast<int>(dpi),72),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI");
+        const auto useFont=font?reinterpret_cast<HGDIOBJ>(font):GetStockObject(DEFAULT_GUI_FONT);
+        MoveWindow(label,scale(24),scale(24),scale(452),scale(28),TRUE);
+        MoveWindow(status,scale(24),scale(60),scale(452),scale(28),TRUE);
+        MoveWindow(bar,scale(24),scale(95),scale(452),scale(22),TRUE);
+        MoveWindow(note,scale(24),scale(132),scale(452),scale(65),TRUE);
+        for(auto child:{label,status,note})SendMessageW(child,WM_SETFONT,reinterpret_cast<WPARAM>(useFont),TRUE);
+        if(scaledFont)DeleteObject(scaledFont);
+        scaledFont=font;
+    }
     static LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
+        if(msg==WM_NCCREATE){
+            auto create=reinterpret_cast<CREATESTRUCTW*>(l);
+            SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(create->lpCreateParams));
+        }
+        auto self=reinterpret_cast<DeploymentWindow*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
+        if(msg==WM_DPICHANGED&&self){
+            const auto rect=reinterpret_cast<const RECT*>(l);
+            SetWindowPos(hwnd,nullptr,rect->left,rect->top,rect->right-rect->left,rect->bottom-rect->top,SWP_NOZORDER|SWP_NOACTIVATE);
+            self->layout(HIWORD(w));return 0;
+        }
+        if(msg==WM_NCDESTROY)SetWindowLongPtrW(hwnd,GWLP_USERDATA,0);
         if(msg==WM_CLOSE)return 0; // Never interrupt Windows deployment by closing this window.
         return DefWindowProcW(hwnd,msg,w,l);
     }
@@ -274,8 +299,7 @@ public:
         wc.lpszClassName=L"MSODeploymentProgress";
         wc.hIcon=LoadIconW(instance,MAKEINTRESOURCEW(1));
         if(!RegisterClassW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return;
-        // The executable is system-DPI aware. Keep logical dimensions and
-        // scale all coordinates/font sizes consistently at system DPI.
+        // Initial size uses system DPI; after creation use actual monitor DPI.
         const UINT dpi=GetDpiForSystem();
         const auto scale=[dpi](int n){return MulDiv(n,static_cast<int>(dpi?dpi:96),96);};
         RECT bounds{0,0,scale(500),scale(210)};
@@ -283,22 +307,26 @@ public:
         if(!AdjustWindowRectExForDpi(&bounds,style,FALSE,WS_EX_DLGMODALFRAME,dpi?dpi:96))return;
         window=CreateWindowExW(WS_EX_DLGMODALFRAME,wc.lpszClassName,L"StorePack Offline",
             style,CW_USEDEFAULT,CW_USEDEFAULT,bounds.right-bounds.left,bounds.bottom-bounds.top,
-            nullptr,nullptr,instance,nullptr);
+            nullptr,nullptr,instance,this);
         if(!window)return;
         if(auto menu=GetSystemMenu(window,FALSE))EnableMenuItem(menu,SC_CLOSE,MF_BYCOMMAND|MF_GRAYED);
-        scaledFont=CreateFontW(-MulDiv(10,static_cast<int>(dpi?dpi:96),72),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI");
-        const auto font=scaledFont?reinterpret_cast<HGDIOBJ>(scaledFont):GetStockObject(DEFAULT_GUI_FONT);
         const DWORD align=hebrewUi?SS_RIGHT:SS_LEFT;
-        auto label=CreateWindowExW(0,L"STATIC",heading,WS_CHILD|WS_VISIBLE|align,
+        label=CreateWindowExW(0,L"STATIC",heading,WS_CHILD|WS_VISIBLE|align,
             scale(24),scale(24),scale(452),scale(28),window,nullptr,instance,nullptr);
         status=CreateWindowExW(0,L"STATIC",tr(L"Preparing...",L"מכין..."),WS_CHILD|WS_VISIBLE|align,
             scale(24),scale(60),scale(452),scale(28),window,nullptr,instance,nullptr);
         bar=CreateWindowExW(0,PROGRESS_CLASSW,L"",WS_CHILD|WS_VISIBLE|PBS_SMOOTH,
             scale(24),scale(95),scale(452),scale(22),window,nullptr,instance,nullptr);
-        auto note=CreateWindowExW(0,L"STATIC",explanation,
+        note=CreateWindowExW(0,L"STATIC",explanation,
             WS_CHILD|WS_VISIBLE|align,scale(24),scale(132),scale(452),scale(65),window,nullptr,instance,nullptr);
         if(!label||!status||!bar||!note){DestroyWindow(window);window=nullptr;return;}
-        for(auto child:{label,status,note})SendMessageW(child,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
+        const UINT actual=GetDpiForWindow(window);
+        if(actual&&actual!=dpi){
+            RECT adjusted{0,0,MulDiv(500,static_cast<int>(actual),96),MulDiv(210,static_cast<int>(actual),96)};
+            if(AdjustWindowRectExForDpi(&adjusted,style,FALSE,WS_EX_DLGMODALFRAME,actual))
+                SetWindowPos(window,nullptr,0,0,adjusted.right-adjusted.left,adjusted.bottom-adjusted.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+        }
+        layout(actual?actual:dpi);
         SendMessageW(bar,PBM_SETRANGE32,0,100);
         ShowWindow(window,SW_SHOWNORMAL);UpdateWindow(window);
     }
