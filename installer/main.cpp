@@ -1,6 +1,10 @@
 // Native local-package proof of concept. No network requests or shell execution.
 #include <windows.h>
 #include <commctrl.h>
+#include <shellapi.h>
+#include <io.h>
+#include <fcntl.h>
+#include <cstdio>
 #include <atomic>
 #include <bcrypt.h>
 #include <shlwapi.h>
@@ -244,7 +248,6 @@ static bool existingFramework(const PackageManager& manager,const Identity& iden
 // The deployment callback only updates an atomic percentage. All HWND
 // operations remain on the owning thread; no GUI calls from WinRT workers.
 static bool graphical=false;
-static bool detachPrivateConsole=false;
 static std::wstring deploymentDiagnostic;
 static unsigned boundedProgress(unsigned value){return value>100?100:value;}
 class DeploymentWindow {
@@ -363,14 +366,6 @@ static int deploy(const std::vector<Uri>& uris,const std::vector<Identity>& iden
     std::wcout<<L"INSTALL_SUCCESS\n";
     return 0;
 }
-// Explorer launches normally have a private console. Redirected test/CLI
-// input must never open modal UI or wait for a graphical acknowledgement.
-static bool ownInteractiveConsole(){
-    DWORD input=0,output=0,processes[2]{};
-    return GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE),&input)&&
-           GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE),&output)&&
-           GetConsoleProcessList(processes,2)==1;
-}
 static constexpr wchar_t installerTitle[]=L"Microsoft Store Offline";
 static bool confirmGui(const std::vector<Identity>& ids,const std::wstring& label={}){
     require(!ids.empty(),"No main package");
@@ -406,13 +401,13 @@ static void selfTest(){
 }
 static void usage(){
     std::wcout<<L"StoreOfflineInstaller (local POC)\n"
-       L"  --gui (embedded installer; interactive console required)\n  --self-test\n  --embedded-check <archive or EXE path>\n  --archive-check <archive or EXE path>\n  --inspect <absolute package path>\n"
+       L"  --gui (embedded installer; graphical consent)\n  --cli (embedded installer; terminal consent)\n  --self-test\n  --embedded-check <archive or EXE path>\n  --archive-check <archive or EXE path>\n  --inspect <absolute package path>\n"
        L"  --check|--install <path> <sha256> <package full name> [dependency path/hash/full name ...]\n"
        L"Use independently trusted digests and expected identities. --inspect alone is not trust verification.\n"
        L"Installation is per current user; no policy or license changes. Windows enforces trust.\n";
 }
 static int run(int argc,wchar_t** argv){
-    if(argc==1||(argc==2&&std::wstring(argv[1])==L"--gui")){const auto path=selfPath();if(hasOverlay(path))return embedded(path,true);graphical=false;usage();return 0;}
+    if(argc==1||(argc==2&&(std::wstring(argv[1])==L"--gui"||std::wstring(argv[1])==L"--cli"))){const auto path=selfPath();if(hasOverlay(path))return embedded(path,true);if(graphical)MessageBoxW(nullptr,L"This is the installer engine without an embedded package.",installerTitle,MB_OK|MB_ICONINFORMATION);graphical=false;usage();return 0;}
     if(argc==2&&std::wstring(argv[1])==L"--help"){usage();return 0;}
     if(argc==2&&std::wstring(argv[1])==L"--self-test"){selfTest();return 0;}
     const std::wstring mode=argv[1];
@@ -449,17 +444,67 @@ static int run(int argc,wchar_t** argv){
     if(mode==L"--check"){std::wcout<<L"PREFLIGHT_PASS (hash and identity only; Windows trust not yet checked)\n";return 0;}
     return deploy(uris,identities);
 }
-static bool interactiveConsole(){
-    DWORD input=0,output=0;
-    return GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE),&input)&&
-           GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE),&output);
+static bool validStdHandle(HANDLE h){
+    return h&&h!=INVALID_HANDLE_VALUE&&GetFileType(h)!=FILE_TYPE_UNKNOWN;
 }
-int wmain(int argc,wchar_t** argv){
-    const bool implicitGui=argc==1&&ownInteractiveConsole();
+static bool redirectedHandle(HANDLE h){
+    if(!validStdHandle(h))return false;
+    const auto type=GetFileType(h);
+    return type==FILE_TYPE_PIPE||type==FILE_TYPE_DISK;
+}
+// GUI subsystem processes do not receive an automatic console. Preserve
+// inherited pipe/file handles across AttachConsole and reconnect the CRT
+// only when its standard stream is not already bound to the right handle.
+static void bindStandard(FILE* stream,int descriptor,DWORD slot,HANDLE desired,bool input){
+    if(!validStdHandle(desired))return;
+    const auto current=_fileno(stream);
+    if(current>=0&&reinterpret_cast<HANDLE>(_get_osfhandle(current))==desired)return;
+    HANDLE duplicate=nullptr;
+    if(!DuplicateHandle(GetCurrentProcess(),desired,GetCurrentProcess(),&duplicate,0,FALSE,DUPLICATE_SAME_ACCESS))return;
+    const auto fd=_open_osfhandle(reinterpret_cast<intptr_t>(duplicate),_O_TEXT|(input?_O_RDONLY:_O_WRONLY));
+    if(fd<0){CloseHandle(duplicate);return;}
+    // freopen assigns a real CRT descriptor to a GUI stdio stream that
+    // otherwise has the special no-console descriptor (-2).
+    if(current<0){
+        FILE* replacement=nullptr;
+        if(freopen_s(&replacement,"NUL",input?"r":"w",stream)!=0||!replacement){_close(fd);return;}
+    }
+    const auto dest=_fileno(stream);
+    if(dest>=0&&dest!=fd){
+        if(_dup2(fd,dest)!=0){_close(fd);return;}
+        _close(fd);
+    }else if(dest<0){_close(fd);return;}
+    const auto actual=_fileno(stream);
+    if(actual>=0)SetStdHandle(slot,reinterpret_cast<HANDLE>(_get_osfhandle(actual)));
+    clearerr(stream);
+    (void)descriptor;
+}
+static bool initializeCli(bool tryParent){
+    constexpr DWORD slots[]{STD_INPUT_HANDLE,STD_OUTPUT_HANDLE,STD_ERROR_HANDLE};
+    HANDLE inherited[3]{};
+    bool redirected=false;
+    for(unsigned i=0;i<3;++i){
+        const auto h=GetStdHandle(slots[i]);
+        if(redirectedHandle(h)){
+            redirected=true;
+            DuplicateHandle(GetCurrentProcess(),h,GetCurrentProcess(),&inherited[i],0,FALSE,DUPLICATE_SAME_ACCESS);
+        }
+    }
+    const bool attached=tryParent&&AttachConsole(ATTACH_PARENT_PROCESS);
+    FILE* streams[]{stdin,stdout,stderr};
+    for(int i=0;i<3;++i){
+        const auto desired=inherited[i]?inherited[i]:GetStdHandle(slots[i]);
+        bindStandard(streams[i],i,slots[i],desired,i==0);
+        if(inherited[i])CloseHandle(inherited[i]);
+    }
+    std::cin.clear();std::cout.clear();std::cerr.clear();
+    std::wcin.clear();std::wcout.clear();std::wcerr.clear();
+    return attached||redirected;
+}
+static int installerMain(int argc,wchar_t** argv){
     const bool explicitGui=argc==2&&std::wstring(argv[1])==L"--gui";
-    graphical=(implicitGui||explicitGui)&&interactiveConsole();
-    detachPrivateConsole=implicitGui&&graphical;
-    const bool keepOpen=argc==1&&interactiveConsole()&&!graphical;
+    const bool cli=explicitGui?false:initializeCli(true);
+    graphical=explicitGui||(argc==1&&!cli);
     int code=0;
     std::wstring detail;
     try{init_apartment(apartment_type::multi_threaded);code=run(argc,argv);}
@@ -470,12 +515,17 @@ int wmain(int argc,wchar_t** argv){
         else if(code!=4){
             const auto msg=L"Installation did not complete.\n\n"+detail+L"\n"+deploymentDiagnostic+L"\n\nFor console diagnostics, run the installer from an existing PowerShell window. No Windows security settings were changed.";
             MessageBoxW(GetConsoleWindow(),msg.c_str(),installerTitle,MB_OK|MB_ICONERROR);
-            if(interactiveConsole()){std::wcout<<L"\nPress Enter to close..."<<std::flush;std::wstring ignored;std::getline(std::wcin,ignored);}
         }
     }
-    if(keepOpen){
-        std::wcout<<L"\nResult code: "<<std::dec<<code<<L"\nPress Enter to close..."<<std::flush;
-        std::wstring ignored;std::getline(std::wcin,ignored);
-    }
     return code;
+}
+
+int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
+    int argc=0;
+    auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);
+    if(!argv)return 2;
+    const int result=installerMain(argc,argv);
+    std::cout.flush();std::cerr.flush();std::wcout.flush();std::wcerr.flush();
+    LocalFree(argv);
+    return result;
 }
