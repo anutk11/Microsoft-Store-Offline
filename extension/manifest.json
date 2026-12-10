@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "StorePack Offline",
   "description": "Create offline installers for compatible Microsoft Store apps. Independent project.",
-  "version": "0.5.45",
+  "version": "0.5.46",
   "minimum_chrome_version": "120",
   "permissions": [
     "activeTab"
@@ -37,6 +37,6 @@
     "128": "icons/128.png"
   },
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; connect-src https://displaycatalog.mp.microsoft.com https://storeedgefd.dsx.mp.microsoft.com https://*.delivery.mp.microsoft.com https://*.download.windowsupdate.com http://*.dl.delivery.mp.microsoft.com;"
+    "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; connect-src 'self' https://displaycatalog.mp.microsoft.com https://storeedgefd.dsx.mp.microsoft.com https://*.delivery.mp.microsoft.com https://*.download.windowsupdate.com http://*.dl.delivery.mp.microsoft.com;"
   }
 }
