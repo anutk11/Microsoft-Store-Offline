@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Store Offline
 // @namespace    ms-store-offline
-// @version      0.5.31
+// @version      0.5.32
 // @description  Experimental offline installer builder; offline compatibility not guaranteed.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -555,7 +555,7 @@
         otherRequirements.push({type:d.localName,namespace:d.namespaceURI||''});
       }
     }
-    return {...id,architecture,framework:frameworks.some(x=>x.textContent.trim()==='true'),resource:resources.some(x=>x.textContent.trim()==='true'),requirements,families,unsupported,hostRequirements,otherRequirements};
+    return {...id,displayName:childList(properties,'DisplayName')[0]?.textContent?.trim()||id.name,architecture,framework:frameworks.some(x=>x.textContent.trim()==='true'),resource:resources.some(x=>x.textContent.trim()==='true'),requirements,families,unsupported,hostRequirements,otherRequirements};
   }
   function parseBundleManifest(raw,arch){
     const root=parseXML(raw).documentElement;
@@ -836,7 +836,7 @@
     let main;
     try{main=await inspect(selected);}catch(e){throw Error('Main manifest: '+e.message);}
     const result=await lazyDependencyPlan(main,pool,arch,os,inspect);
-    return {...result,bytesRead:48*1024*1024-budget.bytes,requests:400-budget.requests,
+    return {...result,targetArch:arch,bytesRead:48*1024*1024-budget.bytes,requests:400-budget.requests,
       offlineStatus:'unverified',note:'Required manifest frameworks only. Optional/resource/language/external content and licensing not proven. Candidate set may be incomplete.'};
   }
 
@@ -943,7 +943,7 @@
       need(Number.isSafeInteger(file.size)&&file.size>0,'Missing package size');
       need(!identities.has(identity.toLowerCase()),'Duplicate package identity');identities.add(identity.toLowerCase());
       need(!allowHttp||!originalHttpCdn(file.httpUrl)||ranges.length>0,'HTTP export requires recorded manifest ranges');
-      return {file:(i===0?'main':'dep-'+String(i).padStart(3,'0'))+'.'+ext,sha256:digest,identity,url:file.url,httpUrl:file.httpUrl,allowHttp,ranges,size:file.size,kind:'msix',updateId:file.updateId,revision:file.revision,digest:file.digest,origin:file.origin};
+      return {file:(i===0?'main':'dep-'+String(i).padStart(3,'0'))+'.'+ext,sha256:digest,identity,url:file.url,httpUrl:file.httpUrl,allowHttp,ranges,size:file.size,kind:'msix',updateId:file.updateId,revision:file.revision,digest:file.digest,origin:file.origin,...(i===0&&plan.targetArch?{targetArch:plan.targetArch,displayName:manifest.displayName||manifest.name}: {})};
     });
   }
   function transientNetworkDetail(msg,prefix){
@@ -1219,12 +1219,25 @@
       p+=b.length;notify(p,item.size);
     }
   }
+  function archiveManifest(items){
+    const files=items.map(({file,sha256,identity})=>({file,sha256,identity}));
+    const main=items[0];
+    if(!main.targetArch)return {version:1,files};
+    need(['x64','x86','arm64'].includes(main.targetArch),'Invalid installer target');
+    const fallback=main.identity.split('_')[0];
+    let name=typeof main.displayName==='string'?main.displayName.trim():'';
+    // Store resource references are not user-facing labels. Exclude controls
+    // and bidi overrides; never let metadata disguise the actual identity.
+    if(!name||/^ms-resource:/i.test(name)||name.length>256||/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u.test(name)||enc.encode(name).length>512)name=fallback;
+    const displayNameUtf8=Array.from(enc.encode(name),x=>x.toString(16).padStart(2,'0')).join('');
+    return {version:2,displayNameUtf8,target:main.targetArch,files};
+  }
   async function buildArchive(sink,stub,items,source,notify=()=>{},cancelled=()=>false){
     need(stub instanceof Uint8Array&&stub.length>=2&&stub[0]===77&&stub[1]===90,'Invalid native stub');
     need(items.length>0&&items.length<=128,'Invalid package plan size');
     await sink.write(stub);
     const zip=new ZipWriter(sink,stub.length);
-    const metadata=enc.encode(JSON.stringify({version:1,files:items.map(({file,sha256,identity})=>({file,sha256,identity}))}));
+    const metadata=enc.encode(JSON.stringify(archiveManifest(items)));
     need(metadata.length<=manifestLimit,'Manifest too large');
     await zip.add('manifest.json',metadata.length,[metadata],new Sha256().update(metadata).finish());
     const total=items.reduce((a,x)=>a+x.size,0);let completed=0;
@@ -1286,7 +1299,7 @@
   }
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,unsupportedDependencyMessage,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     let host=document.getElementById(ID);
@@ -1332,7 +1345,7 @@
     <button id="toggle">יצירת מתקין אופליין</button>
     <section hidden dir="rtl">
       <header><h2>מתקין אופליין</h2><button id="close" aria-label="סגור">×</button></header>
-      <small>Microsoft Store Offline · 0.5.31 · Windows</small>
+      <small>Microsoft Store Offline · 0.5.32 · Windows</small>
       <p>יצירת קובץ EXE אחד עם החבילות הנדרשות. התאימות והרישוי תלויים באפליקציה.</p>
       <div class="step"><div class="stepTitle"><span class="num">1</span> איתור האפליקציה</div>
         <button id="check" class="wide">אתר חבילות בחנות</button>
