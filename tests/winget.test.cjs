@@ -1,6 +1,6 @@
 
 const test=require('node:test'),assert=require('node:assert/strict');
-const w=require(process.env.STOREPACK_TEST_ENGINE||'../userscript/Microsoft-Store-Offline.user.js');
+const w=require(process.env.STOREPACK_TEST_ENGINE?require('node:path').resolve(process.env.STOREPACK_TEST_ENGINE):'../userscript/Microsoft-Store-Offline.user.js');
 const hash='a'.repeat(64),sha='b'.repeat(40),family='Example.App_8wekyb3d8bbwe',target={id:'9WZDNCRFHVN5',family,publisher:'Example Inc.',title:'Example App',arch:'x64'};
 const header='PackageIdentifier: Example.App\nPackageVersion: 2.0\nInstallerType: msi\nPackageFamilyName: '+family+'\nManifestType: installer\nManifestVersion: 1.6.0\nInstallers:\n';
 const row=(arch='x64',url='https://example.org/app.msi',digest=hash)=>'  - Architecture: '+arch+'\n    InstallerUrl: '+url+'\n    InstallerSha256: '+digest+'\n    Scope: machine\n';
