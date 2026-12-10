@@ -434,6 +434,7 @@ static void showOutcome(int code,uint32_t hr,const std::wstring& detail){
     }
 }
 #include "embedded.hpp"
+#ifdef MSO_ENABLE_SELF_TEST
 static void selfTest(){
     const bool originalLanguage=hebrewUi;
     hebrewUi=false;require(friendlyError(0x80073D02u).find(L"Close the applications")!=std::wstring::npos,"English error translation");
@@ -446,8 +447,8 @@ static void selfTest(){
     require(packagePath(L"C:\\x.MSIX")&&isBundle(L"C:\\x.AppxBundle")&&!packagePath(L"C:\\x.emsix"),"extension test");
     require(!drivePath(L"\\\\server\\share\\a.msix")&&!drivePath(L"C:\\x.msix:stream"),"path test");
     require(fileUri(L"C:\\a #%.msix")==L"file:///C:/a%20%23%25.msix","URI escape test");
-    const std::wstring unicode=L"C:\\Users\\\u05e9\u05dc\u05d5\u05dd\\Temp\\main.msix";
-    require(fileUri(unicode)==L"file:///C:/Users/\u05e9\u05dc\u05d5\u05dd/Temp/main.msix","Unicode URI must preserve UTF-16");
+    const std::wstring unicode=L"C:\\Fixture\\\u05d1\u05d3\u05d9\u05e7\u05d4\\Temp\\main.msix";
+    require(fileUri(unicode)==L"file:///C:/Fixture/\u05d1\u05d3\u05d9\u05e7\u05d4/Temp/main.msix","Unicode URI must preserve UTF-16");
     (void)deploymentUri(unicode);
     (void)deploymentUri(L"C:\\a #%.msix");
     (void)deploymentUri(L"C:\\a %20 #.msix");
@@ -460,9 +461,14 @@ static void selfTest(){
     require(ctx.finish()==L"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","SHA-256 known answer");
     std::wcout<<L"SELF_TEST_PASS\n";
 }
+#endif
 static void usage(){
-    std::wcout<<L"StoreOfflineInstaller (local POC)\n"
-       L"  --gui|--gui-he|--gui-en (embedded installer; graphical consent)\n  --cli (embedded installer; terminal consent)\n  --self-test\n  --embedded-check <archive or EXE path>\n  --archive-check <archive or EXE path>\n  --inspect <absolute package path>\n"
+    std::wcout<<L"Microsoft Store Offline installer\n"
+       L"  --gui|--gui-he|--gui-en (embedded installer; graphical consent)\n  --cli (embedded installer; terminal consent)\n"
+#ifdef MSO_ENABLE_SELF_TEST
+       L"  --self-test\n"
+#endif
+       L"  --embedded-check <archive or EXE path>\n  --archive-check <archive or EXE path>\n  --inspect <absolute package path>\n"
        L"  --check|--install <path> <sha256> <package full name> [dependency path/hash/full name ...]\n"
        L"Use independently trusted digests and expected identities. --inspect alone is not trust verification.\n"
        L"Installation is per current user; no policy or license changes. Windows enforces trust.\n";
@@ -470,7 +476,9 @@ static void usage(){
 static int run(int argc,wchar_t** argv){
     if(argc==1||(argc==2&&(std::wstring(argv[1])==L"--gui"||std::wstring(argv[1])==L"--gui-he"||std::wstring(argv[1])==L"--gui-en"||std::wstring(argv[1])==L"--cli"))){const auto path=selfPath();if(hasOverlay(path))return embedded(path,true);if(graphical)MessageBoxW(nullptr,L"This is the installer engine without an embedded package.",installerTitle,MB_OK|MB_ICONINFORMATION);graphical=false;usage();return 0;}
     if(argc==2&&std::wstring(argv[1])==L"--help"){usage();return 0;}
+#ifdef MSO_ENABLE_SELF_TEST
     if(argc==2&&std::wstring(argv[1])==L"--self-test"){selfTest();return 0;}
+#endif
     const std::wstring mode=argv[1];
     if(mode==L"--embedded-check"&&argc==3)return embedded(argv[2],false);
     if(mode==L"--archive-check"&&argc==3){
