@@ -4,11 +4,11 @@
  const crc=b=>{let c=0xffffffff;for(const x of b){c^=x;for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0);}return(c^0xffffffff)>>>0;};
  function pack(entries){
    const parts=[],centrals=[];let offset=0,centralSize=0;
-   for(const [name,bytes] of entries){
+   for(const [name,bytes,packed=bytes,method=0,declaredSize=bytes.length,declaredCrc=crc(bytes)] of entries){
      const n=te.encode(name),l=new Uint8Array(30+n.length),d=new DataView(l.buffer),c=new Uint8Array(46+n.length),v=new DataView(c.buffer);
-     d.setUint32(0,0x04034b50,true);d.setUint16(4,20,true);d.setUint32(14,crc(bytes),true);d.setUint32(18,bytes.length,true);d.setUint32(22,bytes.length,true);d.setUint16(26,n.length,true);l.set(n,30);
-     v.setUint32(0,0x02014b50,true);v.setUint16(4,20,true);v.setUint16(6,20,true);v.setUint32(16,crc(bytes),true);v.setUint32(20,bytes.length,true);v.setUint32(24,bytes.length,true);v.setUint16(28,n.length,true);v.setUint32(42,offset,true);c.set(n,46);
-     parts.push(l,bytes);centrals.push(c);offset+=l.length+bytes.length;centralSize+=c.length;
+     d.setUint32(0,0x04034b50,true);d.setUint16(4,20,true);d.setUint16(8,method,true);d.setUint32(14,declaredCrc,true);d.setUint32(18,packed.length,true);d.setUint32(22,declaredSize,true);d.setUint16(26,n.length,true);l.set(n,30);
+     v.setUint32(0,0x02014b50,true);v.setUint16(4,20,true);v.setUint16(6,20,true);v.setUint16(10,method,true);v.setUint32(16,declaredCrc,true);v.setUint32(20,packed.length,true);v.setUint32(24,declaredSize,true);v.setUint16(28,n.length,true);v.setUint32(42,offset,true);c.set(n,46);
+     parts.push(l,packed);centrals.push(c);offset+=l.length+packed.length;centralSize+=c.length;
    }
    const end=new Uint8Array(22),d=new DataView(end.buffer);d.setUint32(0,0x06054b50,true);d.setUint16(8,entries.length,true);d.setUint16(10,entries.length,true);d.setUint32(12,centralSize,true);d.setUint32(16,offset,true);
    const all=new Uint8Array(offset+centralSize+22);let p=0;for(const b of [...parts,...centrals,end]){all.set(b,p);p+=b.length;}return all;
@@ -24,6 +24,16 @@
  bad=false;try{await f.zipDirectory(source(pack([['AppxManifest.xml',te.encode(xml)],['appxmanifest.xml',te.encode(xml)]])));}catch{bad=true;}assert(bad,'duplicate rejected');
  const corrupt=inner.slice();corrupt[30+'AppxManifest.xml'.length+10]^=1;
  bad=false;try{await f.inspectPackage(source(corrupt),'msix','x64');}catch{bad=true;}assert(bad,'CRC rejected');
+ const compressed=new Uint8Array(await new Response(new Blob([inner]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
+ const makeCompressed=(size=inner.length,checksum=crc(inner))=>pack([['AppxMetadata/AppxBundleManifest.xml',te.encode(bundle)],['app.msix',inner,compressed,8,size,checksum]]);
+ const records=[],nested=makeCompressed();
+ const c=await f.inspectPackage(f.recordedSource(source(nested),records),'msixbundle','x64');
+ assert(c.bundle&&c.name===a.name&&c.requirements[0].min===a.requirements[0].min,'compressed inner bundle');
+ const replay=new f.RangeReplay(records,nested.length);replay.add(nested);replay.finish();
+ for(const [fixture,message] of [[makeCompressed(inner.length,crc(inner)^1),'CRC'],[makeCompressed(inner.length-1),'inflate limit'],[makeCompressed(32*1024*1024+1),'inspection limits']]){
+  let err='';try{await f.inspectPackage(source(fixture),'msixbundle','x64');}catch(e){err=e.message;}
+  assert(err.includes(message),'compressed inner package must reject '+message+': '+err);
+ }
  document.body.textContent='DEPENDENCY_FIXTURES_PASS';
 })().catch(e=>{document.body.textContent='DEPENDENCY_FIXTURES_FAIL '+e.message;});
 </script>
