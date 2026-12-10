@@ -99,6 +99,17 @@ static bool hasOverlay(const std::wstring& path){
     in.seekg(-24,std::ios::end);char magic[8]{};in.read(magic,8);
     return bool(in)&&std::string(magic,8)=="MSOZIP01";
 }
+static std::wstring displayLabel(const msomanifest::Display& display){
+    if(display.version==1)return {};
+    const auto& bytes=display.nameUtf8;
+    require(!bytes.empty()&&bytes.size()<=512,"Invalid display name length");
+    const auto n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,bytes.data(),static_cast<int>(bytes.size()),nullptr,0);
+    require(n>0&&n<=256,"Invalid display name UTF-8");
+    std::wstring label(n,L'\0');
+    require(MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,bytes.data(),static_cast<int>(bytes.size()),label.data(),n)==n,"Invalid display name UTF-8");
+    for(auto c:label)require(c>=32&&!(c>=127&&c<=159)&&c!=0x061c&&c!=0x200e&&c!=0x200f&&!(c>=0x2028&&c<=0x202e)&&!(c>=0x2066&&c<=0x2069),"Unsafe display name character");
+    return label;
+}
 static int embedded(const std::wstring& path,bool install){
     DeploymentWindow verification(install&&graphical,L"Checking installer packages",L"Extracting and checking",L"Verifying package contents before installation. Please wait.");
     if(verification.active()&&detachPrivateConsole){
@@ -109,7 +120,19 @@ static int embedded(const std::wstring& path,bool install){
     }
     verification.update(0);
     msozip::Reader reader{std::filesystem::path(path)};
-    auto plan=msomanifest::plan(reader);
+    msomanifest::Display display;
+    auto plan=msomanifest::plan(reader,&display);
+    const auto label=displayLabel(display);
+    if(display.version==2){
+#if defined(_M_ARM64)
+        const char* target="arm64";
+#elif defined(_M_IX86)
+        const char* target="x86";
+#else
+        const char* target="x64";
+#endif
+        require(display.target==target,"Installer target does not match native engine");
+    }
     TempStage stage;
     msozip::U total=0;for(const auto& e:reader.entries)if(e.name!="manifest.json")total=msozip::add(total,e.size);
     ULARGE_INTEGER available{};check_bool(GetDiskFreeSpaceExW(stage.path.c_str(),&available,nullptr,nullptr));
@@ -137,9 +160,10 @@ static int embedded(const std::wstring& path,bool install){
         uris.push_back(deploymentUri(file->path));identities.push_back(id);files.push_back(std::move(file));
     }
     verification.update(100);verification.close();
+    if(!label.empty())std::wcout<<L"Display name (untrusted label): "<<label<<L"\nTarget: "<<std::wstring(display.target.begin(),display.target.end())<<L"\n";
     if(!install){std::wcout<<L"EMBEDDED_PREFLIGHT_PASS (hash/identity only; not trust)\n";return 0;}
     if(graphical){
-        if(!confirmGui(identities)){std::wcout<<L"Installation cancelled.\n";return 4;}
+        if(!confirmGui(identities,label)){std::wcout<<L"Installation cancelled.\n";return 4;}
         return deploy(uris,identities);
     }
     std::wcout<<L"\nPackage metadata is supplied by the outer unsigned installer; it is not proof of publisher trust.\n"
