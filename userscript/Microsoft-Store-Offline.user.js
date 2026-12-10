@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Store Offline
 // @namespace    ms-store-offline
-// @version      0.5.38
+// @version      0.5.39
 // @description  Experimental offline installer builder; offline compatibility not guaranteed.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -385,10 +385,10 @@
     // Do not print raw error text, signed URLs, headers or response bodies.
     const raw=[r?.diagnosticCode,r?.error,r?.statusText,r?.message].filter(x=>typeof x==='string').join(' ');
     const code=raw.match(/\b(?:ERR_[A-Z0-9_]{1,60}|UNABLE_TO_GET_ISSUER_CERT_LOCALLY|ECONNRESET|ETIMEDOUT|ENOTFOUND)\b/)?.[0];
-    if(code)bits.push(code);
-    else if(/not allowed|permission|@connect|denied/i.test(raw))bits.push('permission denied');
+    if(/not allowed|permission|@connect|denied/i.test(raw))bits.push('permission denied');
     else if(/mixed.content/i.test(raw))bits.push('mixed content');
     else if(/redirect/i.test(raw))bits.push('redirect');
+    else if(code)bits.push(code);
     else if(/certificate|ssl|tls/i.test(raw))bits.push('TLS error');
     else if(/failed to fetch|networkerror|network error/i.test(raw))bits.push('fetch failed');
     return bits.join('; ');
@@ -806,7 +806,7 @@
     // HTTP is an explicitly authorized original transport, not a TLS bypass
     // for the authenticated metadata endpoints. Never downgrade on bad bytes,
     // redirect, permission denial, or HTTP response validation failures.
-    return /^Range network error \(https:\/\/[^;)]+(?:; status 0)?; (?:ERR_TLS_CERT_ALTNAME_INVALID|ERR_CERT_COMMON_NAME_INVALID|TLS error)\)$/.test(msg);
+    return /^Range network error \(https:\/\/[^;)]+(?:; status 0)?; (?:ERR_TLS_CERT_ALTNAME_INVALID|ERR_CERT_COMMON_NAME_INVALID|ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR|TLS error)\)$/.test(msg);
   }
   async function choosePayloadTransport(file,budget,consent,makeSource=rangeSource){
     if(!consent||!originalHttpCdn(file.httpUrl)||!safeCdn(file.url)||!/^[a-f0-9]{64}$/.test(file.sha256||''))return false;
@@ -1350,7 +1350,7 @@
     <button id="toggle">יצירת מתקין אופליין</button>
     <section hidden dir="rtl">
       <header><h2>מתקין אופליין</h2><button id="close" aria-label="סגור">×</button></header>
-      <small>Microsoft Store Offline · 0.5.38 · Windows</small>
+      <small>Microsoft Store Offline · 0.5.39 · Windows</small>
       <p>יצירת קובץ EXE אחד עם החבילות הנדרשות. התאימות והרישוי תלויים באפליקציה.</p>
       <div class="step"><div class="stepTitle"><span class="num">1</span> איתור האפליקציה</div>
         <button id="check" class="wide">אתר חבילות בחנות</button>
