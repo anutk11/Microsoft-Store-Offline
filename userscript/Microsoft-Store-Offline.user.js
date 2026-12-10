@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Store Offline
 // @namespace    ms-store-offline
-// @version      0.5.41
+// @version      0.5.42
 // @description  Experimental offline installer builder; offline compatibility not guaranteed.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -591,7 +591,46 @@
         otherRequirements.push({type:d.localName,namespace:d.namespaceURI||''});
       }
     }
-    return {...id,displayName:childList(properties,'DisplayName')[0]?.textContent?.trim()||id.name,architecture,framework:frameworks.some(x=>x.textContent.trim()==='true'),resource:resources.some(x=>x.textContent.trim()==='true'),requirements,families,unsupported,hostRequirements,otherRequirements};
+    return {...id,resources:resourceQualifiers(root),displayName:childList(properties,'DisplayName')[0]?.textContent?.trim()||id.name,architecture,framework:frameworks.some(x=>x.textContent.trim()==='true'),resource:resources.some(x=>x.textContent.trim()==='true'),requirements,families,unsupported,hostRequirements,otherRequirements};
+  }
+  // Inventory only: these qualifiers do not authorize additional deployment.
+  function resourceQualifiers(node){
+    const containers=Array.from(node.children).filter(x=>x.localName==='Resources'&&x.namespaceURI===node.namespaceURI);
+    need(containers.length<=1,'Ambiguous resource declarations');
+    const rows=containers.length?Array.from(containers[0].children).filter(x=>x.localName==='Resource'&&x.namespaceURI===node.namespaceURI):[];
+    need(rows.length<=1024,'Too many resource declarations');
+    const languages=new Set(),scales=new Set(),dx=new Set();
+    for(const row of rows){
+      const lang=row.getAttribute('Language'),scale=row.getAttribute('Scale'),level=row.getAttribute('DXFeatureLevel');
+      if(lang&&/^[a-z0-9-]{1,85}$/i.test(lang))languages.add(lang.toLowerCase());
+      if(scale&&/^[0-9]{1,4}$/.test(scale)&&Number(scale)>0)scales.add(Number(scale));
+      if(level&&/^[a-z0-9_.-]{1,32}$/i.test(level))dx.add(level);
+    }
+    return {languages:[...languages].sort(),scales:[...scales].sort((a,b)=>a-b),dx:[...dx].sort()};
+  }
+  function bundleResourceInventory(root){
+    const nodes=childList(onlyChild(root,'Packages'),'Package').filter(p=>p.namespaceURI===root.namespaceURI&&(p.getAttribute('Type')||'resource')==='resource');
+    need(nodes.length<=1024,'Too many bundle resource members');
+    const names=new Set();
+    return nodes.map(p=>{
+      const file=p.getAttribute('FileName')||'';
+      need(/^[A-Za-z0-9_.-]{1,256}\.(?:appx|msix)$/i.test(file)&&!names.has(file.toLowerCase()),'Invalid or duplicate bundle resource member');
+      names.add(file.toLowerCase());
+      return {file,resourceId:p.getAttribute('ResourceId')||'',...resourceQualifiers(p)};
+    });
+  }
+  function resourceInventory(main,files){
+    const m=main.manifest,original=main.file.identifier;
+    const [name,v,, ,pub]=original.split('_');
+    const embedded=(m.bundleResources||[]).filter(x=>x.present);
+    const missing=(m.bundleResources||[]).filter(x=>!x.present);
+    // Same family + exact version is a candidate, not proof of association.
+    const separate=files.filter(f=>{
+      if(f.kind!=='msix'||!validFullName(f.identifier))return false;
+      const [n,ver,a,res,p]=f.identifier.split('_');
+      return n.toLowerCase()===name.toLowerCase()&&p.toLowerCase()===pub.toLowerCase()&&compareVersion(ver,v)===0&&a==='neutral'&&res&&res!=='~';
+    }).map(f=>({identity:f.identifier,available:!!payloadUrl(f,false)&&/^[a-f0-9]{64}$/.test(f.sha256||'')}));
+    return {embedded,missing,separate,application:m.resources||{languages:[],scales:[],dx:[]}};
   }
   function parseBundleManifest(raw,arch){
     const root=parseXML(raw).documentElement;
@@ -603,7 +642,7 @@
     need(chosen.length===1,'Bundle application selection is ambiguous or missing');
     const p=chosen[0],file=p.getAttribute('FileName')||'';
     need(/^[A-Za-z0-9_.-]+\.(?:appx|msix)$/i.test(file)&&p.getAttribute('IsStub')!=='true','Unsupported bundle member or stub');
-    return {...id,file,innerArchitecture:p.getAttribute('Architecture')||'neutral',innerVersion:p.getAttribute('Version')||null};
+    return {...id,file,bundleResources:bundleResourceInventory(root),innerArchitecture:p.getAttribute('Architecture')||'neutral',innerVersion:p.getAttribute('Version')||null};
   }
   async function innerPackageSource(source,entry){
     if(entry.method===0){
@@ -648,7 +687,7 @@
     const inner=await innerPackageSource(source,entry),inside=await zipDirectory(inner);
     const app=parseAppManifest(await manifestEntry(inner,inside.get('appxmanifest.xml')));
     need(app.name===bundle.name&&app.publisher===bundle.publisher&&app.architecture===bundle.innerArchitecture&&(!bundle.innerVersion||compareVersion(app.version,bundle.innerVersion)===0),'Bundle/inner package identity mismatch');
-    return {...app,bundle:true,bundleVersion:bundle.version};
+    return {...app,bundle:true,bundleVersion:bundle.version,bundleResources:bundle.bundleResources.map(r=>({...r,present:directory.has(r.file.toLowerCase())}))};
   }
   function unsupportedDependencyMessage(m){
     if(m.hostRequirements?.length)return 'HostRuntimeDependency requires a separate host application deployment plan: '+m.hostRequirements.map(x=>x.name+' >= '+x.min).join(', ');
@@ -881,7 +920,7 @@
     let main;
     try{main=await inspect(selected);}catch(e){throw Error('Main manifest: '+e.message);}
     const result=await lazyDependencyPlan(main,pool,arch,os,inspect);
-    return {...result,targetArch:arch,bytesRead:48*1024*1024-budget.bytes,requests:400-budget.requests,
+    return {...result,resourceInventory:resourceInventory(main,files),targetArch:arch,bytesRead:48*1024*1024-budget.bytes,requests:400-budget.requests,
       offlineStatus:'unverified',note:'Required manifest frameworks only. Optional/resource/language/external content and licensing not proven. Candidate set may be incomplete.'};
   }
 
@@ -1345,7 +1384,7 @@
   }
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,architectureHint,detectTargetArchitecture,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     let host=document.getElementById(ID);
@@ -1391,7 +1430,7 @@
     <button id="toggle">יצירת מתקין אופליין</button>
     <section hidden dir="rtl">
       <header><h2>מתקין אופליין</h2><button id="close" aria-label="סגור">×</button></header>
-      <small>Microsoft Store Offline · 0.5.41 · Windows</small>
+      <small>Microsoft Store Offline · 0.5.42 · Windows</small>
       <p>יצירת קובץ EXE אחד עם החבילות הנדרשות. התאימות והרישוי תלויים באפליקציה.</p>
       <div class="step"><div class="stepTitle"><span class="num">1</span> איתור האפליקציה</div>
         <p id="targetSummary" class="status" role="status">מזהה את סוג מחשב היעד…</p>
@@ -1439,7 +1478,15 @@
     const auto=shadow.querySelector('#auto');let family=null;
     let candidates=[],ready=null,cancelled=false,busy=false,revision=0;
     const invalidate=()=>{revision++;ready=null;save.disabled=true;planSummary.textContent='יש לבדוק את הגרסה והתלויות לפני יצירת EXE.';downloadStatus.textContent='';progressPanel.hidden=true;};
-    const showReady=()=>{planSummary.textContent='מוכן ליצירת מתקין · '+ready.length+' חבילות · '+(ready.reduce((a,x)=>a+x.size,0)/1048576).toFixed(1)+' MiB';};
+    const showReady=(plan)=>{planSummary.textContent='מוכן ליצירת מתקין · '+ready.length+' חבילות · '+(ready.reduce((a,x)=>a+x.size,0)/1048576).toFixed(1)+' MiB';
+      const inv=plan?.resourceInventory;
+      if(inv){
+        const langs=[...new Set([...inv.application.languages,...inv.embedded.flatMap(x=>x.languages)])].sort();
+        if(inv.embedded.length)planSummary.textContent+=' · '+inv.embedded.length+' חבילות משאבים בתוך ה-Bundle';
+        if(langs.length)planSummary.textContent+=' · שפות שזוהו: '+langs.slice(0,12).join(', ')+(langs.length>12?'…':'');
+        if(inv.missing.length||inv.separate.length)planSummary.textContent+=' · משאבים חיצוניים או חסרים אינם מותקנים בגרסה זו; ייתכן שחסרה שפה או תצוגה.';
+      }
+    };
     const planNotice=msg=>{planSummary.textContent=msg;planResult.textContent=msg;};
     for(const el of [planSelect,shadow.querySelector('#arch'),shadow.querySelector('#os'),shadow.querySelector('#allowHttp')])el.addEventListener('change',invalidate);
     shadow.querySelector('#market').addEventListener('change',()=>{invalidate();clearOffers();candidates=[];family=null;planPanel.hidden=true;catalogStatus.textContent='השוק השתנה. יש לאתר חבילות מחדש.';});
@@ -1536,7 +1583,7 @@
         if(family)need(matchesFamily(plan.main.file.identifier,family)&&plan.main.manifest.name.toLowerCase()===family.split('_')[0].toLowerCase(),'Main package identity mismatch');
         need(revision===attempt&&host.isConnected&&productId(location.href)===id&&selection.index===Number(planSelect.value)&&selection.arch===shadow.querySelector('#arch').value&&selection.os===shadow.querySelector('#os').value&&selection.http===shadow.querySelector('#allowHttp').checked,'Selection changed during inspection; repeat the check');
         planResult.textContent=JSON.stringify(plan,null,2);
-        try{need(stubAvailable(selection.arch),'Native installer for this target is not included in this build');need(!plan.warnings.length,'Uninspected candidates; review before packaging');ready=packagePlan(plan);save.disabled=false;showReady();downloadStatus.textContent='Ready to save experimental EXE; Windows licensing/compatibility not verified.';}catch(e){downloadStatus.textContent='EXE unavailable: '+e.message;}
+        try{need(stubAvailable(selection.arch),'Native installer for this target is not included in this build');need(!plan.warnings.length,'Uninspected candidates; review before packaging');ready=packagePlan(plan);save.disabled=false;showReady(plan);downloadStatus.textContent='Ready to save experimental EXE; Windows licensing/compatibility not verified.';}catch(e){downloadStatus.textContent='EXE unavailable: '+e.message;}
       }catch(e){planNotice('בדיקת התלויות נכשלה: '+e.message);advanced.open=true;}
       finally{busy=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;check.disabled=false;}
     };
