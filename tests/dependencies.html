@@ -34,6 +34,25 @@
   let err='';try{await f.inspectPackage(source(fixture),'msixbundle','x64');}catch(e){err=e.message;}
   assert(err.includes(message),'compressed inner package must reject '+message+': '+err);
  }
+ const resourceBundle=bundle.replace('<Package Type="resource" Architecture="neutral" FileName="resource.msix"/>','<Package Type="resource" Architecture="neutral" FileName="resource.msix" ResourceId="split.language-he"><Resources><Resource Language="he-IL"/><Resource Language="en-US"/></Resources></Package><Package Type="resource" FileName="scale.msix"><Resources><Resource Scale="200"/></Resources></Package>');
+ const resourceOuter=pack([['AppxMetadata/AppxBundleManifest.xml',te.encode(resourceBundle)],['app.msix',inner],['resource.msix',new Uint8Array([1,2,3])]]);
+ const resourceApp=await f.inspectPackage(source(resourceOuter),'msixbundle','x64');
+ assert(resourceApp.bundleResources.length===2&&resourceApp.bundleResources[0].present&&!resourceApp.bundleResources[1].present,'embedded vs absent resource');
+ assert(resourceApp.bundleResources[0].languages.join(',')==='en-us,he-il'&&resourceApp.bundleResources[1].scales[0]===200,'resource qualifiers');
+ const pub=f.publisherId('CN=Example'),identity='Example.App_1.2.3.4_neutral_~_'+pub;
+ const candidate=(id)=>({kind:'msix',identifier:id,url:'https://tlu.dl.delivery.mp.microsoft.com/a',sha256:'a'.repeat(64)});
+ const inventory=f.resourceInventory({manifest:resourceApp,file:{identifier:identity}},[
+   candidate('Example.App_1.2.3.4_neutral_split.language-he_'+pub),
+   candidate('Example.App_2.0.0.0_neutral_split.language-he_'+pub),
+   candidate('Example.App_1.2.3.4_neutral_split.language-he_0000000000000'),
+   candidate('Example.Other_1.2.3.4_neutral_split.language-he_'+pub)
+ ]);
+ assert(inventory.embedded.length===1&&inventory.missing.length===1&&inventory.separate.length===1,'exact family/version separate resource candidate');
+ assert(inventory.separate[0].available,'candidate URL and digest available, not included');
+ const direct=f.parseAppManifest(xml.replace('</Package>','<Resources><Resource Language="he-IL"/><Resource Language="en-US"/><Resource Scale="100"/></Resources></Package>'));
+ assert(direct.resources.languages.length===2&&direct.resources.scales[0]===100,'application resource qualifiers');
+ const fake=resourceBundle.replace('<Bundle xmlns=','<Bundle xmlns:fake="urn:fake" xmlns=').replace('<Resource Language="he-IL"/>','<fake:Resource Language="he-IL"/>');
+ assert(!f.parseBundleManifest(fake,'x64').bundleResources[0].languages.includes('he-il'),'foreign resource namespace ignored');
  const hostXml=xml.replace('<Package xmlns=', '<Package xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10" xmlns=').replace('</Dependencies>','<uap10:HostRuntimeDependency Name="Example.Host" Publisher="CN=Example" MinVersion="2.0.0.0"/></Dependencies>');
  const host=f.parseAppManifest(hostXml);
  assert(host.hostRequirements.length===1&&host.hostRequirements[0].name==='Example.Host'&&host.requirements.length===1,'host dependency separate from framework');
