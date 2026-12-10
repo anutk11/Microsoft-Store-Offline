@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Store Offline
 // @namespace    ms-store-offline
-// @version      0.5.39
+// @version      0.5.40
 // @description  Experimental offline installer builder; offline compatibility not guaranteed.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -798,6 +798,15 @@
         (compareVersion(failure.version,entry.manifest.version)>=0?warnings:diagnostics).push(failure);
       }
     }
+    // A rejected newer branch may have required a different family. If
+    // that family's metadata could not be read, its rejection is uncertain,
+    // not proof of incompatibility. Preserve warnings for attempted families
+    // absent from the final closure; never inspect unrelated catalog families.
+    for(const [key,entry] of catalog){
+      if(chosen.has(key))continue;
+      for(const failure of entry.bad)warnings.push({...failure,error:'Unresolved alternate dependency branch: '+failure.error});
+      for(const failure of failures.get(key)||[])warnings.push({...failure,error:'Unresolved alternate dependency branch: '+failure.error});
+    }
     return {main,dependencies:[...chosen.values()],status:'manifest-plan-unverified',warnings,diagnostics,inspected:cache.size+1};
   }
   function eligibleHttpFallback(error){
@@ -1350,7 +1359,7 @@
     <button id="toggle">יצירת מתקין אופליין</button>
     <section hidden dir="rtl">
       <header><h2>מתקין אופליין</h2><button id="close" aria-label="סגור">×</button></header>
-      <small>Microsoft Store Offline · 0.5.39 · Windows</small>
+      <small>Microsoft Store Offline · 0.5.40 · Windows</small>
       <p>יצירת קובץ EXE אחד עם החבילות הנדרשות. התאימות והרישוי תלויים באפליקציה.</p>
       <div class="step"><div class="stepTitle"><span class="num">1</span> איתור האפליקציה</div>
         <button id="check" class="wide">אתר חבילות בחנות</button>
