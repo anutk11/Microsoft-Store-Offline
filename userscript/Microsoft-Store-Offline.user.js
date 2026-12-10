@@ -692,6 +692,7 @@
           if(!bundle&&(![arch,'neutral'].includes(a)||r))continue;
           // Native deployment accepts standalone framework dependencies only.
           if(bundle){bad.push({file:file.identifier,error:'Unsupported framework bundle candidate'});continue;}
+          try{version(v);}catch{bad.push({file:file.identifier,error:'Unparseable framework candidate version'});continue;}
           out.push({file,version:v,architecture:a});
         }else{
           // Unknown identity is not silently treated as an older candidate.
@@ -890,7 +891,18 @@
       ||transientNetworkDetail(msg,'Range')
       || /^Server did not honor HTTP Range \(status (?:408|429|500|502|503|504)\)$/.test(msg);
   }
-  async function readWithRetry(read,cancelled=()=>false,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
+  async function cancellableWait(ms,cancelled=()=>false,wait){
+    need(!cancelled(),'Download cancelled');
+    let timer,poll;
+    try{
+      await Promise.race([
+        wait?Promise.resolve().then(()=>wait(ms)):new Promise(resolve=>{timer=setTimeout(resolve,ms);}),
+        new Promise((_,reject)=>{poll=setInterval(()=>{if(cancelled())reject(Error('Download cancelled'));},50);})
+      ]);
+      need(!cancelled(),'Download cancelled');
+    }finally{clearTimeout(timer);clearInterval(poll);}
+  }
+  async function readWithRetry(read,cancelled=()=>false,wait){
     for(let attempt=0;;attempt++){
       need(!cancelled(),'Download cancelled');
       try{
@@ -900,7 +912,7 @@
       }catch(e){
         if(cancelled())throw Error('Download cancelled');
         if(attempt>=3||!transientRangeError(e))throw e;
-        await wait(500*2**attempt);
+        await cancellableWait(500*2**attempt,cancelled,wait);
       }
     }
   }
@@ -931,18 +943,39 @@
   function usableCookie(cookie,now=Date.now()){
     return !!(cookie&&typeof cookie.data==='string'&&cookie.data.length>0&&cookie.data.length<=65536&&Date.parse(cookie.expires)>now+60000);
   }
+  function cookieFault(error){
+    // Only a parsed SOAP fault code identifying a cookie problem permits
+    // one fresh-cookie retry. Generic TLS, XML or authorization errors do not.
+    const m=String(error?.message||'').match(/^(?:HTTP \d+ \(SOAP |SOAP )([A-Za-z0-9_.:/-]+)\)?$/);
+    return !!m&&m[1].split('/').some(x=>/^(?:[A-Za-z0-9_.-]+:)?(?:CookieExpired|ExpiredCookie|InvalidCookie|CookieInvalid)$/i.test(x));
+  }
+  async function withFreshCookieRetry(getCookie,send,clear){
+    for(let attempt=0;attempt<2;attempt++){
+      const cookie=await getCookie(attempt===1);
+      try{return await send(cookie);}
+      catch(e){
+        clear(cookie);
+        if(attempt||!cookieFault(e))throw e;
+      }
+    }
+  }
   async function revisionLocations(item){
     const {market,arch,os}=item.origin;
     targetProfile(market,arch,os);
     const soap=(url,body)=>requestText(url,'POST',body,'application/soap+xml; charset=utf-8');
     const uuid=()=>crypto.randomUUID(),now=()=>new Date().toISOString();
-    if(!usableCookie(fe3SessionCookie)){
-      const doc=parseXML(await soap(FE3,cookieEnvelope(uuid(),now())));
-      fe3SessionCookie=readCookie(first(doc,'GetCookieResult'));
-    }
-    const cookie=fe3SessionCookie;
-    try{return parseLocations(await soap(FE3_SECURED,infoEnvelope(item,cookie,market,uuid(),now(),arch,os)));}
-    catch(e){if(fe3SessionCookie===cookie)fe3SessionCookie=null;throw e;}
+    return withFreshCookieRetry(async force=>{
+      if(force||!usableCookie(fe3SessionCookie)){
+        const doc=parseXML(await soap(FE3,cookieEnvelope(uuid(),now())));
+        fe3SessionCookie=readCookie(first(doc,'GetCookieResult'));
+      }
+      return fe3SessionCookie;
+    },async cookie=>{
+      const raw=await soap(FE3_SECURED,infoEnvelope(item,cookie,market,uuid(),now(),arch,os));
+      const fault=soapFaultCode(raw);
+      if(fault)throw Error('SOAP '+fault);
+      return parseLocations(raw);
+    },cookie=>{if(fe3SessionCookie===cookie)fe3SessionCookie=null;});
   }
   async function renewPayload(item,locationsFor=revisionLocations){
     need(renewable(item),'Missing original authenticated revision metadata');
@@ -1061,7 +1094,7 @@
     const budget={requests:6*Math.ceil(item.size/zipLimit)+4,bytes:6*item.size+4*zipLimit};
     const makeSource=options.makeSource||rangeSource,renew=options.renew||renewPayload;
     let current=item,source=null,renewals=0,useStream=options.stream===true,reconnects=0,consecutive=0,lastRenewOffset=-1,stalledRenewals=0,lastRenewTime=0;
-    const pause=options.wait||(ms=>new Promise(resolve=>setTimeout(resolve,ms)));
+    const pause=ms=>cancellableWait(ms,cancelled,options.wait);
     async function refresh(offset){
       need(!cancelled(),'Download cancelled');
       stalledRenewals=offset===lastRenewOffset?stalledRenewals+1:1;
@@ -1094,7 +1127,7 @@
           if(!transientStreamError(e))throw e;
           consecutive=p>before?1:consecutive+1;
           if(++reconnects>12||consecutive>3)throw e;
-          await (options.wait|| (ms=>new Promise(resolve=>setTimeout(resolve,ms))))(500*2**(consecutive-1));
+          await pause(500*2**(consecutive-1));
           continue;
         }
       }
@@ -1179,7 +1212,7 @@
   }
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     let host=document.getElementById(ID);
