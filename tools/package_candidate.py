@@ -11,7 +11,7 @@ def sha(data):
 
 def make_bundle(out, version, commit, run_id, variant, script, archs, guide):
     data=script.read_bytes()
-    text=data.decode("utf-8")
+    text=data.decode("utf-8").replace("\r\n","\n")
     match=re.search(r"^  const EMBEDDED_STUB = (.+); // @build-stub$",text,re.M)
     if not match:
         # The build marker has a fixed spelling, irrespective of indentation.
