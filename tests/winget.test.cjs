@@ -51,3 +51,13 @@ test('PowerShell verification is digest comparison and URL policy is narrow',()=
  assert(!w.wingetEndpoint('https://api.github.com/repos/other/winget-pkgs/git/ref/heads/master'));
  assert(!w.wingetEndpoint('https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/e/Example/App/2.0/Example.App.installer.yaml'));
 });
+
+// Official historical Windows Terminal installer manifest fixture (microsoft/winget-pkgs).
+const officialTerminal="# Created with YamlCreate.ps1 v2.4.3 $debug=AUSU.CRLF.7-4-6.Win32NT\n# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.9.0.schema.json\n\nPackageIdentifier: Microsoft.WindowsTerminal\nPackageVersion: 1.9.1942.0\nPlatform:\n- Windows.Desktop\nMinimumOSVersion: 10.0.18362.0\nInstallerType: msix\nInstallModes:\n- silent\nPackageFamilyName: Microsoft.WindowsTerminal_8wekyb3d8bbwe\nInstallers:\n- Architecture: x64\n  InstallerUrl: https://github.com/microsoft/terminal/releases/download/v1.9.1942.0/Microsoft.WindowsTerminal_1.9.1942.0_8wekyb3d8bbwe.msixbundle\n  InstallerSha256: 578D987D58B3CE5F6BF3316C6A5AECE8EB6B94DBCD1963413D81CB313D6C28D5\n  SignatureSha256: 889A0BA756E74386F95A37F6A813C6D383DC21349A2D18E2B192D4E0E7F80659\n- Architecture: arm64\n  InstallerUrl: https://github.com/microsoft/terminal/releases/download/v1.9.1942.0/Microsoft.WindowsTerminal_1.9.1942.0_8wekyb3d8bbwe.msixbundle\n  InstallerSha256: 578D987D58B3CE5F6BF3316C6A5AECE8EB6B94DBCD1963413D81CB313D6C28D5\n  SignatureSha256: 889A0BA756E74386F95A37F6A813C6D383DC21349A2D18E2B192D4E0E7F80659\n- Architecture: x86\n  InstallerUrl: https://github.com/microsoft/terminal/releases/download/v1.9.1942.0/Microsoft.WindowsTerminal_1.9.1942.0_8wekyb3d8bbwe.msixbundle\n  InstallerSha256: 578D987D58B3CE5F6BF3316C6A5AECE8EB6B94DBCD1963413D81CB313D6C28D5\n  SignatureSha256: 889A0BA756E74386F95A37F6A813C6D383DC21349A2D18E2B192D4E0E7F80659\nManifestType: installer\nManifestVersion: 1.9.0\n";
+test('official indentless YAML lists and MSIX signature uncertainty',()=>{
+ const p=w.parseWingetYaml(officialTerminal);assert.equal(p.installers.length,3);
+ const r=w.wingetInstallerRows(p,null,{id:'9N0DX20HK701',family:'Microsoft.WindowsTerminal_8wekyb3d8bbwe',arch:'arm64'});assert.equal(r.length,1);assert.equal(r[0].signatureUnknown,true);assert.equal(r[0].arch,'arm64');
+});
+test('nested AppsAndFeaturesEntries are not promoted to identity fields',()=>{
+ const p=w.parseWingetYaml(header+row()+'    AppsAndFeaturesEntries:\n    - DisplayName: Other\n      Publisher: Other\n');assert.equal(p.installers.length,1);assert.equal(w.wingetInstallerRows(p,null,target).length,1);
+});

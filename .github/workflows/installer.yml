@@ -144,7 +144,7 @@ jobs:
           node tests/verify_extension.cjs extension-dist/StorePack-Offline dist/Microsoft-Store-Offline.user.js "x64=$x64" "x86=$x86" "arm64=$arm"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:STOREPACK_TEST_ENGINE='extension-dist/StorePack-Offline/engine.js'
-          node --test tests/protocol.test.cjs
+          node --test tests/protocol.test.cjs tests/winget.test.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Remove-Item Env:STOREPACK_TEST_ENGINE
       - uses: actions/upload-artifact@v4

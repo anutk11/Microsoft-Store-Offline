@@ -1519,6 +1519,7 @@
         need(installers.length<64,'Too many Winget installers');
         item=Object.create(null);installers.push(item);itemIndent=indent+2;skipItem=false;put(item,dash[1],dash[2]);continue;
       }
+      if(indent===0&&skipRoot&&!inList&&/^-(?:\s|$)/.test(body))continue;
       if(indent===0){
         need(field,'Unsupported Winget root key');
         inList=false;item=null;skipRoot=false;
@@ -1530,6 +1531,7 @@
       }
       if(inList){
         need(item&&indent>=itemIndent,'Invalid Winget installer structure');
+        if(indent===itemIndent&&skipItem&&/^-(?:\s|$)/.test(body))continue;
         if(indent===itemIndent){need(field,'Unsupported Winget installer key');put(item,field[1],field[2]);skipItem=!wingetFields.has(field[1]);}
         else need(skipItem,'Unexpected nested Winget decision field');
       }else need(skipRoot,'Unexpected nested Winget decision field');
@@ -1610,7 +1612,7 @@
     need(validId(target.id)&&['x64','x86','arm64'].includes(target.arch),'Invalid Winget target');
     const ids=wingetCandidateIds(target,manual),key='winget-v1:'+JSON.stringify([target.id,target.family||'',target.publisher||'',target.title||'',target.arch,ids]);
     const cached=storage.get(key),t=now();
-    if(cached&&cached.at<=t&&t-cached.at<WINGET_TTL&&Array.isArray(cached.rows))return {rows:cached.rows,cached:true,limited:true};
+    if(cached&&cached.at<=t&&t-cached.at<WINGET_TTL&&Array.isArray(cached.rows)&&cached.rows.length<=8&&cached.rows.every(x=>wingetId(x.id)&&wingetVersion(x.version)&&wingetTypes.has(x.type)&&[target.arch,'neutral'].includes(x.arch)&&safeHttps(x.url)===x.url&&/^[a-f0-9]{64}$/.test(x.sha256)&&/^[a-f0-9]{40}$/.test(x.revision)&&[1,2,3].includes(x.match)&&x.signatureUnknown===['msix','appx'].includes(x.type)))return {rows:cached.rows,cached:true,limited:true};
     if(wingetPending.has(key))return wingetPending.get(key);
     if(wingetActive)throw Error('Winget lookup already running');
     const task=(async()=>{
@@ -1653,12 +1655,13 @@
         const v=versions[0].name,actualId=path.split('/').slice(2).join('.');
         need(wingetId(actualId),'Invalid Winget package path');
         const prefix=WINGET_RAW+sha+'/'+path+'/'+v+'/'+actualId;
-        const raw=await get(prefix+'.installer.yaml',true);
+        let raw=await get(prefix+'.installer.yaml',true);
+        if(raw===null)raw=await get(prefix+'.yaml',true);
         if(raw===null)continue;
         const parsed=parseWingetYaml(raw);
         need(parsed.root.PackageIdentifier===actualId&&parsed.root.PackageVersion===v,'Winget path identity mismatch');
-        let locale=null;
-        if(target.publisher&&target.title){
+        let locale=parsed.root.ManifestType==='singleton'?parsed.root:null;
+        if(!locale&&target.publisher&&target.title&&!wingetInstallerRows(parsed,null,target).length){
           const loc=await get(prefix+'.locale.en-US.yaml',true);
           if(loc!==null){locale=parseWingetYaml(loc).root;need(locale.ManifestType==='defaultLocale'&&locale.PackageIdentifier===actualId&&locale.PackageVersion===v,'Winget locale identity mismatch');}
         }
@@ -1811,14 +1814,15 @@
         wingetStatus.textContent=(result.cached?'מהמטמון · ':'')+(result.rows.length?'נמצאה התאמה לפי מזהים מדויקים.':'לא נמצאה חלופה חד-משמעית בחיפוש המוגבל. ניתן לנסות מזהה Winget מדויק.');
         for(const item of result.rows){
           const card=document.createElement('div'),heading=document.createElement('strong'),meta=document.createElement('p'),note=document.createElement('small'),a=document.createElement('a'),hash=document.createElement('pre');
-          heading.textContent=item.signatureUnknown?'גרסת מפתח אפשרית (Winget) — סוג החתימה והרישוי לא אומתו':'גרסת מפתח (Winget) — ללא תלות ברישוי Microsoft Store (ClipSVC) לפי סוג המתקין';
+          heading.textContent=item.signatureUnknown?'גרסת מפתח אפשרית (Winget) — סוג החתימה והרישוי לא אומתו':'גרסת מפתח לפי Winget — מתקין Win32, ללא תלות ברישוי Microsoft Store (ClipSVC) בשלב ההתקנה';
           meta.textContent=item.id+' · '+item.version+' · '+item.arch+' · '+item.type+' · '+item.scope;
-          note.textContent=item.signatureUnknown?'MSIX/Appx: יש לבדוק חתימה ורישוי ב-Windows; אין הבטחת אופליין.':'גם מתקיני MSI/Inno/Nullsoft עשויים להוריד רכיבים. EXE/Burn עשוי להיות Web Bootstrapper.';
+          note.textContent=item.signatureUnknown?'MSIX/Appx: יש לבדוק חתימה ורישוי ב-Windows; אין הבטחת אופליין.':'גם מתקיני MSI/Inno/Nullsoft עשויים להוריד רכיבים. EXE/Burn עשוי להיות Web Bootstrapper. רישוי האפליקציה עצמה לא אומת.';
           a.href=item.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent='קישור HTTPS למתקין לפי המניפסט';
           hash.textContent=item.sha256;
           const copy=(label,value)=>{const b=document.createElement('button');b.className='secondary';b.textContent=label;b.onclick=async()=>{try{await document.defaultView.navigator.clipboard.writeText(value);b.textContent='הועתק';}catch{b.textContent='העתקה נכשלה';}};return b;};
+          const source=document.createElement('small');source.textContent='מניפסט Winget · commit '+item.revision.slice(0,12)+' · התאמה: '+({3:'PFN',2:'ProductId',1:'Publisher + PackageName'})[item.match];
           const info=document.createElement('p');info.textContent='SHA-256 מתוך מניפסט המאגר, לא אומת מול הקובץ שהורד. בדוק חתימת יצרן לפני הפעלה.';
-          card.className='summary';card.append(heading,meta,note,document.createElement('br'),a,info,hash,copy('העתק SHA-256',item.sha256),copy('העתק פקודת PowerShell',wingetHashCommand(item.sha256)));
+          card.className='summary';card.append(heading,meta,note,document.createElement('br'),a,document.createElement('br'),source,info,hash,copy('העתק SHA-256',item.sha256),copy('העתק פקודת PowerShell',wingetHashCommand(item.sha256)));
           wingetResults.append(card);
         }
       }catch(e){if(attempt===wingetGeneration&&host.isConnected)wingetStatus.textContent=/rate limit|local request limit/.test(e.message)?'מכסת GitHub מוגבלת כעת. אפשר לנסות מאוחר יותר; הורדת Store אינה מושפעת.':'חיפוש Winget אינו זמין או שהמניפסט אינו נתמך. הורדת Store אינה מושפעת.';}
