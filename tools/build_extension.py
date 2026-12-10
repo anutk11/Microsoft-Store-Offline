@@ -40,13 +40,13 @@ def transform(source):
       Promise.resolve(globalThis.StorePackHttpPermission()).then(granted=>{
         httpControl.checked=granted;
         invalidate();
-        if(!granted)downloadStatus.textContent='הרשאת HTTP לא ניתנה. ההורדה תשתמש ב-HTTPS בלבד.';
-      }).catch(()=>{downloadStatus.textContent='בקשת הרשאת HTTP נכשלה.';})
+        if(!granted)downloadStatus.textContent=t('הרשאת HTTP לא ניתנה. ההורדה תשתמש ב-HTTPS בלבד.');
+      }).catch(()=>{downloadStatus.textContent=t('בקשת הרשאת HTTP נכשלה.');})
         .finally(()=>{httpControl.disabled=false;});
     });""")
     replace("  setInterval(refresh,700);refresh();","  refresh();")
-    replace("אפשר מעבר ל-HTTP מקורי ממיקרוסופט אם HTTPS נכשל בתעבורה. HTTP אינו מוצפן; אימות SHA-256 חובה.",
-            "השתמש בקישורי HTTP מקוריים שפורסמו על ידי Microsoft, כאשר קיימים. HTTP אינו מוצפן; אימות SHA-256 חובה. נדרשת הרשאת דפדפן נפרדת.")
+    replace(" אפשר מעבר ל-HTTP מקורי ממיקרוסופט אם HTTPS נכשל בתעבורה. HTTP אינו מוצפן; אימות SHA-256 חובה.</label>",
+            " השתמש בקישורי HTTP מקוריים שפורסמו על ידי Microsoft, כאשר קיימים. HTTP אינו מוצפן; אימות SHA-256 חובה. נדרשת הרשאת דפדפן נפרדת.</label>")
     # The original planner is otherwise unchanged. Keep the existing hash,
     # range replay, archive and native-engine validations in both builds.
     return source

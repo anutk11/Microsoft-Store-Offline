@@ -1470,11 +1470,11 @@
   }
   const STORE_OFFLINE_INFO='ההתקנה והתלויות מתבצעות באופליין מלא מהקבצים המקומיים. באפליקציות Store חדשות במחשב ללא רישיון מקומי/OEM קודם (כמו Windows Sandbox או LTSC), ייתכן ש-Windows ידרוש חיבור קצר וחד-פעמי לרשת בהפעלה הראשונה לאימות רישיון חינמי; אין צורך בחשבון מיקרוסופט בתרחיש שנבדק.';
   const WIN32_LICENSE_INFO='ללא תלות ברישוי Microsoft Store (ClipSVC). אופליין מלא אפשרי אם המתקין עצמאי ולא Web Bootstrapper; קישור זה לא נארז או אומת כאן.';
-  function renderOfflineNotice(offers,store,win32,recommendation){
-    store.hidden=!offers.compatible;store.textContent=store.hidden?'':STORE_OFFLINE_INFO;
-    win32.hidden=!offers.official.length;win32.textContent=win32.hidden?'':WIN32_LICENSE_INFO;
+  function renderOfflineNotice(offers,store,win32,recommendation,lang='he'){
+    store.hidden=!offers.compatible;store.textContent=store.hidden?'':uiText(STORE_OFFLINE_INFO,lang);
+    win32.hidden=!offers.official.length;win32.textContent=win32.hidden?'':uiText(WIN32_LICENSE_INFO,lang);
     recommendation.hidden=!(offers.compatible&&offers.official.some(x=>x.compatibility==='match'));
-    recommendation.textContent=recommendation.hidden?'':'למחשב מנותק לחלוטין: העדף מתקין Win32 עצמאי התואם ליעד, אם זמין.';
+    recommendation.textContent=recommendation.hidden?'':uiText('למחשב מנותק לחלוטין: העדף מתקין Win32 עצמאי התואם ליעד, אם זמין.',lang);
   }
 
   // Optional, bounded lookup of the Microsoft-maintained community catalog.
@@ -1694,11 +1694,11 @@
   }
 
   function encryptedVisibility(offers){return {warning:!!offers.encryptedOnly,details:!!offers.encrypted&&!offers.encryptedOnly};}
-  function renderEncryptedNotice(offers,warning,details){
+  function renderEncryptedNotice(offers,warning,details,lang='he'){
     const state=encryptedVisibility(offers);
     warning.hidden=!state.warning;details.hidden=!state.details;
-    warning.textContent=state.warning?'נמצאו חבילות מוצפנות של האפליקציה, ללא חבילה גלויה מתאימה ליעד. אין יצירת EXE עבורן. ייתכן שנדרש רישיון או התקנה דרך החנות.':'';
-    details.textContent=state.details?'נמצאו גם חבילות מוצפנות שאינן כלולות במתקין.':'';
+    warning.textContent=state.warning?uiText('נמצאו חבילות מוצפנות של האפליקציה, ללא חבילה גלויה מתאימה ליעד. אין יצירת EXE עבורן. ייתכן שנדרש רישיון או התקנה דרך החנות.',lang):'';
+    details.textContent=state.details?uiText('נמצאו גם חבילות מוצפנות שאינן כלולות במתקין.',lang):'';
   }
   function classifyOffers(installers,files,family,arch){
     const official=installers.filter(x=>x.kind==='win32'&&safeHttps(x.url)).map(x=>({...x,compatibility:officialCompatibility(x,arch)})).sort((a,b)=>({match:0,unknown:1,different:2})[a.compatibility]-({match:0,unknown:1,different:2})[b.compatibility]);
@@ -1709,9 +1709,553 @@
     return {official,main,compatible:compatible.length,encrypted:encrypted.length,
       encryptedOnly:!!family&&encrypted.length>0&&compatible.length===0};
   }
+  const UI_STRINGS=[
+    [
+      "יצירת מתקין אופליין",
+      "Create offline installer"
+    ],
+    [
+      "מתקין אופליין",
+      "Offline installer"
+    ],
+    [
+      "סגור",
+      "Close"
+    ],
+    [
+      "יצירת קובץ EXE אחד עם החבילות הנדרשות. התאימות והרישוי תלויים באפליקציה.",
+      "Create one EXE with the required packages. Compatibility and licensing depend on the app."
+    ],
+    [
+      "איתור האפליקציה",
+      "Find the app"
+    ],
+    [
+      "מזהה את סוג מחשב היעד…",
+      "Detecting target architecture…"
+    ],
+    [
+      "אתר חבילות בחנות",
+      "Find Store packages"
+    ],
+    [
+      "מתקינים מקוריים לפי נתוני החנות",
+      "Original installers from Store metadata"
+    ],
+    [
+      "חפש מתקין עצמאי מהמפתח (Winget)",
+      "Find standalone developer installer (Winget)"
+    ],
+    [
+      "מזהה Winget ידני (לא חובה)",
+      "Manual Winget identifier (optional)"
+    ],
+    [
+      "החיפוש מוגבל לנתיבים מדויקים במאגר הרשמי; גם מזהה ידני מחייב התאמה למטא־דאטה של החנות.",
+      "Search is limited to exact repository paths; a manual identifier still requires a match to Store metadata."
+    ],
+    [
+      "הגדרות ופרטי איתור",
+      "Settings and discovery details"
+    ],
+    [
+      "שוק",
+      "Market"
+    ],
+    [
+      "ארצות הברית (US)",
+      "United States (US)"
+    ],
+    [
+      "ישראל (IL)",
+      "Israel (IL)"
+    ],
+    [
+      "בריטניה (GB)",
+      "United Kingdom (GB)"
+    ],
+    [
+      "קנדה (CA)",
+      "Canada (CA)"
+    ],
+    [
+      "אוסטרליה (AU)",
+      "Australia (AU)"
+    ],
+    [
+      "גרמניה (DE)",
+      "Germany (DE)"
+    ],
+    [
+      "צרפת (FR)",
+      "France (FR)"
+    ],
+    [
+      "ארכיטקטורת מחשב היעד (ניתן לשנות למחשב אחר)",
+      "Target architecture (can select another PC)"
+    ],
+    [
+      "גרסת Windows",
+      "Windows version"
+    ],
+    [
+      "גרסה מותאמת אישית",
+      "Custom version"
+    ],
+    [
+      "מספר גרסת Windows",
+      "Windows version number"
+    ],
+    [
+      "בחירת גרסה ותלויות",
+      "Select version and dependencies"
+    ],
+    [
+      "אפשר מעבר ל-HTTP מקורי ממיקרוסופט אם HTTPS נכשל בתעבורה. HTTP אינו מוצפן; אימות SHA-256 חובה.",
+      "Allow original Microsoft HTTP only if HTTPS transport fails. HTTP is unencrypted; SHA-256 verification is required."
+    ],
+    [
+      "השתמש בקישורי HTTP מקוריים שפורסמו על ידי Microsoft, כאשר קיימים. HTTP אינו מוצפן; אימות SHA-256 חובה. נדרשת הרשאת דפדפן נפרדת.",
+      "Use original HTTP links published by Microsoft when available. HTTP is unencrypted; SHA-256 verification is required. Separate browser permission is required."
+    ],
+    [
+      "בחר גרסה ותלויות אוטומטית",
+      "Select version and dependencies automatically"
+    ],
+    [
+      "בחר גרסה מתאימה כדי להמשיך.",
+      "Select a compatible version to continue."
+    ],
+    [
+      "בחירה ידנית ואבחון מתקדם",
+      "Manual selection and advanced diagnostics"
+    ],
+    [
+      "חבילה ראשית",
+      "Main package"
+    ],
+    [
+      "בדוק תלויות",
+      "Check dependencies"
+    ],
+    [
+      "בדיקת חיבור",
+      "Test connection"
+    ],
+    [
+      "הורדה בזרם רציף (ניסיוני; מעבר למקטעים אם אינו נתמך)",
+      "Streaming download (experimental; chunk fallback if unsupported)"
+    ],
+    [
+      "שמירת המתקין",
+      "Save installer"
+    ],
+    [
+      "הורד קובץ EXE",
+      "Download EXE"
+    ],
+    [
+      "ביטול",
+      "Cancel"
+    ],
+    [
+      "המתקין החיצוני אינו חתום. Windows מבצע את בדיקות החתימה והמדיניות של החבילות.",
+      "The outer installer is unsigned. Windows enforces package signatures and policy."
+    ],
+    [
+      "מחפש במאגר Winget…",
+      "Searching Winget repository…"
+    ],
+    [
+      "מהמטמון · ",
+      "Cached · "
+    ],
+    [
+      "נמצאה התאמה לפי מזהים מדויקים.",
+      "Exact identity match found."
+    ],
+    [
+      "לא נמצאה חלופה חד-משמעית בחיפוש המוגבל. ניתן לנסות מזהה Winget מדויק.",
+      "No unambiguous alternative found in the bounded search. Try an exact Winget identifier."
+    ],
+    [
+      "גרסת מפתח אפשרית (Winget) — סוג החתימה והרישוי לא אומתו",
+      "Possible developer version (Winget) — signature and licensing not verified"
+    ],
+    [
+      "גרסת מפתח לפי Winget — מתקין Win32, ללא תלות ברישוי Microsoft Store (ClipSVC) בשלב ההתקנה",
+      "Developer version listed by Winget — Win32 installer, no Store (ClipSVC) licensing dependency for installation"
+    ],
+    [
+      "MSIX/Appx: יש לבדוק חתימה ורישוי ב-Windows; אין הבטחת אופליין.",
+      "MSIX/Appx: verify signature and licensing in Windows; offline operation is not guaranteed."
+    ],
+    [
+      "גם מתקיני MSI/Inno/Nullsoft עשויים להוריד רכיבים. EXE/Burn עשוי להיות Web Bootstrapper. רישוי האפליקציה עצמה לא אומת.",
+      "MSI/Inno/Nullsoft may also fetch components. EXE/Burn may be web bootstrappers. App licensing is unverified."
+    ],
+    [
+      "קישור HTTPS למתקין לפי המניפסט",
+      "HTTPS installer link from manifest"
+    ],
+    [
+      "הועתק",
+      "Copied"
+    ],
+    [
+      "העתקה נכשלה",
+      "Copy failed"
+    ],
+    [
+      "מניפסט Winget · commit ",
+      "Winget manifest · commit "
+    ],
+    [
+      " · התאמה: ",
+      " · Match: "
+    ],
+    [
+      "SHA-256 מתוך מניפסט המאגר, לא אומת מול הקובץ שהורד. בדוק חתימת יצרן לפני הפעלה.",
+      "Expected SHA-256 from the repository manifest, not verified against downloaded bytes. Verify the publisher signature before running."
+    ],
+    [
+      "העתק SHA-256",
+      "Copy SHA-256"
+    ],
+    [
+      "העתק פקודת PowerShell",
+      "Copy PowerShell command"
+    ],
+    [
+      "מכסת GitHub מוגבלת כעת. אפשר לנסות מאוחר יותר; הורדת Store אינה מושפעת.",
+      "GitHub rate limit reached. Try later; Store downloads are unaffected."
+    ],
+    [
+      "חיפוש Winget אינו זמין או שהמניפסט אינו נתמך. הורדת Store אינה מושפעת.",
+      "Winget search unavailable or manifest unsupported. Store downloads are unaffected."
+    ],
+    [
+      "יש לבדוק את הגרסה והתלויות לפני יצירת EXE.",
+      "Check version and dependencies before creating an EXE."
+    ],
+    [
+      "מוכן ליצירת מתקין · ",
+      "Ready to create installer · "
+    ],
+    [
+      " חבילות · ",
+      " packages · "
+    ],
+    [
+      " חבילות משאבים בתוך ה-Bundle; ניתן לבחור בהתקנת כל המשאבים בחלון ההתקנה",
+      " resource packages in the bundle; install-all-resources is available in the installer"
+    ],
+    [
+      " · שפות שזוהו: ",
+      " · Detected languages: "
+    ],
+    [
+      " · משאבים חיצוניים או חסרים אינם מותקנים בגרסה זו; ייתכן שחסרה שפה או תצוגה.",
+      " · External or missing resources are not installed; a language or display resource may be missing."
+    ],
+    [
+      "השוק השתנה. יש לאתר חבילות מחדש.",
+      "Market changed. Find packages again."
+    ],
+    [
+      "זיהוי משפחה חסר — בחירה ידנית.",
+      "Package family unknown — manual selection."
+    ],
+    [
+      "מיון לפי תאריך עדכון FE3 ולאחר מכן מספר גרסה.",
+      "Sorted by FE3 update date, then version."
+    ],
+    [
+      "חסרים תאריכי FE3 — מיון לפי מספר גרסה.",
+      "FE3 dates missing — sorted by version."
+    ],
+    [
+      "לא נמצאה חבילה ראשית מתאימה לארכיטקטורה שנבחרה.",
+      "No compatible main package for selected architecture."
+    ],
+    [
+      "יעד Windows השתנה. יש לאתר חבילות מחדש.",
+      "Windows target changed. Find packages again."
+    ],
+    [
+      "בחירה ידנית",
+      "Manual selection"
+    ],
+    [
+      "זוהה אוטומטית",
+      "Automatically detected"
+    ],
+    [
+      "זיהוי משוער",
+      "Estimated"
+    ],
+    [
+      "ברירת מחדל — נא לוודא התאמה",
+      "Default — verify compatibility"
+    ],
+    [
+      "מחשב היעד: ",
+      "Target PC: "
+    ],
+    [
+      ". אפשר לשנות בהגדרות.",
+      ". Change in settings."
+    ],
+    [
+      "לא נמצא מנוע התקנה מתאים בבנייה זו.",
+      "No compatible installer engine in this build."
+    ],
+    [
+      "בודק 4 בתים מכל מסלול מורשה…",
+      "Checking four bytes from each allowed route…"
+    ],
+    [
+      "מבטל את ההורדה…",
+      "Cancelling download…"
+    ],
+    [
+      " MiB/s בממוצע",
+      " MiB/s average"
+    ],
+    [
+      "מסיים שמירה…",
+      "Finalizing save…"
+    ],
+    [
+      "קובץ ההתקנה נשמר. Windows יבדוק את החתימות, הרישוי והתאימות.",
+      "Installer saved. Windows will check signatures, licensing and compatibility."
+    ],
+    [
+      "השמירה בוטלה. לא נשמר מתקין חדש.",
+      "Save cancelled. No new installer saved."
+    ],
+    [
+      "השמירה נכשלה: ",
+      "Save failed: "
+    ],
+    [
+      "קורא את נתוני החבילות…",
+      "Reading package metadata…"
+    ],
+    [
+      "המתקין מוכן ליצירה. התאימות והרישוי ייבדקו ב-Windows.",
+      "Installer ready to create. Windows will check compatibility and licensing."
+    ],
+    [
+      "לא ניתן ליצור מתקין: ",
+      "Cannot create installer: "
+    ],
+    [
+      "בדיקת התלויות נכשלה: ",
+      "Dependency check failed: "
+    ],
+    [
+      "המתקין מוכן ליצירה. התקנה ללא אינטרנט טרם אומתה.",
+      "Installer ready to create. Offline deployment has not been verified."
+    ],
+    [
+      "בחירה אוטומטית נכשלה: ",
+      "Automatic selection failed: "
+    ],
+    [
+      "מאתר חבילות במיקרוסופט…",
+      "Finding Microsoft packages…"
+    ],
+    [
+      "בודק את שרתי Microsoft…",
+      "Checking Microsoft endpoints…"
+    ],
+    [
+      "ההורדה בוטלה",
+      "Download cancelled"
+    ],
+    [
+      "מתקין ",
+      "Installer "
+    ],
+    [
+      "לא ידוע",
+      "Unknown"
+    ],
+    [
+      "גרסה לא ידועה",
+      "Unknown version"
+    ],
+    [
+      "תואם לארכיטקטורת היעד",
+      "Matches target architecture"
+    ],
+    [
+      "תאימות לא ידועה",
+      "Compatibility unknown"
+    ],
+    [
+      "ארכיטקטורה אחרת",
+      "Different architecture"
+    ],
+    [
+      "SHA-256 (להעתקה ידנית)",
+      "SHA-256 (copy manually)"
+    ],
+    [
+      " · אין SHA-256 בקטלוג",
+      " · No SHA-256 in catalog"
+    ],
+    [
+      "נמצאו חבילות מועמדות ליצירת מתקין.",
+      "Installer package candidates found."
+    ],
+    [
+      "נמצאו קישורים למתקינים מקוריים.",
+      "Original installer links found."
+    ],
+    [
+      "לא ניתן ליצור מתקין עבור החבילות המוצפנות.",
+      "Cannot create an installer for encrypted packages."
+    ],
+    [
+      "איתור חבילות נכשל. אפשר לעיין בפרטי האיתור.",
+      "Package discovery failed. See discovery details."
+    ],
+    [
+      "לא נמצאו חבילות מתאימות ליצירת מתקין.",
+      "No compatible installer packages found."
+    ],
+    [
+      "לא זוהתה משפחת חבילות חד-משמעית (",
+      "No unambiguous package family ("
+    ],
+    [
+      "). יש לבחור ידנית.",
+      "). Select manually."
+    ],
+    [
+      "איתור החבילות נכשל: ",
+      "Package discovery failed: "
+    ],
+    [
+      "למחשב מנותק לחלוטין: העדף מתקין Win32 עצמאי התואם ליעד, אם זמין.",
+      "For a fully disconnected PC, prefer a compatible standalone Win32 installer if available."
+    ],
+    [
+      "נמצאו חבילות מוצפנות של האפליקציה, ללא חבילה גלויה מתאימה ליעד. אין יצירת EXE עבורן. ייתכן שנדרש רישיון או התקנה דרך החנות.",
+      "Encrypted app packages found without a compatible unencrypted package. EXE creation is unavailable. A license or Store installation may be needed."
+    ],
+    [
+      "נמצאו גם חבילות מוצפנות שאינן כלולות במתקין.",
+      "Additional encrypted packages are excluded from the installer."
+    ],
+    [
+      "הרשאת HTTP לא ניתנה. ההורדה תשתמש ב-HTTPS בלבד.",
+      "HTTP permission denied. Downloads will use HTTPS only."
+    ],
+    [
+      "בקשת הרשאת HTTP נכשלה.",
+      "HTTP permission request failed."
+    ],
+    [
+      "שפה / Language",
+      "Language / שפה"
+    ],
+    [
+      "שינוי שפה מאפס את תוצאות האיתור.",
+      "Changing language resets discovery results."
+    ],
+    [
+      "הורדה פעילה; לא ניתן להחליף שפה כעת.",
+      "An operation is active; language cannot be changed now."
+    ],
+    [
+      "בודק גרסה ",
+      "Checking version "
+    ],
+    [
+      "קורא ",
+      "Inspecting "
+    ],
+    [
+      " מניפסטים…",
+      " manifests…"
+    ],
+    [
+      "מוריד ",
+      "Downloading "
+    ],
+    [
+      "אומת ",
+      "Verified "
+    ],
+    [
+      "מסיים יצירת EXE…",
+      "Finalizing EXE…"
+    ],
+    [
+      "Windows installer",
+      "Windows installer"
+    ],
+    [
+      "חידוש כתובת",
+      "Renewing URL"
+    ],
+    [
+      "הזרמה",
+      "Streaming"
+    ],
+    [
+      "הזרמה לא זמינה; מעבר למקטעים",
+      "Stream unavailable; Range fallback"
+    ],
+    [
+      "חיבור מחדש לזרם",
+      "Reconnecting stream"
+    ],
+    [
+      "מקטעי Range",
+      "Range chunks"
+    ],
+    [
+      "ההתקנה והתלויות מתבצעות באופליין מלא מהקבצים המקומיים. באפליקציות Store חדשות במחשב ללא רישיון מקומי/OEM קודם (כמו Windows Sandbox או LTSC), ייתכן ש-Windows ידרוש חיבור קצר וחד-פעמי לרשת בהפעלה הראשונה לאימות רישיון חינמי; אין צורך בחשבון מיקרוסופט בתרחיש שנבדק.",
+      "Installation and included dependencies use local files offline. A new Store app on a PC without cached/OEM entitlement (e.g. Sandbox or LTSC) may need an online license check at first launch. No Microsoft account was needed in the tested scenario."
+    ],
+    [
+      "ללא תלות ברישוי Microsoft Store (ClipSVC). אופליין מלא אפשרי אם המתקין עצמאי ולא Web Bootstrapper; קישור זה לא נארז או אומת כאן.",
+      "No Microsoft Store licensing dependency (ClipSVC) for installation. Full offline use depends on a standalone installer rather than a web bootstrapper; this link is not packaged or verified here."
+    ]
+  ];
+
+  const uiLookup=new Map(UI_STRINGS.flatMap(pair=>[[pair[0],pair],[pair[1],pair]]));
+  function uiText(value,lang='he'){
+    return uiLookup.get(value)?.[lang==='en'?1:0]??value;
+  }
+  function uiLanguage(browserLanguage,stored){
+    return stored==='he'||stored==='en'?stored:/^he(?:-|$)/i.test(browserLanguage||'')?'he':'en';
+  }
+  function uiDiagnostic(value,lang){
+    const msg=String(value);
+    if(uiLookup.has(msg))return uiText(msg,lang);
+    for(const prefix of ['Checking version ','Inspecting ','Downloading ','Verified '])
+      if(msg.startsWith(prefix))return uiText(prefix,lang)+msg.slice(prefix.length).replace(/ manifests…$/,uiText(' manifests…',lang));
+    return msg;
+  }
+  function localizeStatic(root,lang){
+    const walker=root.ownerDocument.createTreeWalker(root,4);
+    for(let node=walker.nextNode();node;node=walker.nextNode()){
+      if(node.parentElement?.closest('style,script,pre'))continue;
+      const value=node.nodeValue.trim(),translated=uiText(value,lang);
+      if(value!==translated)node.nodeValue=node.nodeValue.replace(value,translated);
+    }
+    for(const el of root.querySelectorAll('[aria-label]'))el.setAttribute('aria-label',uiText(el.getAttribute('aria-label'),lang));
+  }
+  let uiPreference=null;
+
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,fe3Date,safeInspectReason,encryptedVisibility,renderEncryptedNotice,renderOfflineNotice,officialCompatibility,marketLanguages,safeDisplayName,catalogTitle,namedPlan,installerFileName,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,parseWingetYaml,wingetMatch,wingetInstallerRows,wingetCandidateIds,wingetEndpoint,lookupWinget,wingetHashCommand,catalogPublisher,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,fe3Date,safeInspectReason,encryptedVisibility,renderEncryptedNotice,renderOfflineNotice,officialCompatibility,marketLanguages,safeDisplayName,catalogTitle,namedPlan,installerFileName,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,parseWingetYaml,wingetMatch,wingetInstallerRows,wingetCandidateIds,wingetEndpoint,lookupWinget,wingetHashCommand,catalogPublisher,uiText,uiLanguage,uiDiagnostic,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     let host=document.getElementById(ID);
@@ -1720,9 +2264,12 @@
     host?.remove();current=id;
     host=document.createElement('div');host.id=ID;
     host.style.cssText='position:fixed!important;bottom:24px!important;left:24px!important;z-index:2147483647!important;display:block!important';
+    const lang=uiLanguage(document.defaultView?.navigator?.language,uiPreference||wingetStorage.get('ui-language-v1'));
+    const t=value=>uiText(value,lang);
+    host.dir=lang==='he'?'rtl':'ltr';host.lang=lang;
     const shadow=host.attachShadow({mode:'open'});
     shadow.innerHTML=`<style>
-      :host{font:14px "Segoe UI",Arial,sans-serif;direction:rtl}
+      :host{font:14px "Segoe UI",Arial,sans-serif;direction:inherit}
       *{box-sizing:border-box}
       button,select,input{font:inherit;border-radius:8px;border:1px solid #b7c8db;padding:9px}
       button{background:#1463ad;color:white;cursor:pointer;border-color:#1463ad;font-weight:600}
@@ -1757,9 +2304,10 @@
       button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid #1463ad;outline-offset:2px}
     </style>
     <button id="toggle">יצירת מתקין אופליין</button>
-    <section hidden dir="rtl">
+    <section hidden>
       <header><h2>מתקין אופליין</h2><button id="close" aria-label="סגור">×</button></header>
       <small>StorePack Offline · 0.5.48 · Windows</small>
+      <label class="field">שפה / Language <select id="uiLanguage"><option value="he">עברית</option><option value="en">English</option></select></label><small id="languageNote">שינוי שפה מאפס את תוצאות האיתור.</small>
       <p>יצירת קובץ EXE אחד עם החבילות הנדרשות. התאימות והרישוי תלויים באפליקציה.</p>
       <div class="step"><div class="stepTitle"><span class="num">1</span> איתור האפליקציה</div>
         <p id="targetSummary" class="status" role="status">מזהה את סוג מחשב היעד…</p>
@@ -1797,6 +2345,8 @@
         </div>
       </div>
     </section>`;
+    localizeStatic(shadow,lang);
+    const languageSelect=shadow.querySelector('#uiLanguage');languageSelect.value=lang;
     const section=shadow.querySelector('section'),check=shadow.querySelector('#check'),out=shadow.querySelector('#catalogRaw'),links=shadow.querySelector('#links');
     shadow.querySelector('#toggle').onclick=()=>{section.hidden=!section.hidden;};
     shadow.querySelector('#close').onclick=()=>{section.hidden=true;};
@@ -1814,46 +2364,58 @@
     wingetSearch.onclick=async()=>{
       if(!wingetTarget||wingetSearch.disabled)return;
       const target=wingetTarget,attempt=++wingetGeneration,manual=wingetInput.value.trim();
-      wingetSearch.disabled=true;wingetResults.replaceChildren();wingetStatus.textContent='מחפש במאגר Winget…';
+      wingetSearch.disabled=true;wingetResults.replaceChildren();wingetStatus.textContent=t('מחפש במאגר Winget…');
       try{
         const result=await lookupWinget(target,manual);
         if(attempt!==wingetGeneration||!host.isConnected)return;
-        wingetStatus.textContent=(result.cached?'מהמטמון · ':'')+(result.rows.length?'נמצאה התאמה לפי מזהים מדויקים.':'לא נמצאה חלופה חד-משמעית בחיפוש המוגבל. ניתן לנסות מזהה Winget מדויק.');
+        wingetStatus.textContent=(result.cached?t('מהמטמון · '):'')+(result.rows.length?t('נמצאה התאמה לפי מזהים מדויקים.'):t('לא נמצאה חלופה חד-משמעית בחיפוש המוגבל. ניתן לנסות מזהה Winget מדויק.'));
         for(const item of result.rows){
           const card=document.createElement('div'),heading=document.createElement('strong'),meta=document.createElement('p'),note=document.createElement('small'),a=document.createElement('a'),hash=document.createElement('pre');
-          heading.textContent=item.signatureUnknown?'גרסת מפתח אפשרית (Winget) — סוג החתימה והרישוי לא אומתו':'גרסת מפתח לפי Winget — מתקין Win32, ללא תלות ברישוי Microsoft Store (ClipSVC) בשלב ההתקנה';
+          heading.textContent=item.signatureUnknown?t('גרסת מפתח אפשרית (Winget) — סוג החתימה והרישוי לא אומתו'):t('גרסת מפתח לפי Winget — מתקין Win32, ללא תלות ברישוי Microsoft Store (ClipSVC) בשלב ההתקנה');
           meta.textContent=item.id+' · '+item.version+' · '+item.arch+' · '+item.type+' · '+item.scope;
-          note.textContent=item.signatureUnknown?'MSIX/Appx: יש לבדוק חתימה ורישוי ב-Windows; אין הבטחת אופליין.':'גם מתקיני MSI/Inno/Nullsoft עשויים להוריד רכיבים. EXE/Burn עשוי להיות Web Bootstrapper. רישוי האפליקציה עצמה לא אומת.';
-          a.href=item.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent='קישור HTTPS למתקין לפי המניפסט';
+          note.textContent=item.signatureUnknown?t('MSIX/Appx: יש לבדוק חתימה ורישוי ב-Windows; אין הבטחת אופליין.'):t('גם מתקיני MSI/Inno/Nullsoft עשויים להוריד רכיבים. EXE/Burn עשוי להיות Web Bootstrapper. רישוי האפליקציה עצמה לא אומת.');
+          a.href=item.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=t('קישור HTTPS למתקין לפי המניפסט');
           hash.textContent=item.sha256;
-          const copy=(label,value)=>{const b=document.createElement('button');b.className='secondary';b.textContent=label;b.onclick=async()=>{try{await document.defaultView.navigator.clipboard.writeText(value);b.textContent='הועתק';}catch{b.textContent='העתקה נכשלה';}};return b;};
-          const source=document.createElement('small');source.textContent='מניפסט Winget · commit '+item.revision.slice(0,12)+' · התאמה: '+({3:'PFN',2:'ProductId',1:'Publisher + PackageName'})[item.match];
-          const info=document.createElement('p');info.textContent='SHA-256 מתוך מניפסט המאגר, לא אומת מול הקובץ שהורד. בדוק חתימת יצרן לפני הפעלה.';
-          card.className='summary';card.append(heading,meta,note,document.createElement('br'),a,document.createElement('br'),source,info,hash,copy('העתק SHA-256',item.sha256),copy('העתק פקודת PowerShell',wingetHashCommand(item.sha256)));
+          const copy=(label,value)=>{const b=document.createElement('button');b.className='secondary';b.textContent=label;b.onclick=async()=>{try{await document.defaultView.navigator.clipboard.writeText(value);b.textContent=t('הועתק');}catch{b.textContent=t('העתקה נכשלה');}};return b;};
+          const source=document.createElement('small');source.textContent=t('מניפסט Winget · commit ')+item.revision.slice(0,12)+t(' · התאמה: ')+({3:'PFN',2:'ProductId',1:'Publisher + PackageName'})[item.match];
+          const info=document.createElement('p');info.textContent=t('SHA-256 מתוך מניפסט המאגר, לא אומת מול הקובץ שהורד. בדוק חתימת יצרן לפני הפעלה.');
+          card.className='summary';card.append(heading,meta,note,document.createElement('br'),a,document.createElement('br'),source,info,hash,copy(t('העתק SHA-256'),item.sha256),copy(t('העתק פקודת PowerShell'),wingetHashCommand(item.sha256)));
           wingetResults.append(card);
         }
-      }catch(e){if(attempt===wingetGeneration&&host.isConnected)wingetStatus.textContent=/rate limit|local request limit/.test(e.message)?'מכסת GitHub מוגבלת כעת. אפשר לנסות מאוחר יותר; הורדת Store אינה מושפעת.':'חיפוש Winget אינו זמין או שהמניפסט אינו נתמך. הורדת Store אינה מושפעת.';}
+      }catch(e){if(attempt===wingetGeneration&&host.isConnected)wingetStatus.textContent=/rate limit|local request limit/.test(e.message)?t('מכסת GitHub מוגבלת כעת. אפשר לנסות מאוחר יותר; הורדת Store אינה מושפעת.'):t('חיפוש Winget אינו זמין או שהמניפסט אינו נתמך. הורדת Store אינה מושפעת.');}
       finally{if(attempt===wingetGeneration)wingetSearch.disabled=false;}
     };
     const auto=shadow.querySelector('#auto');let family=null,productTitle='';
     let candidates=[],ready=null,cancelled=false,busy=false,revision=0;
-    const invalidate=()=>{revision++;ready=null;save.disabled=true;planSummary.textContent='יש לבדוק את הגרסה והתלויות לפני יצירת EXE.';downloadStatus.textContent='';progressPanel.hidden=true;};
-    const showReady=(plan)=>{planSummary.textContent='מוכן ליצירת מתקין · '+ready.length+' חבילות · '+(ready.reduce((a,x)=>a+x.size,0)/1048576).toFixed(1)+' MiB';
+    languageSelect.onchange=()=>{
+      if(busy||wingetActive){languageSelect.value=lang;shadow.querySelector('#languageNote').textContent=t('הורדה פעילה; לא ניתן להחליף שפה כעת.');return;}
+      const chosen=languageSelect.value;if(chosen!=='he'&&chosen!=='en')return;
+      const open=!section.hidden,market=shadow.querySelector('#market').value,os=shadow.querySelector('#os').value,arch=shadow.querySelector('#arch').value,manual=manualTargetArch;
+      uiPreference=chosen;wingetStorage.set('ui-language-v1',chosen);
+      host.remove();current=null;refresh(url);
+      const next=document.getElementById(ID)?.shadowRoot;if(!next)return;
+      next.querySelector('section').hidden=!open;
+      next.querySelector('#market').value=market;
+      next.querySelector('#os').value=os;next.querySelector('#os').dispatchEvent(new Event('change'));
+      if(manual){next.querySelector('#arch').value=arch;next.querySelector('#arch').dispatchEvent(new Event('change'));}
+    };
+    const invalidate=()=>{revision++;ready=null;save.disabled=true;planSummary.textContent=t('יש לבדוק את הגרסה והתלויות לפני יצירת EXE.');downloadStatus.textContent='';progressPanel.hidden=true;};
+    const showReady=(plan)=>{planSummary.textContent=t('מוכן ליצירת מתקין · ')+ready.length+t(' חבילות · ')+(ready.reduce((a,x)=>a+x.size,0)/1048576).toFixed(1)+' MiB';
       const inv=plan?.resourceInventory;
       if(inv){
         const langs=[...new Set([...inv.application.languages,...inv.embedded.flatMap(x=>x.languages)])].sort();
-        if(inv.embedded.length)planSummary.textContent+=' · '+inv.embedded.length+' חבילות משאבים בתוך ה-Bundle; ניתן לבחור בהתקנת כל המשאבים בחלון ההתקנה';
-        if(langs.length)planSummary.textContent+=' · שפות שזוהו: '+langs.slice(0,12).join(', ')+(langs.length>12?'…':'');
-        if(inv.missing.length||inv.separate.length)planSummary.textContent+=' · משאבים חיצוניים או חסרים אינם מותקנים בגרסה זו; ייתכן שחסרה שפה או תצוגה.';
+        if(inv.embedded.length)planSummary.textContent+=' · '+inv.embedded.length+t(' חבילות משאבים בתוך ה-Bundle; ניתן לבחור בהתקנת כל המשאבים בחלון ההתקנה');
+        if(langs.length)planSummary.textContent+=t(' · שפות שזוהו: ')+langs.slice(0,12).join(', ')+(langs.length>12?'…':'');
+        if(inv.missing.length||inv.separate.length)planSummary.textContent+=t(' · משאבים חיצוניים או חסרים אינם מותקנים בגרסה זו; ייתכן שחסרה שפה או תצוגה.');
       }
     };
-    const planNotice=msg=>{planSummary.textContent=msg;planResult.textContent=msg;};
+    const planNotice=msg=>{planSummary.textContent=uiDiagnostic(msg,lang);planResult.textContent=msg;};
     for(const el of [planSelect,shadow.querySelector('#arch'),shadow.querySelector('#os'),shadow.querySelector('#allowHttp')])el.addEventListener('change',invalidate);
-    shadow.querySelector('#market').addEventListener('change',()=>{invalidate();clearOffers();candidates=[];family=null;planPanel.hidden=true;catalogStatus.textContent='השוק השתנה. יש לאתר חבילות מחדש.';});
+    shadow.querySelector('#market').addEventListener('change',()=>{invalidate();clearOffers();candidates=[];family=null;planPanel.hidden=true;catalogStatus.textContent=t('השוק השתנה. יש לאתר חבילות מחדש.');});
     function refreshChoices(){
       planSelect.replaceChildren();
       const indexes=mainChoices(candidates,family,shadow.querySelector('#arch').value);
-      shadow.querySelector('#rankingNote').textContent=!family?'זיהוי משפחה חסר — בחירה ידנית.':indexes.length&&indexes.every(i=>fe3Date(candidates[i].updateDate))?'מיון לפי תאריך עדכון FE3 ולאחר מכן מספר גרסה.':indexes.length?'חסרים תאריכי FE3 — מיון לפי מספר גרסה.':'';
+      shadow.querySelector('#rankingNote').textContent=!family?t('זיהוי משפחה חסר — בחירה ידנית.'):indexes.length&&indexes.every(i=>fe3Date(candidates[i].updateDate))?t('מיון לפי תאריך עדכון FE3 ולאחר מכן מספר גרסה.'):indexes.length?t('חסרים תאריכי FE3 — מיון לפי מספר גרסה.'):'';
       for(const index of indexes){
         const f=candidates[index],option=document.createElement('option');
         option.value=String(index);option.textContent=(f.identifier||f.name)+(fe3Date(f.updateDate)?' · '+fe3Date(f.updateDate).slice(0,7):'');planSelect.append(option);
@@ -1861,12 +2423,12 @@
       planPanel.hidden=!candidates.length;
       planButton.disabled=busy||!planSelect.options.length;
       auto.hidden=!family||!planSelect.options.length;
-      if(family&&!planSelect.options.length&&candidates.length)planNotice('לא נמצאה חבילה ראשית מתאימה לארכיטקטורה שנבחרה.');
+      if(family&&!planSelect.options.length&&candidates.length)planNotice(t('לא נמצאה חבילה ראשית מתאימה לארכיטקטורה שנבחרה.'));
       if(!family)advanced.open=true;
     }
     const resetTarget=()=>{
       clearOffers();candidates=[];family=null;planSelect.replaceChildren();planPanel.hidden=true;
-      catalogStatus.textContent='יעד Windows השתנה. יש לאתר חבילות מחדש.';
+      catalogStatus.textContent=t('יעד Windows השתנה. יש לאתר חבילות מחדש.');
     };
     const archSelect=shadow.querySelector('#arch'),targetSummary=shadow.querySelector('#targetSummary');
     let archManual=false;
@@ -1875,8 +2437,8 @@
     if(EMBEDDED_STUB)for(const option of archSelect.options)option.disabled=!stubAvailable(option.value);
     const available=arch=>!EMBEDDED_STUB||stubAvailable(arch);
     const showTarget=(arch,source)=>{
-      const hint=source==='manual'?'בחירה ידנית':source==='hints'?'זוהה אוטומטית':source==='estimated'?'זיהוי משוער':'ברירת מחדל — נא לוודא התאמה';
-      targetSummary.textContent='מחשב היעד: '+arch.toUpperCase()+' · '+hint+'. אפשר לשנות בהגדרות.';
+      const hint=source==='manual'?t('בחירה ידנית'):source==='hints'?t('זוהה אוטומטית'):source==='estimated'?t('זיהוי משוער'):t('ברירת מחדל — נא לוודא התאמה');
+      targetSummary.textContent=t('מחשב היעד: ')+arch.toUpperCase()+' · '+hint+t('. אפשר לשנות בהגדרות.');
     };
     archSelect.addEventListener('change',()=>{
       archManual=true;manualTargetArch=archSelect.value;resetTarget();showTarget(archSelect.value,'manual');if(!busy)check.disabled=false;
@@ -1884,7 +2446,7 @@
     const applyTarget=result=>{
       if(archManual||busy||!host.isConnected||current!==id)return;
       const selected=available(result.arch)?result.arch:[...archSelect.options].find(o=>!o.disabled)?.value;
-      if(!selected){targetSummary.textContent='לא נמצא מנוע התקנה מתאים בבנייה זו.';return;}
+      if(!selected){targetSummary.textContent=t('לא נמצא מנוע התקנה מתאים בבנייה זו.');return;}
       archSelect.value=selected;showTarget(selected,selected===result.arch?result.source:'default');check.disabled=false;
     };
     const osInput=shadow.querySelector('#os'),osPreset=shadow.querySelector('#osPreset');
@@ -1894,7 +2456,7 @@
     probeButton.onclick=async()=>{
       if(busy||!planSelect.options.length)return;
       busy=true;probeButton.disabled=true;check.disabled=true;planButton.disabled=true;auto.disabled=true;
-      probeResult.textContent='בודק 4 בתים מכל מסלול מורשה…';
+      probeResult.textContent=t('בודק 4 בתים מכל מסלול מורשה…');
       try{
         const selected=candidates[Number(planSelect.value)];
         const result=await probePayload(selected,shadow.querySelector('#allowHttp').checked);
@@ -1902,7 +2464,7 @@
       }catch(e){probeResult.textContent=e.message;}
       finally{busy=false;probeButton.disabled=false;check.disabled=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;}
     };
-    cancel.onclick=()=>{cancelled=true;cancel.disabled=true;downloadStatus.textContent='מבטל את ההורדה…';};
+    cancel.onclick=()=>{cancelled=true;cancel.disabled=true;downloadStatus.textContent=t('מבטל את ההורדה…');};
     save.onclick=async()=>{
       if(!ready||busy)return;busy=true;
       const selected=ready,useStream=shadow.querySelector('#useStream').checked,targetArch=shadow.querySelector('#arch').value;
@@ -1924,23 +2486,23 @@
         need(!stopped(),'Download cancelled');
         sink=await handle.createWritable();
         need(!stopped(),'Download cancelled');
-        await buildArchive(sink,stub,selected,(item,notify,cancelled)=>downloadChunks(item,notify,cancelled,{stream:useStream,onTransport:e=>{transportStatus.textContent=e.mode+' · offset '+e.offset+' bytes';}}),(msg,progress)=>{
-          downloadStatus.textContent=msg;
+        await buildArchive(sink,stub,selected,(item,notify,cancelled)=>downloadChunks(item,notify,cancelled,{stream:useStream,onTransport:e=>{transportStatus.textContent=uiDiagnostic(e.mode,lang)+' · offset '+e.offset+' bytes';}}),(msg,progress)=>{
+          downloadStatus.textContent=uiDiagnostic(msg,lang);
           if(!progress)return;
           const pct=progress.total?Math.min(100,Math.floor(progress.received/progress.total*100)):0;
           const elapsed=Math.max(1,(performance.now()-started)/1000);
           const mib=n=>(n/1048576).toFixed(1);
           progressBar.value=pct;
-          progressText.textContent=pct+'% · '+mib(progress.received)+' / '+mib(progress.total)+' MiB · '+mib(progress.received/elapsed)+' MiB/s בממוצע';
+          progressText.textContent=pct+'% · '+mib(progress.received)+' / '+mib(progress.total)+' MiB · '+mib(progress.received/elapsed)+t(' MiB/s בממוצע');
         },stopped);
         need(!stopped(),'Download cancelled');
-        cancel.disabled=true;downloadStatus.textContent='מסיים שמירה…';
-        await sink.close();sink=null;progressBar.value=100;downloadStatus.textContent='קובץ ההתקנה נשמר. Windows יבדוק את החתימות, הרישוי והתאימות.';
-      }catch(e){if(sink)await sink.abort().catch(()=>{});downloadStatus.textContent=e.name==='AbortError'?'השמירה בוטלה. לא נשמר מתקין חדש.':'השמירה נכשלה: '+(e.name?e.name+': ':'')+e.message;}
+        cancel.disabled=true;downloadStatus.textContent=t('מסיים שמירה…');
+        await sink.close();sink=null;progressBar.value=100;downloadStatus.textContent=t('קובץ ההתקנה נשמר. Windows יבדוק את החתימות, הרישוי והתאימות.');
+      }catch(e){if(sink)await sink.abort().catch(()=>{});downloadStatus.textContent=e.name==='AbortError'?t('השמירה בוטלה. לא נשמר מתקין חדש.'):t('השמירה נכשלה: ')+(e.name?e.name+': ':'')+uiDiagnostic(e.message,lang);}
       finally{pageWindow.removeEventListener('beforeunload',leave);controls.forEach((el,i)=>el.disabled=previous[i]);busy=false;cancel.disabled=true;check.disabled=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;save.disabled=ready!==selected;}
     };
     planButton.onclick=async()=>{
-      if(busy)return;busy=true;auto.disabled=true;invalidate();const attempt=revision;planButton.disabled=true;check.disabled=true;planNotice('קורא את נתוני החבילות…');
+      if(busy)return;busy=true;auto.disabled=true;invalidate();const attempt=revision;planButton.disabled=true;check.disabled=true;planNotice(t('קורא את נתוני החבילות…'));
       try{
         const selection={index:Number(planSelect.value),arch:shadow.querySelector('#arch').value,os:shadow.querySelector('#os').value,http:shadow.querySelector('#allowHttp').checked};
         need(planSelect.options.length>0,'No compatible main package');
@@ -1948,8 +2510,8 @@
         if(family)need(matchesFamily(plan.main.file.identifier,family)&&plan.main.manifest.name.toLowerCase()===family.split('_')[0].toLowerCase(),'Main package identity mismatch');
         need(revision===attempt&&host.isConnected&&productId(location.href)===id&&selection.index===Number(planSelect.value)&&selection.arch===shadow.querySelector('#arch').value&&selection.os===shadow.querySelector('#os').value&&selection.http===shadow.querySelector('#allowHttp').checked,'Selection changed during inspection; repeat the check');
         planResult.textContent=JSON.stringify(plan,null,2);
-        try{need(stubAvailable(selection.arch),'Native installer for this target is not included in this build');need(!plan.warnings.length,'Uninspected candidates; review before packaging');ready=packagePlan(namedPlan(plan,productTitle,family));save.disabled=false;showReady(plan);downloadStatus.textContent='המתקין מוכן ליצירה. התאימות והרישוי ייבדקו ב-Windows.';}catch(e){downloadStatus.textContent='לא ניתן ליצור מתקין: '+e.message;}
-      }catch(e){planNotice('בדיקת התלויות נכשלה: '+e.message);advanced.open=true;}
+        try{need(stubAvailable(selection.arch),'Native installer for this target is not included in this build');need(!plan.warnings.length,'Uninspected candidates; review before packaging');ready=packagePlan(namedPlan(plan,productTitle,family));save.disabled=false;showReady(plan);downloadStatus.textContent=t('המתקין מוכן ליצירה. התאימות והרישוי ייבדקו ב-Windows.');}catch(e){downloadStatus.textContent=t('לא ניתן ליצור מתקין: ')+uiDiagnostic(e.message,lang);}
+      }catch(e){planNotice(t('בדיקת התלויות נכשלה: ')+e.message);advanced.open=true;}
       finally{busy=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;check.disabled=false;}
     };
     auto.onclick=async()=>{
@@ -1964,12 +2526,12 @@
         planSelect.value=String(result.candidate.index);
         ready=packagePlan(namedPlan(result.plan,productTitle,family));save.disabled=false;showReady(result.plan);
         planResult.textContent=JSON.stringify({version:result.candidate.version,packages:ready.map(x=>({identity:x.identity,size:x.size})),totalBytes:ready.reduce((a,x)=>a+x.size,0),rejectedCandidates:result.failures,offlineStatus:'unverified'},null,2);
-        downloadStatus.textContent='המתקין מוכן ליצירה. התקנה ללא אינטרנט טרם אומתה.';
-      }catch(e){planNotice('בחירה אוטומטית נכשלה: '+e.message);advanced.open=true;}
+        downloadStatus.textContent=t('המתקין מוכן ליצירה. התקנה ללא אינטרנט טרם אומתה.');
+      }catch(e){planNotice(t('בחירה אוטומטית נכשלה: ')+e.message);advanced.open=true;}
       finally{busy=false;auto.disabled=false;planButton.disabled=!planSelect.options.length;check.disabled=false;}
     };
     check.onclick=async()=>{
-      if(busy)return;busy=true;invalidate();const attempt=revision;check.disabled=true;catalogStatus.textContent='מאתר חבילות במיקרוסופט…';out.textContent='Checking Microsoft endpoints…';links.replaceChildren();clearOffers();planPanel.hidden=true;planSelect.replaceChildren();planResult.textContent='';candidates=[];family=null;
+      if(busy)return;busy=true;invalidate();const attempt=revision;check.disabled=true;catalogStatus.textContent=t('מאתר חבילות במיקרוסופט…');out.textContent=t('Checking Microsoft endpoints…');links.replaceChildren();clearOffers();planPanel.hidden=true;planSelect.replaceChildren();planResult.textContent='';candidates=[];family=null;
       try{
         const urls=endpoints(id,shadow.querySelector('#market').value);
         const market=shadow.querySelector('#market').value;
@@ -1985,36 +2547,36 @@
         wingetTarget={id,family,publisher:r[0].status==='fulfilled'?r[0].value.publisher||'':'',title:r[0].status==='fulfilled'?r[0].value.title||'':'',arch:target.arch};
         wingetPanel.hidden=!(offers.compatible||!offers.official.length);
         officialPanel.hidden=!offers.official.length;
-        renderOfflineNotice(offers,storeLicenseInfo,win32LicenseInfo,win32Recommendation);
+        renderOfflineNotice(offers,storeLicenseInfo,win32LicenseInfo,win32Recommendation,lang);
         for(const item of offers.official){
           const a=document.createElement('a');a.href=item.url;a.target='_blank';a.rel='noopener noreferrer';
-          a.textContent='מתקין '+item.type+' · '+(item.architecture||'לא ידוע')+' · '+(item.version||'גרסה לא ידועה');
+          a.textContent=t('מתקין ')+item.type+' · '+(item.architecture||t('לא ידוע'))+' · '+(item.version||t('גרסה לא ידועה'));
           const row=document.createElement('div');row.append(a);
-          const status=document.createElement('small');status.textContent=' · '+({match:'תואם לארכיטקטורת היעד',unknown:'תאימות לא ידועה',different:'ארכיטקטורה אחרת'})[item.compatibility];row.append(status);
+          const status=document.createElement('small');status.textContent=' · '+({match:t('תואם לארכיטקטורת היעד'),unknown:t('תאימות לא ידועה'),different:t('ארכיטקטורה אחרת')})[item.compatibility];row.append(status);
           if(item.compatibility==='match'){row.style.borderInlineStart='3px solid #1463ad';row.style.paddingInlineStart='8px';status.style.fontWeight='600';}
           if(/^[a-f0-9]{64}$/.test(item.sha256||'')){
-            const copy=document.createElement('button');copy.className='secondary';copy.textContent='העתק SHA-256';
+            const copy=document.createElement('button');copy.className='secondary';copy.textContent=t('העתק SHA-256');
             const hash=document.createElement('small');hash.dir='ltr';hash.textContent=item.sha256;hash.style.display='block';
-            copy.onclick=async()=>{try{await document.defaultView.navigator.clipboard.writeText(item.sha256);copy.textContent='הועתק';}catch{hash.hidden=false;copy.textContent='SHA-256 (להעתקה ידנית)';}};
+            copy.onclick=async()=>{try{await document.defaultView.navigator.clipboard.writeText(item.sha256);copy.textContent=t('הועתק');}catch{hash.hidden=false;copy.textContent=t('SHA-256 (להעתקה ידנית)');}};
             row.append(document.createElement('br'),copy,hash);
-          }else{const hash=document.createElement('small');hash.textContent=' · אין SHA-256 בקטלוג';row.append(hash);}
+          }else{const hash=document.createElement('small');hash.textContent=t(' · אין SHA-256 בקטלוג');row.append(hash);}
           officialLinks.append(row);
         }
-        renderEncryptedNotice(offers,encryptedNotice,encryptedDetails);
+        renderEncryptedNotice(offers,encryptedNotice,encryptedDetails,lang);
         candidates=offers.main;
         refreshChoices();
         if(offers.encryptedOnly)planPanel.hidden=true;
-        if(offers.compatible&&!offers.encryptedOnly)catalogStatus.textContent='נמצאו חבילות מועמדות ליצירת מתקין.';
-        else if(offers.official.length)catalogStatus.textContent='נמצאו קישורים למתקינים מקוריים.';
-        else if(offers.encryptedOnly)catalogStatus.textContent='לא ניתן ליצור מתקין עבור החבילות המוצפנות.';
-        else if(r[2].status!=='fulfilled')catalogStatus.textContent='איתור חבילות נכשל. אפשר לעיין בפרטי האיתור.';
-        else catalogStatus.textContent='לא נמצאו חבילות מתאימות ליצירת מתקין.';
-        if(!family&&candidates.length)planNotice('לא זוהתה משפחת חבילות חד-משמעית ('+binding.source+'). יש לבחור ידנית.');
+        if(offers.compatible&&!offers.encryptedOnly)catalogStatus.textContent=t('נמצאו חבילות מועמדות ליצירת מתקין.');
+        else if(offers.official.length)catalogStatus.textContent=t('נמצאו קישורים למתקינים מקוריים.');
+        else if(offers.encryptedOnly)catalogStatus.textContent=t('לא ניתן ליצור מתקין עבור החבילות המוצפנות.');
+        else if(r[2].status!=='fulfilled')catalogStatus.textContent=t('איתור חבילות נכשל. אפשר לעיין בפרטי האיתור.');
+        else catalogStatus.textContent=t('לא נמצאו חבילות מתאימות ליצירת מתקין.');
+        if(!family&&candidates.length)planNotice(t('לא זוהתה משפחת חבילות חד-משמעית (')+binding.source+t('). יש לבחור ידנית.'));
         if(r[2].status==='fulfilled')for(const f of r[2].value.files){
           if(!f.url)continue;
           const a=document.createElement('a');a.href=f.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=(f.identifier||f.name)+' – candidate, not verified for offline install';links.append(a,document.createElement('br'));
         }
-      }catch(e){out.textContent=String(e);catalogStatus.textContent='איתור החבילות נכשל: '+e.message;}finally{busy=false;check.disabled=false;planButton.disabled=!planSelect.options.length;}
+      }catch(e){out.textContent=String(e);catalogStatus.textContent=t('איתור החבילות נכשל: ')+uiDiagnostic(e.message,lang);}finally{busy=false;check.disabled=false;planButton.disabled=!planSelect.options.length;}
     };
     document.documentElement.append(host);
     if(manualTargetArch&&available(manualTargetArch))applyTarget({arch:manualTargetArch,source:'manual'});
