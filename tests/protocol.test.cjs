@@ -1,5 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict');
-const f=require('../userscript/Microsoft-Store-Offline.user.js');
+const f=require(process.env.STOREPACK_TEST_ENGINE?require('node:path').resolve(process.env.STOREPACK_TEST_ENGINE):'../userscript/Microsoft-Store-Offline.user.js');
 test('FE3 HTTP CDN candidates upgrade without allowing other hosts or ports',()=>{
  assert.equal(f.httpsCdnCandidate('http://tlu.dl.delivery.mp.microsoft.com/a?P1=123'),'https://tlu.dl.delivery.mp.microsoft.com/a?P1=123');
  for(const u of ['http://example.org/a','http://user@tlu.dl.delivery.mp.microsoft.com/a','https://tlu.dl.delivery.mp.microsoft.com:444/a','ftp://tlu.dl.delivery.mp.microsoft.com/a','https://tlu.dl.delivery.mp.microsoft.com.evil.org/a'])assert.equal(f.httpsCdnCandidate(u),null);
