@@ -231,15 +231,18 @@ static bool existingFramework(const PackageManager& manager,const Identity& iden
 // The deployment callback only updates an atomic percentage. All HWND
 // operations remain on the owning thread; no GUI calls from WinRT workers.
 static bool graphical=false;
+static bool detachPrivateConsole=false;
+static std::wstring deploymentDiagnostic;
 static unsigned boundedProgress(unsigned value){return value>100?100:value;}
 class DeploymentWindow {
     HWND window=nullptr,bar=nullptr,status=nullptr;
+    std::wstring phaseName;
     static LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
         if(msg==WM_CLOSE)return 0; // Never interrupt Windows deployment by closing this window.
         return DefWindowProcW(hwnd,msg,w,l);
     }
 public:
-    explicit DeploymentWindow(bool enabled){
+    explicit DeploymentWindow(bool enabled,const wchar_t* heading=L"Installing application",const wchar_t* phase=L"Windows deployment",const wchar_t* explanation=L"Please keep this window open. Windows is applying the package."):phaseName(phase){
         if(!enabled)return;
         INITCOMMONCONTROLSEX init{sizeof(init),ICC_PROGRESS_CLASS};
         if(!InitCommonControlsEx(&init))return;
@@ -254,13 +257,13 @@ public:
         if(!window)return;
         if(auto menu=GetSystemMenu(window,FALSE))EnableMenuItem(menu,SC_CLOSE,MF_BYCOMMAND|MF_GRAYED);
         const auto font=GetStockObject(DEFAULT_GUI_FONT);
-        auto label=CreateWindowExW(0,L"STATIC",L"Installing application",WS_CHILD|WS_VISIBLE,
+        auto label=CreateWindowExW(0,L"STATIC",heading,WS_CHILD|WS_VISIBLE,
             24,24,440,24,window,nullptr,instance,nullptr);
-        status=CreateWindowExW(0,L"STATIC",L"Preparing Windows deployment...",WS_CHILD|WS_VISIBLE,
+        status=CreateWindowExW(0,L"STATIC",L"Preparing...",WS_CHILD|WS_VISIBLE,
             24,60,440,24,window,nullptr,instance,nullptr);
         bar=CreateWindowExW(0,PROGRESS_CLASSW,L"",WS_CHILD|WS_VISIBLE|PBS_SMOOTH,
             24,95,440,22,window,nullptr,instance,nullptr);
-        auto note=CreateWindowExW(0,L"STATIC",L"Please keep this window open. Windows is applying the package.",
+        auto note=CreateWindowExW(0,L"STATIC",explanation,
             WS_CHILD|WS_VISIBLE,24,132,440,36,window,nullptr,instance,nullptr);
         if(!label||!status||!bar||!note){DestroyWindow(window);window=nullptr;return;}
         for(auto child:{label,status,note})SendMessageW(child,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
@@ -269,12 +272,13 @@ public:
     }
     DeploymentWindow(const DeploymentWindow&)=delete;
     DeploymentWindow& operator=(const DeploymentWindow&)=delete;
-    ~DeploymentWindow(){if(window)DestroyWindow(window);}
+    ~DeploymentWindow(){close();}
     bool active()const{return window!=nullptr;}
+    void close(){if(window){DestroyWindow(window);window=nullptr;bar=nullptr;status=nullptr;}}
     void update(unsigned value){
         if(!window)return;
         const auto pct=boundedProgress(value);
-        const auto text=L"Windows deployment: "+std::to_wstring(pct)+L"%";
+        const auto text=phaseName+L": "+std::to_wstring(pct)+L"%";
         SetWindowTextW(status,text.c_str());
         SendMessageW(bar,PBM_SETPOS,pct,0);
         MSG msg{};
@@ -312,13 +316,17 @@ static int deploy(const std::vector<Uri>& uris,const std::vector<Identity>& iden
         // The failed operation may still expose deployment details.
         try{
             auto detail=operation.GetResults();
-            if(detail)std::wcerr<<L"Deployment activity: "<<to_hstring(detail.ActivityId()).c_str()<<L"\n"<<detail.ErrorText().c_str()<<L"\n";
+            if(detail){
+                deploymentDiagnostic=L"Activity: "+std::wstring(to_hstring(detail.ActivityId()))+L"\n"+detail.ErrorText().c_str();
+                std::wcerr<<deploymentDiagnostic<<L"\n";
+            }
         }catch(...){}
         throw;
     }
     std::wcout<<L"Deployment activity: "<<to_hstring(result.ActivityId()).c_str()<<L"\n";
     const auto error=result.ExtendedErrorCode();
     if(error.value<0){
+        deploymentDiagnostic=L"Activity: "+std::wstring(to_hstring(result.ActivityId()))+L"\n"+result.ErrorText().c_str();
         std::wcerr<<L"Deployment error 0x"<<std::hex<<static_cast<uint32_t>(error.value)<<L": "<<result.ErrorText().c_str()<<L"\n";
     }
     if(static_cast<uint32_t>(error.value)==0x80073D02u)
@@ -418,6 +426,7 @@ int wmain(int argc,wchar_t** argv){
     const bool implicitGui=argc==1&&ownInteractiveConsole();
     const bool explicitGui=argc==2&&std::wstring(argv[1])==L"--gui";
     graphical=(implicitGui||explicitGui)&&interactiveConsole();
+    detachPrivateConsole=implicitGui&&graphical;
     const bool keepOpen=argc==1&&interactiveConsole()&&!graphical;
     int code=0;
     std::wstring detail;
@@ -427,7 +436,7 @@ int wmain(int argc,wchar_t** argv){
     if(graphical){
         if(code==0)MessageBoxW(GetConsoleWindow(),L"Installation finished successfully.\n\nOpen the application from the Start menu.",installerTitle,MB_OK|MB_ICONINFORMATION);
         else if(code!=4){
-            const auto msg=L"Installation did not complete.\n\n"+detail+L"\n\nSee the console for deployment details. No Windows security settings were changed.";
+            const auto msg=L"Installation did not complete.\n\n"+detail+L"\n"+deploymentDiagnostic+L"\n\nFor console diagnostics, run the installer from an existing PowerShell window. No Windows security settings were changed.";
             MessageBoxW(GetConsoleWindow(),msg.c_str(),installerTitle,MB_OK|MB_ICONERROR);
             if(interactiveConsole()){std::wcout<<L"\nPress Enter to close..."<<std::flush;std::wstring ignored;std::getline(std::wcin,ignored);}
         }
