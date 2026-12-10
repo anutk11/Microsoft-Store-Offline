@@ -46,8 +46,13 @@ def transform(source):
             "השתמש בקישורי HTTP מקוריים שפורסמו על ידי Microsoft, כאשר קיימים. HTTP אינו מוצפן; אימות SHA-256 חובה. נדרשת הרשאת דפדפן נפרדת.")
     # Fetch hides precise TLS/permission failure reasons. Use an explicitly
     # selected original transport, never downgrade on an ambiguous fetch error.
-    replace("    const host=new URL(file.url).hostname,originalHost=new URL(file.httpUrl).hostname;",
-            "    return true; // Explicit original HTTP mode (extension only).\n    const host=new URL(file.url).hostname,originalHost=new URL(file.httpUrl).hostname;")
+    a=source.index("  async function choosePayloadTransport(")
+    b=source.index("  async function planCandidates(",a)
+    source=source[:a]+"""  async function choosePayloadTransport(file,budget,consent){
+    // Explicit original HTTP mode, never automatic downgrade of an ambiguous fetch failure.
+    return !!(consent&&originalHttpCdn(file.httpUrl)&&safeCdn(file.url)&&/^[a-f0-9]{64}$/.test(file.sha256||''));
+  }
+"""+source[b:]
     # The original planner is otherwise unchanged. Keep the existing hash,
     # range replay, archive and native-engine validations in both builds.
     return source
