@@ -110,7 +110,7 @@ static std::wstring displayLabel(const msomanifest::Display& display){
     for(auto c:label)require(c>=32&&!(c>=127&&c<=159)&&c!=0x061c&&c!=0x200e&&c!=0x200f&&!(c>=0x2028&&c<=0x202e)&&!(c>=0x2066&&c<=0x2069),"Unsafe display name character");
     return label;
 }
-static int embedded(const std::wstring& path,bool install){
+static int embedded(const std::wstring& path,bool install,bool cliAllResources=false){
     DeploymentWindow verification(install&&graphical,tr(L"Checking installer packages",L"בודק את חבילות ההתקנה"),tr(L"Extracting and checking",L"חילוץ ואימות"),tr(L"Verifying package contents before installation. Please wait.",L"מתבצע אימות תוכן החבילות לפני ההתקנה. נא להמתין."));
     verification.update(0);
     msozip::Reader reader{std::filesystem::path(path)};
@@ -154,6 +154,7 @@ static int embedded(const std::wstring& path,bool install){
         uris.push_back(deploymentUri(file->path));identities.push_back(id);files.push_back(std::move(file));
     }
     require(validDeploymentRoles(identities),"Invalid deployment roles: main must be an application and dependencies must be standalone frameworks");
+    require(!cliAllResources||isBundle(files.front()->path),"All-resource deployment requires a bundle");
     verification.update(100);verification.close();
     if(display.version==2)std::wcout<<L"Manifest v2 target: "<<std::wstring(display.target.begin(),display.target.end())<<L"\n";
     if(!install){std::wcout<<L"EMBEDDED_PREFLIGHT_PASS (hash/identity/roles only; not trust)\n";return 0;}
@@ -165,7 +166,8 @@ static int embedded(const std::wstring& path,bool install){
     }
     std::wcout<<L"\nPackage metadata is supplied by the outer unsigned installer; it is not proof of publisher trust.\n"
         L"Windows will enforce its package trust, licensing and policy checks. Install the packages listed above for this user? Type INSTALL: "<<std::flush;
+    if(cliAllResources)std::wcout<<L"\nAll included bundle resources requested; additional disk space may be used. Type INSTALL to confirm: "<<std::flush;
     std::wstring answer;
     if(!std::getline(std::wcin,answer)||answer!=L"INSTALL"){std::wcout<<L"Installation cancelled.\n";return 4;}
-    return deploy(uris,identities);
+    return deploy(uris,identities,isBundle(files.front()->path),cliAllResources);
 }
