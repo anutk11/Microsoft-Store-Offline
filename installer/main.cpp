@@ -1,5 +1,7 @@
 // Native local-package proof of concept. No network requests or shell execution.
 #include <windows.h>
+#include <commctrl.h>
+#include <atomic>
 #include <bcrypt.h>
 #include <shlwapi.h>
 #include <appxpackaging.h>
@@ -226,6 +228,59 @@ static bool existingFramework(const PackageManager& manager,const Identity& iden
     }
     return false;
 }
+// The deployment callback only updates an atomic percentage. All HWND
+// operations remain on the owning thread; no GUI calls from WinRT workers.
+static bool graphical=false;
+static unsigned boundedProgress(unsigned value){return value>100?100:value;}
+class DeploymentWindow {
+    HWND window=nullptr,bar=nullptr,status=nullptr;
+    static LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
+        if(msg==WM_CLOSE)return 0; // Never interrupt Windows deployment by closing this window.
+        return DefWindowProcW(hwnd,msg,w,l);
+    }
+public:
+    explicit DeploymentWindow(bool enabled){
+        if(!enabled)return;
+        INITCOMMONCONTROLSEX init{sizeof(init),ICC_PROGRESS_CLASS};
+        if(!InitCommonControlsEx(&init))return;
+        const auto instance=GetModuleHandleW(nullptr);
+        WNDCLASSW wc{};wc.lpfnWndProc=proc;wc.hInstance=instance;
+        wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.hbrBackground=reinterpret_cast<HBRUSH>(COLOR_WINDOW+1);
+        wc.lpszClassName=L"MSODeploymentProgress";
+        if(!RegisterClassW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return;
+        window=CreateWindowExW(WS_EX_DLGMODALFRAME,wc.lpszClassName,L"Microsoft Store Offline",
+            WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU,CW_USEDEFAULT,CW_USEDEFAULT,500,220,
+            nullptr,nullptr,instance,nullptr);
+        if(!window)return;
+        if(auto menu=GetSystemMenu(window,FALSE))EnableMenuItem(menu,SC_CLOSE,MF_BYCOMMAND|MF_GRAYED);
+        const auto font=GetStockObject(DEFAULT_GUI_FONT);
+        auto label=CreateWindowExW(0,L"STATIC",L"Installing application",WS_CHILD|WS_VISIBLE,
+            24,24,440,24,window,nullptr,instance,nullptr);
+        status=CreateWindowExW(0,L"STATIC",L"Preparing Windows deployment...",WS_CHILD|WS_VISIBLE,
+            24,60,440,24,window,nullptr,instance,nullptr);
+        bar=CreateWindowExW(0,PROGRESS_CLASSW,L"",WS_CHILD|WS_VISIBLE|PBS_SMOOTH,
+            24,95,440,22,window,nullptr,instance,nullptr);
+        auto note=CreateWindowExW(0,L"STATIC",L"Please keep this window open. Windows is applying the package.",
+            WS_CHILD|WS_VISIBLE,24,132,440,36,window,nullptr,instance,nullptr);
+        if(!label||!status||!bar||!note){DestroyWindow(window);window=nullptr;return;}
+        for(auto child:{label,status,note})SendMessageW(child,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
+        SendMessageW(bar,PBM_SETRANGE32,0,100);
+        ShowWindow(window,SW_SHOWNORMAL);UpdateWindow(window);
+    }
+    DeploymentWindow(const DeploymentWindow&)=delete;
+    DeploymentWindow& operator=(const DeploymentWindow&)=delete;
+    ~DeploymentWindow(){if(window)DestroyWindow(window);}
+    bool active()const{return window!=nullptr;}
+    void update(unsigned value){
+        if(!window)return;
+        const auto pct=boundedProgress(value);
+        const auto text=L"Windows deployment: "+std::to_wstring(pct)+L"%";
+        SetWindowTextW(status,text.c_str());
+        SendMessageW(bar,PBM_SETPOS,pct,0);
+        MSG msg{};
+        while(PeekMessageW(&msg,window,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}
+    }
+};
 static int deploy(const std::vector<Uri>& uris,const std::vector<Identity>& identities){
     require(!uris.empty()&&uris.size()==identities.size(),"Deployment identity count mismatch");
     PackageManager manager;
@@ -237,8 +292,20 @@ static int deploy(const std::vector<Uri>& uris,const std::vector<Identity>& iden
     auto dependencies=single_threaded_vector<Uri>(std::move(deps));
     std::wcout<<L"Installing for the current user using Windows deployment services...\n";
     std::wcout<<L"Submitting "<<submitCount<<L" verified local package paths.\n"<<std::flush;
+    DeploymentWindow progressWindow(graphical);
+    auto progress=std::make_shared<std::atomic<unsigned>>(0);
     auto operation=manager.AddPackageAsync(uris.front(),dependencies,DeploymentOptions::None);
-    operation.Progress([](auto const&,DeploymentProgress const& p){std::wcout<<L"Deployment progress: "<<p.percentage<<L"%\n"<<std::flush;});
+    operation.Progress([progress](auto const&,DeploymentProgress const& p){
+        progress->store(boundedProgress(p.percentage),std::memory_order_relaxed);
+        std::wcout<<L"Deployment progress: "<<p.percentage<<L"%\n"<<std::flush;
+    });
+    if(progressWindow.active()){
+        while(operation.Status()==AsyncStatus::Started){
+            progressWindow.update(progress->load(std::memory_order_relaxed));
+            MsgWaitForMultipleObjectsEx(0,nullptr,100,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+        }
+        progressWindow.update(progress->load(std::memory_order_relaxed));
+    }
     DeploymentResult result{nullptr};
     try{result=operation.get();}
     catch(hresult_error const&){
@@ -262,7 +329,6 @@ static int deploy(const std::vector<Uri>& uris,const std::vector<Identity>& iden
 }
 // Explorer launches normally have a private console. Redirected test/CLI
 // input must never open modal UI or wait for a graphical acknowledgement.
-static bool graphical=false;
 static bool ownInteractiveConsole(){
     DWORD input=0,output=0,processes[2]{};
     return GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE),&input)&&
@@ -279,6 +345,7 @@ static bool confirmGui(const std::vector<Identity>& ids){
 }
 #include "embedded.hpp"
 static void selfTest(){
+    require(boundedProgress(0)==0&&boundedProgress(62)==62&&boundedProgress(100)==100&&boundedProgress(999)==100,"progress bounds");
     require(hashValid(std::wstring(64,L'A'))&&!hashValid(L"bad"),"hash input test");
     require(packagePath(L"C:\\x.MSIX")&&isBundle(L"C:\\x.AppxBundle")&&!packagePath(L"C:\\x.emsix"),"extension test");
     require(!drivePath(L"\\\\server\\share\\a.msix")&&!drivePath(L"C:\\x.msix:stream"),"path test");
