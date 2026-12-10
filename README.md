@@ -74,3 +74,7 @@ gh attestation verify .\Microsoft-Store-Offline-0.5.48-rc1.zip -R anutk11/Micros
 ```
 
 Repeat for the MV3 ZIP or raw userscript. Attestations link a digest to the GitHub workflow; they are not Authenticode signatures and do not establish offline launch, publisher identity or safety of a third-party package. See [GitHub provenance documentation](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations).
+
+## Signing
+
+The generated outer EXE is unsigned by default. See [Signing the EXE](docs/SIGNING.md) for possible future Authenticode options and limitations.
