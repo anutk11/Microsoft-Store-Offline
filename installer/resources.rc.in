@@ -14,12 +14,12 @@ BEGIN
  BEGIN
   BLOCK "040904B0"
   BEGIN
-   VALUE "CompanyName", "Microsoft Store Offline Project\0"
+   VALUE "CompanyName", "StorePack Offline Project\0"
    VALUE "FileDescription", "Offline package installer (independent project)\0"
    VALUE "FileVersion", "@MSO_VERSION@\0"
    VALUE "InternalName", "StoreOfflineInstaller\0"
    VALUE "OriginalFilename", "StoreOfflineInstaller.exe\0"
-   VALUE "ProductName", "Microsoft Store Offline\0"
+   VALUE "ProductName", "StorePack Offline\0"
    VALUE "ProductVersion", "@MSO_VERSION@\0"
   END
  END
