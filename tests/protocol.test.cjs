@@ -346,3 +346,28 @@ test('planning prefers HTTPS and only chooses original HTTP after consent and el
  assert.equal(await f.choosePayloadTransport({...file,httpUrl:'http://attacker.example/a'}, {},true,ok),false);
  await assert.rejects(f.choosePayloadTransport(file,{},true,()=>({read:async()=>new Uint8Array(4)})),/ZIP local header/);
 });
+
+test('active range request aborts immediately when cancellation is observed',async()=>{
+ const {item}=renewalFixture();let stop=false,aborted=0,opts;
+ const src=f.rangeSource(item,{requests:1,bytes:3},false,()=>stop,o=>{opts=o;return {abort(){aborted++;o.onabort?.();}};});
+ const pending=src.read(0,3);
+ stop=true;
+ await assert.rejects(pending,/Download cancelled/);
+ assert.equal(aborted,1);
+ // Late extension callbacks after abort must be ignored.
+ opts.onload({status:206,response:new ArrayBuffer(3)});
+});
+test('already cancelled range never opens a network request',async()=>{
+ const {item}=renewalFixture();let opened=0;
+ const budget={requests:1,bytes:3};
+ const src=f.rangeSource(item,budget,false,()=>true,()=>{opened++;});
+ await assert.rejects(src.read(0,3),/Download cancelled/);
+ assert.equal(opened,0);assert.equal(budget.requests,1);
+});
+test('range response after cancellation cannot become a committed chunk',async()=>{
+ const {item}=renewalFixture();let cancelled=false,aborted=0,opts;
+ const source=f.rangeSource(item,{requests:1,bytes:3},false,()=>cancelled,o=>{opts=o;return {abort(){aborted++;}};});
+ const pending=source.read(0,3);cancelled=true;
+ opts.onload({status:206,response:new ArrayBuffer(3)});
+ await assert.rejects(pending,/Download cancelled/);assert.equal(aborted,1);
+});
