@@ -1,11 +1,13 @@
 // ==UserScript==
 // @name         StorePack Offline
 // @namespace    ms-store-offline
-// @version      0.5.47
+// @version      0.5.48
 // @description  Independent installer builder for compatible Microsoft Store packages. Windows enforces trust and licensing.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
 // @grant        GM_xmlhttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
 // @grant        unsafeWindow
 // @connect      displaycatalog.mp.microsoft.com
 // @connect      storeedgefd.dsx.mp.microsoft.com
@@ -13,6 +15,8 @@
 // @connect      fe3cr.delivery.mp.microsoft.com
 // @connect      delivery.mp.microsoft.com
 // @connect      download.windowsupdate.com
+// @connect      api.github.com
+// @connect      raw.githubusercontent.com
 // @noframes
 // ==/UserScript==
 (function () {
@@ -179,12 +183,12 @@
     const urls=endpoints(id,market),errors=[];
     try{
       const body=await fetchJSON(urls.catalog),categories=catalogCategories(body),packages=parseCatalog(body);
-      if(categories.length)return {source:'DisplayCatalog',categories,packages,errors,families:catalogFamilies(body,'DisplayCatalog'),title:catalogTitle(body,'DisplayCatalog')};
+      if(categories.length)return {source:'DisplayCatalog',categories,packages,errors,families:catalogFamilies(body,'DisplayCatalog'),title:catalogTitle(body,'DisplayCatalog'),publisher:catalogPublisher(body,'DisplayCatalog')};
       errors.push('DisplayCatalog: no package category');
     }catch(e){errors.push('DisplayCatalog: '+e.message);}
     try{
       const body=await fetchJSON(urls.edgeCatalog),categories=edgeCategories(body);
-      return {source:'StoreEdge products',categories,packages:[],errors,families:catalogFamilies(body,'StoreEdge'),title:catalogTitle(body,'StoreEdge')};
+      return {source:'StoreEdge products',categories,packages:[],errors,families:catalogFamilies(body,'StoreEdge'),title:catalogTitle(body,'StoreEdge'),publisher:catalogPublisher(body,'StoreEdge')};
     }catch(e){errors.push('StoreEdge products: '+e.message);}
     throw Error(errors.join('; '));
   }
@@ -1472,6 +1476,213 @@
     recommendation.hidden=!(offers.compatible&&offers.official.some(x=>x.compatibility==='match'));
     recommendation.textContent=recommendation.hidden?'':'למחשב מנותק לחלוטין: העדף מתקין Win32 עצמאי התואם ליעד, אם זמין.';
   }
+
+  // Optional, bounded lookup of the Microsoft-maintained community catalog.
+  // No code search, tokens, third-party index, arbitrary repository or installer download.
+  const WINGET_API='https://api.github.com/repos/microsoft/winget-pkgs/';
+  const WINGET_RAW='https://raw.githubusercontent.com/microsoft/winget-pkgs/';
+  const wingetId=v=>typeof v==='string'&&v.length<=120&&/^[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9][A-Za-z0-9-]*){1,7}$/.test(v);
+  const wingetVersion=v=>typeof v==='string'&&v.length<=64&&/^[0-9]+(?:\.[0-9]+){0,7}$/.test(v)&&v.split('.').every(x=>x.length<=9);
+  const wingetNorm=v=>typeof v==='string'&&v.length<=256?v.normalize('NFC').trim().replace(/\s+/g,' ').toLowerCase():'';
+  const wingetFamily=v=>typeof v==='string'&&/^[A-Za-z0-9.-]{3,50}_[a-hj-km-np-tv-z0-9]{13}$/i.test(v);
+  const wingetTypes=new Set(['exe','burn','msi','wix','inno','nullsoft','msix','appx']);
+  const wingetFields=new Set(['PackageIdentifier','PackageVersion','ManifestType','ManifestVersion','Publisher','PackageName','PackageFamilyName','ProductId','InstallerType','Architecture','InstallerUrl','InstallerSha256','Scope','DownloadCommandProhibited','SignatureSha256','Authentication']);
+  // Deliberately limited YAML subset. Never resolve aliases, tags, merges or
+  // multiline/flow scalars for decision fields. Unknown nested data is ignored.
+  function wingetScalar(raw){
+    let s=raw.trim();
+    if(s.startsWith("'")){
+      const m=s.match(/^'((?:[^']|'')*)'(?:\s+#.*)?$/);need(m,'Unsupported Winget scalar');return m[1].replace(/''/g,"'");
+    }
+    if(s.startsWith('"')){
+      const m=s.match(/^("(?:[^"\\]|\\.)*")(?:\s+#.*)?$/);need(m,'Unsupported Winget scalar');const v=JSON.parse(m[1]);need(typeof v==='string','Invalid Winget scalar');return v;
+    }
+    s=s.replace(/\s+#.*$/,'').trim();
+    need(s&&!/^[!&*|>{}\[\]@]|^[-?:]\s|:\s|^(?:null|~)$/i.test(s),'Unsupported Winget scalar');
+    return s;
+  }
+  function parseWingetYaml(raw){
+    need(typeof raw==='string'&&raw.length<=256*1024&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\t]/.test(raw),'Invalid Winget YAML');
+    const root=Object.create(null),installers=[];let inList=false,listIndent=null,itemIndent=null,item=null,skipRoot=false,skipItem=false;
+    function put(obj,key,value){
+      need(key!=='<<'&&!Object.hasOwn(obj,key),'Duplicate or merged Winget key');
+      obj[key]=wingetFields.has(key)?wingetScalar(value):null;
+    }
+    for(const line of raw.replace(/^\uFEFF/,'').split(/\r?\n/)){
+      if(!line.trim()||/^\s*#/.test(line))continue;
+      need(!/^\s*(?:---|\.\.\.|%|<<\s*:)/.test(line),'Unsupported Winget YAML document');
+      const indent=line.match(/^ */)[0].length,body=line.slice(indent);
+      const dash=body.match(/^-\s+([A-Za-z][A-Za-z0-9]*):\s*(.*)$/);
+      const field=body.match(/^([A-Za-z][A-Za-z0-9]*):\s*(.*)$/);
+      if(inList&&dash&&(listIndent===null||indent===listIndent)){
+        if(listIndent===null){need(indent<=2,'Invalid Winget installer indent');listIndent=indent;}
+        need(installers.length<64,'Too many Winget installers');
+        item=Object.create(null);installers.push(item);itemIndent=indent+2;skipItem=false;put(item,dash[1],dash[2]);continue;
+      }
+      if(indent===0){
+        need(field,'Unsupported Winget root key');
+        inList=false;item=null;skipRoot=false;
+        if(field[1]==='Installers'){
+          need(!Object.hasOwn(root,'Installers')&&!field[2].replace(/#.*$/,'').trim(),'Invalid Winget installer list');
+          root.Installers=null;inList=true;listIndent=null;continue;
+        }
+        put(root,field[1],field[2]);skipRoot=!wingetFields.has(field[1]);continue;
+      }
+      if(inList){
+        need(item&&indent>=itemIndent,'Invalid Winget installer structure');
+        if(indent===itemIndent){need(field,'Unsupported Winget installer key');put(item,field[1],field[2]);skipItem=!wingetFields.has(field[1]);}
+        else need(skipItem,'Unexpected nested Winget decision field');
+      }else need(skipRoot,'Unexpected nested Winget decision field');
+    }
+    need(wingetId(root.PackageIdentifier)&&wingetVersion(root.PackageVersion)&&/^1\.\d+\.\d+$/.test(root.ManifestVersion||''),'Invalid Winget manifest identity/version');
+    need(['installer','defaultLocale','singleton'].includes(root.ManifestType),'Invalid Winget manifest type');
+    if(root.ManifestType!=='defaultLocale')need(installers.length>0,'Missing Winget installers');
+    return {root,installers};
+  }
+  function wingetMatch(row,root,locale,target){
+    const family=row.PackageFamilyName??root.PackageFamilyName,product=row.ProductId??root.ProductId;
+    if(family&&(!wingetFamily(family)||!target.family||wingetNorm(family)!==wingetNorm(target.family)))return 0;
+    if(product&&(!validId(product)||product.toUpperCase()!==target.id.toUpperCase()))return 0;
+    if(family)return 3;
+    if(product)return 2;
+    const publisher=wingetNorm(locale?.Publisher),name=wingetNorm(locale?.PackageName);
+    return publisher&&name&&publisher===wingetNorm(target.publisher)&&name===wingetNorm(target.title)?1:0;
+  }
+  function wingetInstallerRows(parsed,locale,target){
+    const {root,installers}=parsed;
+    if(!['installer','singleton'].includes(root.ManifestType))return [];
+    if(locale&&(locale.PackageIdentifier!==root.PackageIdentifier||locale.PackageVersion!==root.PackageVersion||!['defaultLocale','singleton'].includes(locale.ManifestType)))return [];
+    const out=[];
+    for(const row of installers){
+      const get=k=>row[k]??root[k],type=get('InstallerType'),arch=get('Architecture'),scope=get('Scope')||'unknown';
+      const url=safeHttps(get('InstallerUrl')),hash=get('InstallerSha256'),match=wingetMatch(row,root,locale,target);
+      // Never inherit URL or hash across installer records; skip authentication
+      // and download-prohibited entries, and mismatched architectures.
+      if(!match||!wingetTypes.has(type)||![target.arch,'neutral'].includes(arch)||!['user','machine','unknown'].includes(scope)||
+         !row.InstallerUrl||!row.InstallerSha256||!url||new URL(url).port||new URL(url).hash||! /^[a-f0-9]{64}$/i.test(hash||'')||
+         (root.DownloadCommandProhibited&&root.DownloadCommandProhibited!=='false')||(row.DownloadCommandProhibited&&row.DownloadCommandProhibited!=='false')||
+         Object.hasOwn(root,'Authentication')||Object.hasOwn(row,'Authentication'))continue;
+      out.push({id:root.PackageIdentifier,version:root.PackageVersion,type,arch,scope,url,sha256:hash.toLowerCase(),match,signatureUnknown:['msix','appx'].includes(type)});
+    }
+    return out;
+  }
+  function wingetPath(id){need(wingetId(id),'Invalid Winget identifier');return 'manifests/'+id[0].toLowerCase()+'/'+id.split('.').join('/');}
+  function wingetCandidateIds(target,manual=''){
+    if(manual){need(wingetId(manual),'Invalid Winget identifier');return [manual];}
+    const ids=[];
+    if(wingetFamily(target.family)){const name=target.family.split('_')[0];if(wingetId(name))ids.push(name);}
+    // Candidate path only, never identity evidence. No fuzzy title matching.
+    const p=(target.publisher||'').replace(/ /g,''),n=(target.title||'').replace(/ /g,'');
+    if(wingetId(p+'.'+n))ids.push(p+'.'+n);
+    return [...new Map(ids.map(x=>[x.toLowerCase(),x])).values()].slice(0,2);
+  }
+  function wingetEndpoint(url){
+    try{
+      const u=new URL(url);
+      if(u.href!==url||u.protocol!=='https:'||u.username||u.password||u.port||u.hash)return false;
+      if(url===WINGET_API+'git/ref/heads/master')return true;
+      const safePart='[A-Za-z0-9][A-Za-z0-9.-]{0,119}';
+      if(url.startsWith(WINGET_API+'contents/manifests/')){
+        return new RegExp('^/repos/microsoft/winget-pkgs/contents/manifests/[a-z0-9](?:/'+safePart+'){0,9}$').test(u.pathname)&&/^\?ref=[a-f0-9]{40}$/.test(u.search)&&!u.pathname.split('/').some(x=>x==='.'||x==='..');
+      }
+      return url.startsWith(WINGET_RAW)&&new RegExp('^/microsoft/winget-pkgs/[a-f0-9]{40}/manifests/[a-z0-9](?:/'+safePart+'){2,10}\\.yaml$').test(u.pathname)&&!u.search;
+    }catch{return false;}
+  }
+  function wingetFetch(url){
+    need(wingetEndpoint(url),'Disallowed Winget endpoint');
+    if(typeof globalThis.StorePackWingetFetch==='function')return globalThis.StorePackWingetFetch(url);
+    return new Promise((resolve,reject)=>{
+      GM_xmlhttpRequest({method:'GET',url,anonymous:true,redirect:'error',timeout:15000,headers:{Accept:'application/json, text/plain'},onload:r=>{
+        if(r.finalUrl!==url||typeof r.responseText!=='string'||r.responseText.length>2*1024*1024){reject(Error('Winget response rejected'));return;}
+        resolve({status:r.status,text:r.responseText});
+      },onerror:()=>reject(Error('Winget network unavailable')),ontimeout:()=>reject(Error('Winget timeout')),onabort:()=>reject(Error('Winget cancelled'))});
+    });
+  }
+  const WINGET_TTL=8*60*60*1000,WINGET_HOUR=60*60*1000;
+  // Tampermonkey private storage or extension-owned localStorage; never a
+  // Microsoft Store page's localStorage. Memory fallback for blocked storage.
+  const wingetMemory=new Map(),wingetPending=new Map();let wingetActive=false;
+  const wingetStorage={
+    get(k){try{if(typeof GM_getValue==='function')return GM_getValue(k,null);if(typeof globalThis.StorePackWingetFetch==='function')return JSON.parse(localStorage.getItem(k));}catch{}return wingetMemory.get(k)||null;},
+    set(k,v){try{if(typeof GM_setValue==='function'){GM_setValue(k,v);return;}if(typeof globalThis.StorePackWingetFetch==='function'){localStorage.setItem(k,JSON.stringify(v));return;}}catch{}if(wingetMemory.size>=64)wingetMemory.delete(wingetMemory.keys().next().value);wingetMemory.set(k,v);}
+  };
+  async function lookupWinget(target,manual='',fetcher=wingetFetch,storage=wingetStorage,now=()=>Date.now()){
+    need(validId(target.id)&&['x64','x86','arm64'].includes(target.arch),'Invalid Winget target');
+    const ids=wingetCandidateIds(target,manual),key='winget-v1:'+JSON.stringify([target.id,target.family||'',target.publisher||'',target.title||'',target.arch,ids]);
+    const cached=storage.get(key),t=now();
+    if(cached&&cached.at<=t&&t-cached.at<WINGET_TTL&&Array.isArray(cached.rows))return {rows:cached.rows,cached:true,limited:true};
+    if(wingetPending.has(key))return wingetPending.get(key);
+    if(wingetActive)throw Error('Winget lookup already running');
+    const task=(async()=>{
+      wingetActive=true;
+      let count=0;
+      async function get(url,missing=false){
+        need(wingetEndpoint(url),'Disallowed Winget endpoint');
+        const time=now();let budget=storage.get('winget-budget-v1')||{};
+        if(budget.until>time)throw Error('Winget rate limit');
+        if(!Number.isFinite(budget.start)||time<budget.start||time-budget.start>=WINGET_HOUR)budget={start:time,count:0};
+        if(++count>16||(budget.count||0)>=40)throw Error('Winget local request limit');
+        storage.set('winget-budget-v1',{...budget,count:(budget.count||0)+1});
+        const r=await fetcher(url);
+        if(r.status===403||r.status===429){storage.set('winget-budget-v1',{...budget,count:(budget.count||0)+1,until:time+WINGET_HOUR});throw Error('Winget rate limit');}
+        if(r.status===404&&missing)return null;
+        need(r.status===200&&typeof r.text==='string'&&r.text.length<=2*1024*1024,'Winget repository unavailable');
+        return r.text;
+      }
+      if(!ids.length){storage.set(key,{at:t,rows:[]});return {rows:[],cached:false,limited:true};}
+      const head=JSON.parse(await get(WINGET_API+'git/ref/heads/master')),sha=head?.object?.sha;
+      need(head.ref==='refs/heads/master'&&head.object.type==='commit'&&/^[a-f0-9]{40}$/.test(sha||''),'Invalid Winget repository revision');
+      const contents=async path=>{const raw=await get(WINGET_API+'contents/'+path+'?ref='+sha,true);if(raw===null)return null;const rows=JSON.parse(raw);need(Array.isArray(rows)&&rows.length<1000,'Winget directory incomplete');return rows;};
+      const matches=[];
+      for(const id of ids){
+        let path=wingetPath(id),listing=await contents(path);
+        // Resolve case only via exact directory segment equality. Bounded,
+        // never recurse over the catalog or infer identity from a directory.
+        if(!listing&&!manual){
+          const segments=id.split('.');path='manifests/'+id[0].toLowerCase();
+          for(const segment of segments){
+            const dirs=await contents(path);const exact=dirs?.filter(x=>x.type==='dir'&&typeof x.name==='string'&&x.name.toLowerCase()===segment.toLowerCase()&&x.path===path+'/'+x.name)||[];
+            if(exact.length!==1){path=null;break;}path=exact[0].path;
+          }
+          if(path)listing=await contents(path);
+        }
+        if(!listing)continue;
+        const versions=listing.filter(x=>x.type==='dir'&&wingetVersion(x.name)&&x.path===path+'/'+x.name);
+        versions.sort((a,b)=>{const av=a.name.split('.').map(Number),bv=b.name.split('.').map(Number);for(let i=0;i<8;i++){const d=(bv[i]||0)-(av[i]||0);if(d)return d;}return b.name.localeCompare(a.name);});
+        if(!versions.length)continue;
+        const v=versions[0].name,actualId=path.split('/').slice(2).join('.');
+        need(wingetId(actualId),'Invalid Winget package path');
+        const prefix=WINGET_RAW+sha+'/'+path+'/'+v+'/'+actualId;
+        const raw=await get(prefix+'.installer.yaml',true);
+        if(raw===null)continue;
+        const parsed=parseWingetYaml(raw);
+        need(parsed.root.PackageIdentifier===actualId&&parsed.root.PackageVersion===v,'Winget path identity mismatch');
+        let locale=null;
+        if(target.publisher&&target.title){
+          const loc=await get(prefix+'.locale.en-US.yaml',true);
+          if(loc!==null){locale=parseWingetYaml(loc).root;need(locale.ManifestType==='defaultLocale'&&locale.PackageIdentifier===actualId&&locale.PackageVersion===v,'Winget locale identity mismatch');}
+        }
+        const rows=wingetInstallerRows(parsed,locale,target).map(x=>({...x,revision:sha}));
+        if(rows.length)matches.push(rows);
+      }
+      const best=Math.max(0,...matches.flat().map(x=>x.match)),groups=matches.filter(rows=>rows.some(x=>x.match===best));
+      // Equal-strength different package IDs are ambiguous; no alternative.
+      const rows=groups.length===1?groups[0].filter(x=>x.match===best).sort((a,b)=>Number(b.arch===target.arch)-Number(a.arch===target.arch)).slice(0,8):[];
+      storage.set(key,{at:t,rows});return {rows,cached:false,limited:true};
+    })();
+    wingetPending.set(key,task);
+    try{return await task;}finally{wingetPending.delete(key);wingetActive=false;}
+  }
+  function wingetHashCommand(hash){
+    need(/^[a-f0-9]{64}$/.test(hash),'Invalid Winget digest');
+    return "(Get-FileHash -Algorithm SHA256 -LiteralPath (Read-Host 'Installer path')).Hash -ieq '"+hash+"'";
+  }
+  function catalogPublisher(body,source){
+    const p=source==='DisplayCatalog'?body?.Product:body?.Payload;
+    const values=[p?.PublisherName,p?.Publisher,...arr(p?.LocalizedProperties).map(x=>x?.PublisherName)].filter(x=>typeof x==='string'&&wingetNorm(x));
+    return new Set(values.map(wingetNorm)).size===1?safeDisplayName(values[0]):'';
+  }
+
   function encryptedVisibility(offers){return {warning:!!offers.encryptedOnly,details:!!offers.encrypted&&!offers.encryptedOnly};}
   function renderEncryptedNotice(offers,warning,details){
     const state=encryptedVisibility(offers);
@@ -1490,7 +1701,7 @@
   }
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,fe3Date,safeInspectReason,encryptedVisibility,renderEncryptedNotice,renderOfflineNotice,officialCompatibility,marketLanguages,safeDisplayName,catalogTitle,namedPlan,installerFileName,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,fe3Date,safeInspectReason,encryptedVisibility,renderEncryptedNotice,renderOfflineNotice,officialCompatibility,marketLanguages,safeDisplayName,catalogTitle,namedPlan,installerFileName,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,parseWingetYaml,wingetMatch,wingetInstallerRows,wingetCandidateIds,wingetEndpoint,lookupWinget,wingetHashCommand,catalogPublisher,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     let host=document.getElementById(ID);
@@ -1538,7 +1749,7 @@
     <button id="toggle">יצירת מתקין אופליין</button>
     <section hidden dir="rtl">
       <header><h2>מתקין אופליין</h2><button id="close" aria-label="סגור">×</button></header>
-      <small>StorePack Offline · 0.5.47 · Windows</small>
+      <small>StorePack Offline · 0.5.48 · Windows</small>
       <p>יצירת קובץ EXE אחד עם החבילות הנדרשות. התאימות והרישוי תלויים באפליקציה.</p>
       <div class="step"><div class="stepTitle"><span class="num">1</span> איתור האפליקציה</div>
         <p id="targetSummary" class="status" role="status">מזהה את סוג מחשב היעד…</p>
@@ -1546,6 +1757,7 @@
         <p id="catalogStatus" class="status" role="status"></p>
         <div id="officialPanel" class="summary" hidden><strong>מתקינים מקוריים לפי נתוני החנות</strong><p id="win32LicenseInfo" class="positive" hidden></p><p id="win32Recommendation" class="info" role="status" hidden></p><div id="officialLinks"></div></div>
         <p id="storeLicenseInfo" class="info" role="status" hidden></p>
+        <div id="wingetPanel" class="summary" hidden><button id="wingetSearch" class="secondary wide">חפש מתקין עצמאי מהמפתח (Winget)</button><details><summary>מזהה Winget ידני (לא חובה)</summary><input id="wingetId" dir="ltr" maxlength="120" placeholder="Publisher.Package" aria-label="Winget PackageIdentifier"><small>החיפוש מוגבל לנתיבים מדויקים במאגר הרשמי; גם מזהה ידני מחייב התאמה למטא־דאטה של החנות.</small></details><p id="wingetStatus" class="status" role="status"></p><div id="wingetResults"></div></div>
         <p id="encryptedNotice" class="warning" hidden></p>
       </div>
       <details><summary>הגדרות ופרטי איתור</summary>
@@ -1581,11 +1793,37 @@
     const officialPanel=shadow.querySelector('#officialPanel'),officialLinks=shadow.querySelector('#officialLinks'),encryptedNotice=shadow.querySelector('#encryptedNotice');
     const encryptedDetails=shadow.querySelector('#encryptedDetails');
     const storeLicenseInfo=shadow.querySelector('#storeLicenseInfo'),win32LicenseInfo=shadow.querySelector('#win32LicenseInfo'),win32Recommendation=shadow.querySelector('#win32Recommendation');
-    const clearOffers=()=>{renderOfflineNotice({compatible:0,official:[]},storeLicenseInfo,win32LicenseInfo,win32Recommendation);officialPanel.hidden=true;officialLinks.replaceChildren();encryptedNotice.hidden=true;encryptedNotice.textContent='';encryptedDetails.hidden=true;encryptedDetails.textContent='';};
+    const wingetPanel=shadow.querySelector('#wingetPanel'),wingetSearch=shadow.querySelector('#wingetSearch'),wingetStatus=shadow.querySelector('#wingetStatus'),wingetResults=shadow.querySelector('#wingetResults'),wingetInput=shadow.querySelector('#wingetId');
+    let wingetTarget=null,wingetGeneration=0;
+    const clearOffers=()=>{wingetTarget=null;wingetGeneration++;wingetPanel.hidden=true;wingetSearch.disabled=false;wingetStatus.textContent='';wingetResults.replaceChildren();wingetInput.value='';renderOfflineNotice({compatible:0,official:[]},storeLicenseInfo,win32LicenseInfo,win32Recommendation);officialPanel.hidden=true;officialLinks.replaceChildren();encryptedNotice.hidden=true;encryptedNotice.textContent='';encryptedDetails.hidden=true;encryptedDetails.textContent='';};
     const catalogStatus=shadow.querySelector('#catalogStatus'),planSummary=shadow.querySelector('#planSummary'),advanced=shadow.querySelector('#advanced');
     const planPanel=shadow.querySelector('#planPanel'),planSelect=shadow.querySelector('#mainCandidate'),planButton=shadow.querySelector('#plan'),planResult=shadow.querySelector('#planResult');
     const save=shadow.querySelector('#save'),cancel=shadow.querySelector('#cancel'),downloadStatus=shadow.querySelector('#downloadStatus');
     const progressPanel=shadow.querySelector('#progressPanel'),progressBar=shadow.querySelector('#downloadProgress'),progressText=shadow.querySelector('#progressText'),transportStatus=shadow.querySelector('#transportStatus');
+    wingetInput.addEventListener('input',()=>{wingetGeneration++;wingetResults.replaceChildren();wingetStatus.textContent='';wingetSearch.disabled=false;});
+    wingetSearch.onclick=async()=>{
+      if(!wingetTarget||wingetSearch.disabled)return;
+      const target=wingetTarget,attempt=++wingetGeneration,manual=wingetInput.value.trim();
+      wingetSearch.disabled=true;wingetResults.replaceChildren();wingetStatus.textContent='מחפש במאגר Winget…';
+      try{
+        const result=await lookupWinget(target,manual);
+        if(attempt!==wingetGeneration||!host.isConnected)return;
+        wingetStatus.textContent=(result.cached?'מהמטמון · ':'')+(result.rows.length?'נמצאה התאמה לפי מזהים מדויקים.':'לא נמצאה חלופה חד-משמעית בחיפוש המוגבל. ניתן לנסות מזהה Winget מדויק.');
+        for(const item of result.rows){
+          const card=document.createElement('div'),heading=document.createElement('strong'),meta=document.createElement('p'),note=document.createElement('small'),a=document.createElement('a'),hash=document.createElement('pre');
+          heading.textContent=item.signatureUnknown?'גרסת מפתח אפשרית (Winget) — סוג החתימה והרישוי לא אומתו':'גרסת מפתח (Winget) — ללא תלות ברישוי Microsoft Store (ClipSVC) לפי סוג המתקין';
+          meta.textContent=item.id+' · '+item.version+' · '+item.arch+' · '+item.type+' · '+item.scope;
+          note.textContent=item.signatureUnknown?'MSIX/Appx: יש לבדוק חתימה ורישוי ב-Windows; אין הבטחת אופליין.':'גם מתקיני MSI/Inno/Nullsoft עשויים להוריד רכיבים. EXE/Burn עשוי להיות Web Bootstrapper.';
+          a.href=item.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent='קישור HTTPS למתקין לפי המניפסט';
+          hash.textContent=item.sha256;
+          const copy=(label,value)=>{const b=document.createElement('button');b.className='secondary';b.textContent=label;b.onclick=async()=>{try{await document.defaultView.navigator.clipboard.writeText(value);b.textContent='הועתק';}catch{b.textContent='העתקה נכשלה';}};return b;};
+          const info=document.createElement('p');info.textContent='SHA-256 מתוך מניפסט המאגר, לא אומת מול הקובץ שהורד. בדוק חתימת יצרן לפני הפעלה.';
+          card.className='summary';card.append(heading,meta,note,document.createElement('br'),a,info,hash,copy('העתק SHA-256',item.sha256),copy('העתק פקודת PowerShell',wingetHashCommand(item.sha256)));
+          wingetResults.append(card);
+        }
+      }catch(e){if(attempt===wingetGeneration&&host.isConnected)wingetStatus.textContent=/rate limit|local request limit/.test(e.message)?'מכסת GitHub מוגבלת כעת. אפשר לנסות מאוחר יותר; הורדת Store אינה מושפעת.':'חיפוש Winget אינו זמין או שהמניפסט אינו נתמך. הורדת Store אינה מושפעת.';}
+      finally{if(attempt===wingetGeneration)wingetSearch.disabled=false;}
+    };
     const auto=shadow.querySelector('#auto');let family=null,productTitle='';
     let candidates=[],ready=null,cancelled=false,busy=false,revision=0;
     const invalidate=()=>{revision++;ready=null;save.disabled=true;planSummary.textContent='יש לבדוק את הגרסה והתלויות לפני יצירת EXE.';downloadStatus.textContent='';progressPanel.hidden=true;};
@@ -1733,6 +1971,8 @@
         const binding=selectProductBinding(id,r[0].status==='fulfilled'?r[0].value.families||[]:[]);
         family=binding.family;productTitle=family&&r[0].status==='fulfilled'?r[0].value.title||'':'';
         const offers=classifyOffers(r[1].status==='fulfilled'?r[1].value:[],r[2].status==='fulfilled'?r[2].value.files:[],family,target.arch);
+        wingetTarget={id,family,publisher:r[0].status==='fulfilled'?r[0].value.publisher||'':'',title:r[0].status==='fulfilled'?r[0].value.title||'':'',arch:target.arch};
+        wingetPanel.hidden=!(offers.compatible||!offers.official.length);
         officialPanel.hidden=!offers.official.length;
         renderOfflineNotice(offers,storeLicenseInfo,win32LicenseInfo,win32Recommendation);
         for(const item of offers.official){

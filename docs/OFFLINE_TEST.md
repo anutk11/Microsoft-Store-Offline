@@ -31,3 +31,5 @@ Use a fresh isolated VM snapshot and a real signed bundle with resources. Indepe
 ## Media Player: installation versus activation
 
 User-reported evidence for Microsoft.ZuneMusic 11.2610.5.0 in clean Windows Sandbox with Networking disabled: the main package and four dependencies installed/registered with Status: Ok. First launch was blocked at PLM prepare for activation; Microsoft-Windows-Store/Operational reported 0xD0000272, ReactiveLicensing and 0x800704cf. Record deployment PASS, fully offline launch FAIL (licensing), not full air-gap acceptance. Record exit code, SignatureKind, registration and launch/event-log evidence independently. A brief online free-app entitlement check may be necessary without a cached/OEM license. Do not alter ClipSVC, LicenseManager, signatures, Developer Mode or security policy.
+
+Winget alternatives are separate links, not part of the verified FE3 archive. A manifest SHA-256 is an expected digest, not proof that downloaded bytes or publisher signatures have been verified. Test standalone/offline operation separately; MSIX/Appx may still require Store licensing.

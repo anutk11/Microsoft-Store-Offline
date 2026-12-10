@@ -1,6 +1,6 @@
 # StorePack Offline
 
-**0.5.47 RC1 — release candidate, not a stable release.**
+**0.5.48 RC1 — release candidate, not a stable release.**
 
 An independent project, not affiliated with or endorsed by Microsoft. A single Tampermonkey userscript creates a standalone offline EXE for compatible Microsoft Store packages. It does not need a private server or a separately installed helper. Windows still enforces package trust, licensing and deployment policy.
 
@@ -40,3 +40,7 @@ The user-reported 0.5.15 Calculator deployment reused five existing frameworks. 
 ## Development
 
 Node 22: `node --test tests/*.test.cjs`. Native builds require MSVC and the Windows SDK plus Python for resource generation. See [installer documentation](installer/README.md), [archive format](docs/ARCHIVE.md), [roadmap](docs/ROADMAP.md), [offline acceptance](docs/OFFLINE_TEST.md) and [Tampermonkey acceptance](docs/TAMPERMONKEY_TEST.md). Live CI publishes reports only, not Store app payloads. Diagnostic native binaries are never embedded or distributed in candidate ZIPs.
+
+## Optional Winget cross-check
+
+After Store discovery, explicitly request a search of Microsoft’s community `microsoft/winget-pkgs` repository. Anonymous GitHub code search is unavailable, so discovery is bounded to exact candidate directory paths (package family and publisher/name), with optional case-sensitive manual PackageIdentifier. Only numeric versions and supported multi-file installer manifests are considered; no exhaustive catalog search. Exact PFN, ProductId or exact normalized publisher + package name from the default en-US locale are required; ambiguous results are suppressed. HTTPS links and manifest SHA-256 are shown, not downloaded or verified against bytes. Win32 installer type is not proof of publisher provenance or full offline operation. MSIX/Appx signature kind and entitlement remain unknown until checked by Windows; the UI never promises ClipSVC independence for them. Verify the downloaded file and its publisher signature before running it. Requests are anonymous, restricted to the official repository, pinned to a commit, bounded, on demand, and cached for eight hours (including no match); rate limits fail quietly. Tampermonkey uses private GM storage, MV3 uses extension-origin storage and a restricted worker. Store packaging is unchanged.

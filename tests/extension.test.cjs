@@ -67,3 +67,11 @@ test('shared offline notices are conditional and cleared',()=>{
  renderOfflineNotice({compatible:0,official:[]},store,win32,recommend);
  for(const element of [store,win32,recommend]){assert.equal(element.hidden,true);assert.equal(element.textContent,'');}
 });
+
+test('Winget transport is restricted to exact official repository, pinned paths and GET',()=>{
+ const sha='a'.repeat(40),api='https://api.github.com/repos/microsoft/winget-pkgs/';
+ const urls=[api+'git/ref/heads/master',api+'contents/manifests/m/Microsoft/Terminal?ref='+sha,'https://raw.githubusercontent.com/microsoft/winget-pkgs/'+sha+'/manifests/m/Microsoft/Terminal/1.0/Microsoft.Terminal.installer.yaml'];
+ for(const url of urls){assert.equal(validateRequest({url}).github,true);assert.equal(validateRequest({url}).cap,2*1024*1024);}
+ for(const url of [api+'contents/manifests/m?ref=master',api+'issues',api.replace('microsoft/','evil/')+'git/ref/heads/master',urls[2].replace(sha,'master'),urls[2]+'?x=1',urls[2].replace('https:','http:')])assert.throws(()=>validateRequest({url}));
+ assert.throws(()=>validateRequest({url:urls[0],method:'POST'}));assert.throws(()=>validateRequest({url:urls[0],headers:{Authorization:'secret'}}));
+});
