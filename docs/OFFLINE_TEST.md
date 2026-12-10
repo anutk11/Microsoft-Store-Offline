@@ -1,10 +1,10 @@
 # Offline deployment acceptance test
 
-Use a disposable Windows 10/11 x64 desktop VM, not the production PC. Windows Server CI preflight is not desktop deployment proof. A supported hypervisor such as VirtualBox can be used on Windows Home. Prepare a clean snapshot and standard test user with the target app absent.
+Use a disposable Windows 10/11 desktop VM with a matching architecture, not the production PC. Windows Server CI preflight is not desktop deployment proof. A supported hypervisor such as VirtualBox can be used on Windows Home. Prepare a clean snapshot and standard test user with the target app absent.
 
 1. On the online PC install the built userscript from the Native installer workflow artifact (dist/Microsoft-Store-Offline.user.js, not the raw repository source). Open Calculator in Microsoft Store web, select the guest OS version, check packages, explicitly opt in to original HTTP payload delivery if needed, use automatic selection, and save the EXE.
 
-2. Record the installer SHA-256 on the online PC: ` (Get-FileHash -Algorithm SHA256 -LiteralPath .\OfflineSetup-9WZDNCRFHVN5-x64.exe).Hash `.
+2. Record the installer SHA-256 on the online PC: ` (Get-FileHash -Algorithm SHA256 -LiteralPath .\Calculator-generated-x64.exe).Hash `.
 
 3. Transfer the installer and tests/offline_vm_test.ps1 by a local read-only share or removable media. Disconnect all guest network adapters at the hypervisor. Keep Defender, certificate stores and deployment policies unchanged.
 
@@ -17,3 +17,9 @@ The harness checks local adapter state/default routes, transfer integrity, app a
 ## Acceptance evidence
 
 0.5.15: user-reported disconnected Calculator deployment returned INSTALL_SUCCESS, exit code 0, with five healthy preinstalled frameworks reused. This is not a clean-VM pass. Missing-framework deployment, offline launch, and other apps remain open. The live CI matrix verifies actual package archives without installing or publishing the package payloads; these reports are not deployment evidence.
+
+## GUI subsystem acceptance (0.5.36+)
+
+The harness now uses a synchronous .NET process helper with concurrently drained stdout/stderr rather than invoking a GUI PE through the PowerShell pipeline. It preflights the exact installer, checks the expected app identity, records compatible framework identities before deployment, requests explicit `INSTALL` consent and invokes `--cli`. It records compatible framework identities after deployment and requires them all to be registered, then confirms the application launches while still offline. A compatible registered identity is not proof of framework health; native deployment independently checks package status before reusing a framework. `-RequireMissingFramework` prevents counting an all-preinstalled case as missing-framework evidence. The harness does not prove hypervisor isolation or automated functional app behavior; disconnect the virtual network and observe launch manually. No deployment is performed by the helper's CI test.
+
+Do not use the harness to uninstall built-in packages or alter the host PC. For x86 or ARM64 tests, use the matching actual Windows environment rather than treating cross-compilation as runtime evidence.
