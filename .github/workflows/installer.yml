@@ -135,6 +135,18 @@ jobs:
             node --check $_.FullName
             if ($LASTEXITCODE -ne 0) { throw "Invalid JavaScript: $_" }
           }
+      - name: Verify identical native engines and shared core regressions in MV3
+        shell: pwsh
+        run: |
+          $x64 = 'x64-artifact/build/Release/StoreOfflineInstaller.exe'
+          $x86 = 'build-x86/Release/StoreOfflineInstaller.exe'
+          $arm = 'build-arm64/Release/StoreOfflineInstaller.exe'
+          node tests/verify_extension.cjs extension-dist/StorePack-Offline dist/Microsoft-Store-Offline.user.js "x64=$x64" "x86=$x86" "arm64=$arm"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:STOREPACK_TEST_ENGINE='extension-dist/StorePack-Offline/engine.js'
+          node --test tests/protocol.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item Env:STOREPACK_TEST_ENGINE
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main'
         with:
