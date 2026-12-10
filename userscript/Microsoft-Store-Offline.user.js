@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Store Offline
 // @namespace    ms-store-offline
-// @version      0.5.24
+// @version      0.5.25
 // @description  Experimental offline installer builder; offline compatibility not guaranteed.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -343,7 +343,7 @@
         }catch(e){warnings.push('Revision '+group[0].updateId+': '+e.message);files.push(...group.map(f=>({...f,url:null})));}
       }
     }
-    const unique=[...new Map(files.map(f=>[f.updateId+':'+f.revision+':'+f.digest,f])).values()];
+    const unique=[...new Map(files.map(f=>[f.updateId+':'+f.revision+':'+f.digest,f])).values()].map(f=>({...f,origin:{categories:[...categories],market,arch,os}}));
     return {status:unique.some(f=>f.url)?'candidate-links':'no-links',files:unique,warnings,offlineStatus:'unverified'};
   }
 
@@ -812,7 +812,7 @@
       need(Number.isSafeInteger(file.size)&&file.size>0,'Missing package size');
       need(!identities.has(identity.toLowerCase()),'Duplicate package identity');identities.add(identity.toLowerCase());
       need(!allowHttp||!originalHttpCdn(file.httpUrl)||ranges.length>0,'HTTP export requires recorded manifest ranges');
-      return {file:(i===0?'main':'dep-'+String(i).padStart(3,'0'))+'.'+ext,sha256:digest,identity,url:file.url,httpUrl:file.httpUrl,allowHttp,ranges,size:file.size,kind:'msix'};
+      return {file:(i===0?'main':'dep-'+String(i).padStart(3,'0'))+'.'+ext,sha256:digest,identity,url:file.url,httpUrl:file.httpUrl,allowHttp,ranges,size:file.size,kind:'msix',updateId:file.updateId,revision:file.revision,digest:file.digest,origin:file.origin};
     });
   }
   function transientRangeError(error){
@@ -835,13 +835,68 @@
       }
     }
   }
-  async function* downloadChunks(item,notify,cancelled){
-    // Up to three retries per chunk; no retry for integrity or policy errors.
-    const budget={requests:4*Math.ceil(item.size/zipLimit),bytes:4*item.size},source=rangeSource(item,budget,item.allowHttp===true);
+  function urlExpired(url,now=Date.now(),margin=30000){
+    if(!url)return true;
+    const expiry=new URL(url).searchParams.get('P1');
+    return !!(expiry&&/^\d+$/.test(expiry)&&Number(expiry)*1000<=now+margin);
+  }
+  function renewable(item){
+    return !!(guid(item.updateId)&&/^\d{1,10}$/.test(String(item.revision))&&digestKey(item.digest)&&/^[a-f0-9]{64}$/.test(item.sha256||'')&&validFullName(item.identity)&&item.origin&&Array.isArray(item.origin.categories)&&item.origin.categories.length>0&&item.origin.categories.length<=4&&item.origin.categories.every(guid));
+  }
+  function renewedPayload(item,files,now=Date.now()){
+    need(renewable(item),'Missing original authenticated revision metadata');
+    const same=files.filter(f=>f.kind==='msix'&&f.updateId.toLowerCase()===item.updateId.toLowerCase()&&String(f.revision)===String(item.revision)&&f.digest===item.digest&&f.sha256===item.sha256&&f.size===item.size&&f.identifier.toLowerCase()===item.identity.toLowerCase()&&f.name.split('.').pop().toLowerCase()===item.file.split('.').pop().toLowerCase());
+    need(same.length===1,'Renewal did not return the exact original package revision, identity, size and digests');
+    const next={...item,url:same[0].url,httpUrl:same[0].httpUrl};
+    const oldTransport=payloadUrl(item,item.allowHttp===true);
+    // Preserve the transport mode chosen during manifest inspection. Never
+    // switch from HTTPS to HTTP merely because a renewed link offers HTTP.
+    if(oldTransport&&new URL(oldTransport).protocol==='https:')next.allowHttp=false;
+    const url=payloadUrl(next,next.allowHttp===true);
+    need(url&&!urlExpired(url,now),'Renewed package URL unavailable or expired');
+    return next;
+  }
+  async function renewPayload(item,resolve=resolveFE3){
+    need(renewable(item),'Missing original authenticated revision metadata');
+    const {categories,market,arch,os}=item.origin;
+    targetProfile(market,arch,os);
+    const result=await resolve(categories,market,arch,os);
+    return renewedPayload(item,result.files);
+  }
+  function renewalError(error){
+    return /^Server did not honor HTTP Range \(status (?:401|403|404|410)\)$/.test(String(error?.message||''));
+  }
+  async function* downloadChunks(item,notify,cancelled,options={}){
+    // Each successful read is yielded once. The async generator is resumed
+    // only when its consumer has finished processing/writing that chunk.
+    // A failed write terminates the archive; it is never retried here.
+    const budget={requests:6*Math.ceil(item.size/zipLimit)+4,bytes:6*item.size+4*zipLimit};
+    const makeSource=options.makeSource||rangeSource,renew=options.renew||renewPayload;
+    let current=item,source=null,renewals=0;
+    async function refresh(){
+      need(!cancelled(),'Download cancelled');
+      need(renewable(current)&&renewals<2,'Package URL renewal unavailable or limit reached');
+      renewals++;
+      const next=await renew(current);
+      need(!cancelled(),'Download cancelled');
+      current=next;source=null;
+    }
     for(let p=0;p<item.size;){
-      need(!cancelled(),'Download cancelled');const n=Math.min(zipLimit,item.size-p);
-      const b=await readWithRetry(()=>source.read(p,n),cancelled);
-      p+=b.length;notify(p,item.size);yield b;
+      need(!cancelled(),'Download cancelled');
+      const n=Math.min(zipLimit,item.size-p);
+      if(renewable(current)&&urlExpired(payloadUrl(current,current.allowHttp===true)))await refresh();
+      if(!source)source=makeSource(current,budget,current.allowHttp===true);
+      let b;
+      try{b=await readWithRetry(()=>source.read(p,n),cancelled,options.wait);}
+      catch(e){
+        if(cancelled())throw Error('Download cancelled');
+        if(!renewalError(e)||!renewable(current))throw e;
+        await refresh();continue;
+      }
+      need(b instanceof Uint8Array&&b.length===n,'Invalid downloaded chunk');
+      need(!cancelled(),'Download cancelled');
+      yield b;
+      p+=b.length;notify(p,item.size);
     }
   }
   async function buildArchive(sink,stub,items,source,notify=()=>{},cancelled=()=>false){
@@ -888,7 +943,7 @@
   }
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     let host=document.getElementById(ID);
@@ -934,7 +989,7 @@
     <button id="toggle">יצירת מתקין אופליין</button>
     <section hidden dir="rtl">
       <header><h2>מתקין אופליין</h2><button id="close" aria-label="סגור">×</button></header>
-      <small>Microsoft Store Offline · 0.5.24 · Windows x64</small>
+      <small>Microsoft Store Offline · 0.5.25 · Windows x64</small>
       <p>יצירת קובץ EXE אחד עם החבילות הנדרשות. התאימות והרישוי תלויים באפליקציה.</p>
       <div class="step"><div class="stepTitle"><span class="num">1</span> איתור האפליקציה</div>
         <button id="check" class="wide">אתר חבילות בחנות</button>
