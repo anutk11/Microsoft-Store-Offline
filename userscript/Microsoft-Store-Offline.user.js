@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Store Offline
 // @namespace    ms-store-offline
-// @version      0.5.29
+// @version      0.5.30
 // @description  Experimental offline installer builder; offline compatibility not guaranteed.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -559,13 +559,47 @@
     need(/^[A-Za-z0-9_.-]+\.(?:appx|msix)$/i.test(file)&&p.getAttribute('IsStub')!=='true','Unsupported bundle member or stub');
     return {...id,file,innerArchitecture:p.getAttribute('Architecture')||'neutral',innerVersion:p.getAttribute('Version')||null};
   }
+  async function innerPackageSource(source,entry){
+    if(entry.method===0){
+      need(entry.uncompressed===entry.compressed,'Stored inner package size mismatch');
+      return entrySource(source,entry);
+    }
+    // A deflated inner package cannot be randomly accessed without inflating
+    // it. Bound both remote bytes and decoded memory; all compressed reads
+    // pass through the original recorded source and its global budget.
+    need(entry.method===8&&entry.compressed>0&&entry.compressed<=16*1024*1024&&entry.uncompressed>0&&entry.uncompressed<=32*1024*1024,'Compressed inner package exceeds bounded inspection limits');
+    const region=await entrySource(source,entry);
+    let offset=0,readError;
+    const compressed=new ReadableStream({
+      async pull(controller){
+        if(offset===region.size){controller.close();return;}
+        try{
+          const b=await readExact(region,offset,Math.min(zipLimit,region.size-offset));
+          offset+=b.length;controller.enqueue(b);
+        }catch(e){readError=e;controller.error(e);}
+      }
+    },{highWaterMark:1});
+    const reader=compressed.pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+    const bytes=new Uint8Array(entry.uncompressed);let pos=0,crc=0xffffffff,done=false;
+    try{
+      for(;;){
+        const result=await reader.read();if(result.done)break;
+        const b=result.value;need(b.length<=bytes.length-pos,'Inner package inflate limit exceeded');
+        bytes.set(b,pos);pos+=b.length;crc=crcUpdate(crc,b);
+      }
+      need(offset===region.size&&pos===bytes.length&&((crc^0xffffffff)>>>0)===entry.crc,'Inner package size or CRC mismatch');
+      done=true;
+      return {size:bytes.length,async read(o,n){validSpan(bytes.length,o,n);return bytes.slice(o,o+n);}};
+    }catch(e){throw readError||e;}
+    finally{if(!done)await reader.cancel().catch(()=>{});reader.releaseLock();}
+  }
   async function inspectPackage(source,kind,arch){
     const directory=await zipDirectory(source);
     if(!kind.endsWith('bundle'))return parseAppManifest(await manifestEntry(source,directory.get('appxmanifest.xml')));
     const bundle=parseBundleManifest(await manifestEntry(source,directory.get('appxmetadata/appxbundlemanifest.xml')),arch);
     const entry=directory.get(bundle.file.toLowerCase());
-    need(entry&&entry.method===0&&entry.uncompressed===entry.compressed,'Compressed or missing inner package; bounded full-download fallback not implemented');
-    const inner=await entrySource(source,entry),inside=await zipDirectory(inner);
+    need(entry,'Missing inner package');
+    const inner=await innerPackageSource(source,entry),inside=await zipDirectory(inner);
     const app=parseAppManifest(await manifestEntry(inner,inside.get('appxmanifest.xml')));
     need(app.name===bundle.name&&app.publisher===bundle.publisher&&app.architecture===bundle.innerArchitecture&&(!bundle.innerVersion||compareVersion(app.version,bundle.innerVersion)===0),'Bundle/inner package identity mismatch');
     return {...app,bundle:true,bundleVersion:bundle.version};
@@ -1215,7 +1249,7 @@
   }
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     let host=document.getElementById(ID);
@@ -1261,7 +1295,7 @@
     <button id="toggle">יצירת מתקין אופליין</button>
     <section hidden dir="rtl">
       <header><h2>מתקין אופליין</h2><button id="close" aria-label="סגור">×</button></header>
-      <small>Microsoft Store Offline · 0.5.29 · Windows</small>
+      <small>Microsoft Store Offline · 0.5.30 · Windows</small>
       <p>יצירת קובץ EXE אחד עם החבילות הנדרשות. התאימות והרישוי תלויים באפליקציה.</p>
       <div class="step"><div class="stepTitle"><span class="num">1</span> איתור האפליקציה</div>
         <button id="check" class="wide">אתר חבילות בחנות</button>
