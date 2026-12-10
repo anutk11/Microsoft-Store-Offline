@@ -42,7 +42,7 @@ const {chromium}=require('playwright');
   assert.equal(manifest.manifest_version,3);assert.deepEqual(manifest.permissions,['activeTab']);
   assert(!manifest.content_scripts&&!manifest.web_accessible_resources&&!manifest.externally_connectable);
   assert.deepEqual(manifest.optional_host_permissions,['http://*.dl.delivery.mp.microsoft.com/*']);
-  assert(manifest.host_permissions.includes('https://api.github.com/*')&&manifest.host_permissions.includes('https://raw.githubusercontent.com/*'));
+  assert(manifest.host_permissions.includes('https://api.github.com/repos/microsoft/winget-pkgs/*')&&manifest.host_permissions.includes('https://raw.githubusercontent.com/microsoft/winget-pkgs/*'));
   assert(await panel.locator('#wingetPanel').isHidden());
   assert.equal(await page.evaluate(()=>typeof StorePackWingetFetch),'function');
   assert.equal(await page.evaluate(async()=>{try{await StorePackWingetFetch('https://api.github.com/repos/evil/winget-pkgs/git/ref/heads/master');return false;}catch{return true;}}),true);
