@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Store Offline
 // @namespace    ms-store-offline
-// @version      0.5.25
+// @version      0.5.26
 // @description  Experimental offline installer builder; offline compatibility not guaranteed.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -856,12 +856,23 @@
     need(url&&!urlExpired(url,now),'Renewed package URL unavailable or expired');
     return next;
   }
-  async function renewPayload(item,resolve=resolveFE3){
-    need(renewable(item),'Missing original authenticated revision metadata');
-    const {categories,market,arch,os}=item.origin;
+  async function revisionLocations(item){
+    const {market,arch,os}=item.origin;
     targetProfile(market,arch,os);
-    const result=await resolve(categories,market,arch,os);
-    return renewedPayload(item,result.files);
+    const soap=(url,body)=>requestText(url,'POST',body,'application/soap+xml; charset=utf-8');
+    const uuid=()=>crypto.randomUUID(),now=()=>new Date().toISOString();
+    const doc=parseXML(await soap(FE3,cookieEnvelope(uuid(),now())));
+    const cookie=readCookie(first(doc,'GetCookieResult'));
+    return parseLocations(await soap(FE3_SECURED,infoEnvelope(item,cookie,market,uuid(),now(),arch,os)));
+  }
+  async function renewPayload(item,locationsFor=revisionLocations){
+    need(renewable(item),'Missing original authenticated revision metadata');
+    // GetExtendedUpdateInfo2 returns URLs keyed by digest, not a new manifest.
+    // Keep the original authenticated revision, size, identity and SHA-256;
+    // the archive writer still verifies the entire payload against that hash.
+    const locations=await locationsFor(item);
+    const matched=matchLocations([{...item,identifier:item.identity,name:item.file}],locations);
+    return renewedPayload(item,matched);
   }
   function renewalError(error){
     return /^Server did not honor HTTP Range \(status (?:401|403|404|410)\)$/.test(String(error?.message||''));
@@ -884,7 +895,7 @@
     for(let p=0;p<item.size;){
       need(!cancelled(),'Download cancelled');
       const n=Math.min(zipLimit,item.size-p);
-      if(renewable(current)&&urlExpired(payloadUrl(current,current.allowHttp===true)))await refresh();
+      if(renewable(current)&&urlExpired(payloadUrl(current,current.allowHttp===true),Date.now(),p===0?120000:30000))await refresh();
       if(!source)source=makeSource(current,budget,current.allowHttp===true);
       let b;
       try{b=await readWithRetry(()=>source.read(p,n),cancelled,options.wait);}
@@ -989,7 +1000,7 @@
     <button id="toggle">יצירת מתקין אופליין</button>
     <section hidden dir="rtl">
       <header><h2>מתקין אופליין</h2><button id="close" aria-label="סגור">×</button></header>
-      <small>Microsoft Store Offline · 0.5.25 · Windows x64</small>
+      <small>Microsoft Store Offline · 0.5.26 · Windows x64</small>
       <p>יצירת קובץ EXE אחד עם החבילות הנדרשות. התאימות והרישוי תלויים באפליקציה.</p>
       <div class="step"><div class="stepTitle"><span class="num">1</span> איתור האפליקציה</div>
         <button id="check" class="wide">אתר חבילות בחנות</button>
