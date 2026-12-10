@@ -1,0 +1,51 @@
+name: Native parser fuzzing
+on:
+  push:
+    paths:
+      - 'installer/archive.hpp'
+      - 'installer/manifest.hpp'
+      - 'installer/tests/fuzz_*'
+      - '.github/workflows/fuzz.yml'
+  pull_request:
+    paths:
+      - 'installer/archive.hpp'
+      - 'installer/manifest.hpp'
+      - 'installer/tests/fuzz_*'
+      - '.github/workflows/fuzz.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [manifest, archive]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and seed sanitized parser
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p fuzz-crashes
+          python3 installer/tests/fuzz_seeds.py fuzz-corpus
+          flags=()
+          if [[ "${{ matrix.target }}" == archive ]]; then flags+=(-DMSO_FUZZ_ARCHIVE); fi
+          clang++ -std=c++17 -O1 -g -fno-omit-frame-pointer -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all "${flags[@]}" installer/tests/fuzz_parser.cpp -o fuzz-parser
+      - name: Run bounded fuzz campaign
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          ./fuzz-parser "fuzz-corpus/${{ matrix.target }}" -runs=50000 -max_len=65536 -timeout=5 -rss_limit_mb=1024 -seed=20261210 -artifact_prefix=fuzz-crashes/
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-repro-${{ matrix.target }}
+          path: fuzz-crashes/
+          if-no-files-found: ignore
