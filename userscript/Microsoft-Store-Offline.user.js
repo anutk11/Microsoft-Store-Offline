@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Store Offline - FE3 POC
 // @namespace    ms-store-offline
-// @version      0.5.18
+// @version      0.5.19
 // @description  Experimental offline installer builder; offline compatibility not guaranteed.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -858,17 +858,87 @@
     host=document.createElement('div');host.id=ID;
     host.style.cssText='position:fixed!important;bottom:24px!important;left:24px!important;z-index:2147483647!important;display:block!important';
     const shadow=host.attachShadow({mode:'open'});
-    shadow.innerHTML='<style>button,select{font:14px Arial;padding:10px;border:1px solid #aaa;border-radius:8px}button{background:#0067c0;color:white;cursor:pointer}button:disabled{opacity:.6}section{width:min(560px,85vw);max-height:65vh;overflow:auto;background:#fff;color:#111;border:1px solid #999;padding:14px;border-radius:10px;box-shadow:0 4px 24px #0004;font:14px Arial}pre{direction:ltr;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;font:12px monospace}progress{width:100%;height:18px;accent-color:#0067c0}#progressText{font:13px Arial;direction:ltr;text-align:left}#planResult{max-height:220px;overflow:auto}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #0067c0;outline-offset:2px}a{color:#005ca8;overflow-wrap:anywhere}section[hidden]{display:none}</style><button id="toggle">בדיקת התקנה אופליין</button><section hidden><strong>Catalog POC 0.5.18</strong><p>גרסה ניסיונית – תאימות אופליין טרם אומתה.</p><label>שוק <select><option>US</option><option>IL</option></select></label> <button id="check">בדוק חבילות</button><details><summary>פרטי איתור וקישורים (מתקדם)</summary><pre></pre><div id="links"></div></details><div id="planPanel" hidden><hr><label>חבילה ראשית <select id="mainCandidate"></select></label><br><label>ארכיטקטורה <select id="arch"><option>x64</option><option>x86</option><option>arm64</option></select></label><br><label>גרסת Windows <input id="os" value="10.0.22621.0"></label> <button id="plan">בדוק תלויות</button> <button id="auto" hidden>בחירה אוטומטית</button><p><label><input type="checkbox" id="allowHttp"> אפשר הורדת תוכן HTTP מקורית ממיקרוסופט (ניסיוני; התעבורה אינה מוצפנת, אימות SHA-256 חובה)</label></p><button id="probe">בדיקת חיבור לשרת ההורדות</button><pre id="probeResult"></pre><pre id="planResult"></pre><button id="save" disabled>הורד EXE ניסיוני</button> <button id="cancel" disabled>ביטול</button><div id="progressPanel" hidden><progress id="downloadProgress" max="100" value="0"></progress><div id="progressText"></div></div><pre id="downloadStatus"></pre></div></section>';
-    const section=shadow.querySelector('section'),check=shadow.querySelector('#check'),out=shadow.querySelector('pre'),links=shadow.querySelector('#links');
+    shadow.innerHTML=`<style>
+      :host{font:14px "Segoe UI",Arial,sans-serif;direction:rtl}
+      *{box-sizing:border-box}
+      button,select,input{font:inherit;border-radius:8px;border:1px solid #b7c8db;padding:9px}
+      button{background:#1463ad;color:white;cursor:pointer;border-color:#1463ad;font-weight:600}
+      button:disabled{opacity:.48;cursor:default}
+      button.secondary{background:#f4f7fb;color:#214d77;border-color:#cbd9e8}
+      #toggle{box-shadow:0 3px 14px #17365333;padding:12px 18px}
+      section{width:min(440px,calc(100vw - 48px));max-height:78vh;overflow:auto;background:#fff;color:#172b42;border:1px solid #d0dfeb;padding:18px;border-radius:16px;box-shadow:0 12px 42px #17365338}
+      section[hidden],[hidden]{display:none!important}
+      header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+      h2{font-size:19px;margin:0}p{line-height:1.55;margin:8px 0}
+      small{color:#526980;font-size:12px}
+      #close{padding:4px 10px;font-size:18px;background:transparent;color:#526980;border:0}
+      .step{border-top:1px solid #e0e8ef;margin-top:14px;padding-top:14px}
+      .stepTitle{display:flex;align-items:center;gap:8px;margin:0 0 9px;font-weight:600}
+      .num{border-radius:50%;background:#e6f1ff;color:#12599c;width:25px;height:25px;display:inline-grid;place-items:center}
+      .wide{width:100%}
+      .actions{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+      .actions button{flex:1}
+      label.field{display:block;margin:9px 0}label.field select,label.field input{display:block;width:100%;margin-top:4px;background:#fff;color:#172b42;direction:ltr}
+      .warning{background:#fff8e8;border:1px solid #ebd3a4;border-radius:10px;padding:10px;color:#624713;font-size:12px}
+      .warning input{vertical-align:middle}
+      .summary{padding:12px;background:#f1f6fb;border:1px solid #dce6f0;border-radius:10px;line-height:1.6;overflow-wrap:anywhere}
+      .status{font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+      details{border-top:1px solid #e0e8ef;margin-top:12px;padding-top:10px}
+      summary{cursor:pointer;color:#285579;font-weight:600}
+      pre{direction:ltr;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;font:12px Consolas,monospace;max-height:180px;overflow:auto}
+      progress{width:100%;height:16px;accent-color:#1463ad}
+      #progressText{font-size:12px;direction:ltr;text-align:left;color:#526980}
+      a{color:#005ca8;overflow-wrap:anywhere}
+      button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid #1463ad;outline-offset:2px}
+    </style>
+    <button id="toggle">יצירת מתקין אופליין</button>
+    <section hidden dir="rtl">
+      <header><h2>מתקין אופליין</h2><button id="close" aria-label="סגור">×</button></header>
+      <small>Microsoft Store Offline · 0.5.19 · Windows x64</small>
+      <p>יצירת קובץ EXE אחד עם החבילות הנדרשות. התאימות והרישוי תלויים באפליקציה.</p>
+      <div class="step"><div class="stepTitle"><span class="num">1</span> איתור האפליקציה</div>
+        <button id="check" class="wide">אתר חבילות בחנות</button>
+        <p id="catalogStatus" class="status" role="status"></p>
+      </div>
+      <details><summary>הגדרות ופרטי איתור</summary>
+        <label class="field">שוק <select id="market"><option>US</option><option>IL</option></select></label>
+        <pre id="catalogRaw"></pre><div id="links"></div>
+      </details>
+      <div id="planPanel" hidden>
+        <div class="step"><div class="stepTitle"><span class="num">2</span> בחירת גרסה ותלויות</div>
+          <p class="warning"><label><input type="checkbox" id="allowHttp"> אפשר תוכן HTTP מקורי ממיקרוסופט בלבד, ללא הצפנת תעבורה. אימות SHA-256 חובה.</label></p>
+          <button id="auto" class="wide" hidden>בחר גרסה ותלויות אוטומטית</button>
+          <p id="planSummary" class="summary" role="status">בחר גרסה מתאימה כדי להמשיך.</p>
+          <details id="advanced"><summary>בחירה ידנית ואבחון מתקדם</summary>
+            <label class="field">חבילה ראשית <select id="mainCandidate"></select></label>
+            <label class="field">ארכיטקטורה <select id="arch"><option>x64</option><option>x86</option><option>arm64</option></select></label>
+            <label class="field">גרסת Windows <input id="os" value="10.0.22621.0"></label>
+            <div class="actions"><button id="plan" class="secondary">בדוק תלויות</button><button id="probe" class="secondary">בדיקת חיבור</button></div>
+            <pre id="probeResult"></pre><pre id="planResult"></pre>
+          </details>
+        </div>
+        <div class="step"><div class="stepTitle"><span class="num">3</span> שמירת המתקין</div>
+          <div class="actions"><button id="save" disabled>הורד קובץ EXE</button><button id="cancel" class="secondary" disabled>ביטול</button></div>
+          <div id="progressPanel" hidden><progress id="downloadProgress" max="100" value="0"></progress><div id="progressText"></div></div>
+          <p id="downloadStatus" class="status" role="status"></p>
+          <small>המתקין החיצוני אינו חתום. Windows מבצע את בדיקות החתימה והמדיניות של החבילות.</small>
+        </div>
+      </div>
+    </section>`;
+    const section=shadow.querySelector('section'),check=shadow.querySelector('#check'),out=shadow.querySelector('#catalogRaw'),links=shadow.querySelector('#links');
     shadow.querySelector('#toggle').onclick=()=>{section.hidden=!section.hidden;};
+    shadow.querySelector('#close').onclick=()=>{section.hidden=true;};
+    const catalogStatus=shadow.querySelector('#catalogStatus'),planSummary=shadow.querySelector('#planSummary'),advanced=shadow.querySelector('#advanced');
     const planPanel=shadow.querySelector('#planPanel'),planSelect=shadow.querySelector('#mainCandidate'),planButton=shadow.querySelector('#plan'),planResult=shadow.querySelector('#planResult');
     const save=shadow.querySelector('#save'),cancel=shadow.querySelector('#cancel'),downloadStatus=shadow.querySelector('#downloadStatus');
     const progressPanel=shadow.querySelector('#progressPanel'),progressBar=shadow.querySelector('#downloadProgress'),progressText=shadow.querySelector('#progressText');
     const auto=shadow.querySelector('#auto');let family=null;
     let candidates=[],ready=null,cancelled=false,busy=false;
-    const invalidate=()=>{ready=null;save.disabled=true;};
+    const invalidate=()=>{ready=null;save.disabled=true;planSummary.textContent='יש לבדוק את הגרסה והתלויות לפני יצירת EXE.';downloadStatus.textContent='';progressPanel.hidden=true;};
+    const showReady=()=>{planSummary.textContent='מוכן ליצירת מתקין · '+ready.length+' חבילות · '+(ready.reduce((a,x)=>a+x.size,0)/1048576).toFixed(1)+' MiB';};
+    const planNotice=msg=>{planSummary.textContent=msg;planResult.textContent=msg;};
     for(const el of [planSelect,shadow.querySelector('#arch'),shadow.querySelector('#os'),shadow.querySelector('#allowHttp')])el.addEventListener('change',invalidate);
-    shadow.querySelector('select').addEventListener('change',()=>{invalidate();candidates=[];family=null;planPanel.hidden=true;});
+    shadow.querySelector('#market').addEventListener('change',()=>{invalidate();candidates=[];family=null;planPanel.hidden=true;catalogStatus.textContent='השוק השתנה. יש לאתר חבילות מחדש.';});
     function refreshChoices(){
       planSelect.replaceChildren();
       for(const index of mainChoices(candidates,family,shadow.querySelector('#arch').value)){
@@ -878,7 +948,8 @@
       planPanel.hidden=!candidates.length;
       planButton.disabled=busy||!planSelect.options.length;
       auto.hidden=!family||!planSelect.options.length;
-      if(family&&!planSelect.options.length&&candidates.length)planResult.textContent='לא נמצאה חבילה ראשית מתאימה לארכיטקטורה שנבחרה.';
+      if(family&&!planSelect.options.length&&candidates.length)planNotice('לא נמצאה חבילה ראשית מתאימה לארכיטקטורה שנבחרה.');
+      if(!family)advanced.open=true;
     }
     shadow.querySelector('#arch').addEventListener('change',refreshChoices);
     const probeButton=shadow.querySelector('#probe'),probeResult=shadow.querySelector('#probeResult');
@@ -922,43 +993,43 @@
       finally{controls.forEach((el,i)=>el.disabled=previous[i]);busy=false;cancel.disabled=true;check.disabled=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;save.disabled=ready!==selected;}
     };
     planButton.onclick=async()=>{
-      if(busy)return;busy=true;auto.disabled=true;invalidate();planButton.disabled=true;check.disabled=true;planResult.textContent='Reading package manifests…';
+      if(busy)return;busy=true;auto.disabled=true;invalidate();planButton.disabled=true;check.disabled=true;planNotice('קורא את נתוני החבילות…');
       try{
         const selection={index:Number(planSelect.value),arch:shadow.querySelector('#arch').value,os:shadow.querySelector('#os').value,http:shadow.querySelector('#allowHttp').checked};
         need(planSelect.options.length>0,'No compatible main package');
-        const plan=await planCandidates(candidates,selection.index,selection.arch,selection.os,msg=>{planResult.textContent=msg;},selection.http);
+        const plan=await planCandidates(candidates,selection.index,selection.arch,selection.os,planNotice,selection.http);
         if(family)need(matchesFamily(plan.main.file.identifier,family)&&plan.main.manifest.name.toLowerCase()===family.split('_')[0].toLowerCase(),'Main package identity mismatch');
         need(host.isConnected&&productId(location.href)===id&&selection.index===Number(planSelect.value)&&selection.arch===shadow.querySelector('#arch').value&&selection.os===shadow.querySelector('#os').value&&selection.http===shadow.querySelector('#allowHttp').checked,'Selection changed during inspection; repeat the check');
         planResult.textContent=JSON.stringify(plan,null,2);
-        try{need(shadow.querySelector('#arch').value==='x64','Native stub supports x64 only');need(!plan.warnings.length,'Uninspected candidates; review before packaging');nativeStub();ready=packagePlan(plan);save.disabled=false;downloadStatus.textContent='Ready to save experimental EXE; Windows licensing/compatibility not verified.';}catch(e){downloadStatus.textContent='EXE unavailable: '+e.message;}
-      }catch(e){planResult.textContent='Cannot establish dependency plan: '+e.message;}
+        try{need(shadow.querySelector('#arch').value==='x64','Native stub supports x64 only');need(!plan.warnings.length,'Uninspected candidates; review before packaging');nativeStub();ready=packagePlan(plan);save.disabled=false;showReady();downloadStatus.textContent='Ready to save experimental EXE; Windows licensing/compatibility not verified.';}catch(e){downloadStatus.textContent='EXE unavailable: '+e.message;}
+      }catch(e){planNotice('בדיקת התלויות נכשלה: '+e.message);advanced.open=true;}
       finally{busy=false;planButton.disabled=false;auto.disabled=false;check.disabled=false;}
     };
     auto.onclick=async()=>{
       if(busy||!family)return;busy=true;invalidate();
       auto.disabled=true;planButton.disabled=true;check.disabled=true;
-      const arch=shadow.querySelector('#arch'),os=shadow.querySelector('#os'),http=shadow.querySelector('#allowHttp'),market=shadow.querySelector('select');
+      const arch=shadow.querySelector('#arch'),os=shadow.querySelector('#os'),http=shadow.querySelector('#allowHttp'),market=shadow.querySelector('#market');
       const target={arch:arch.value,os:os.value,http:http.checked,main:planSelect.value,market:market.value};
       try{
         need(target.arch==='x64','Native stub supports x64 only');
         nativeStub();
-        const result=await autoPlan(candidates,family,target.arch,target.os,msg=>{planResult.textContent=msg;},target.http);
+        const result=await autoPlan(candidates,family,target.arch,target.os,planNotice,target.http);
         need(host.isConnected&&productId(location.href)===id&&arch.value===target.arch&&os.value===target.os&&http.checked===target.http&&planSelect.value===target.main&&market.value===target.market,'Selection changed; repeat the check');
         planSelect.value=String(result.candidate.index);
-        ready=result.items;save.disabled=false;
+        ready=result.items;save.disabled=false;showReady();
         planResult.textContent=JSON.stringify({version:result.candidate.version,packages:ready.map(x=>({identity:x.identity,size:x.size})),totalBytes:ready.reduce((a,x)=>a+x.size,0),offlineStatus:'unverified'},null,2);
         downloadStatus.textContent='Ready to save experimental EXE; offline installation not yet proven.';
-      }catch(e){planResult.textContent='Automatic selection failed: '+e.message;}
+      }catch(e){planNotice('בחירה אוטומטית נכשלה: '+e.message);advanced.open=true;}
       finally{busy=false;auto.disabled=false;planButton.disabled=false;check.disabled=false;}
     };
     check.onclick=async()=>{
-      if(busy)return;busy=true;invalidate();check.disabled=true;out.textContent='Checking Microsoft endpoints…';links.replaceChildren();planPanel.hidden=true;planSelect.replaceChildren();planResult.textContent='';candidates=[];family=null;
+      if(busy)return;busy=true;invalidate();check.disabled=true;catalogStatus.textContent='מאתר חבילות במיקרוסופט…';out.textContent='Checking Microsoft endpoints…';links.replaceChildren();planPanel.hidden=true;planSelect.replaceChildren();planResult.textContent='';candidates=[];family=null;
       try{
-        const urls=endpoints(id,shadow.querySelector('select').value);
-        const market=shadow.querySelector('select').value;
+        const urls=endpoints(id,shadow.querySelector('#market').value);
+        const market=shadow.querySelector('#market').value;
         const catalog=discoverCatalog(id,market);
         const r=await Promise.allSettled([catalog,getJSON(urls.manifest).then(parseManifest),catalog.then(c=>resolveFE3(c.categories,market))]);
-        if(!host.isConnected||current!==id||shadow.querySelector('select').value!==market)return;
+        if(!host.isConnected||current!==id||shadow.querySelector('#market').value!==market)return;
         const value=x=>x.status==='fulfilled'?x.value:{error:String(x.reason)};
         out.textContent=JSON.stringify({productId:id,offlineStatus:'unverified',catalog:value(r[0]),installers:value(r[1]),fe3:value(r[2])},null,2);
         if(r[1].status==='fulfilled')for(const item of r[1].value){
@@ -970,13 +1041,15 @@
         if(r[2].status==='fulfilled'){
           candidates=r[2].value.files.filter(f=>f.kind==='msix'&&f.url);
           refreshChoices();
-          if(!family)planResult.textContent='לא זוהתה משפחת חבילות חד-משמעית ('+binding.source+'). יש לבחור חבילה ראשית ידנית.';
+          catalogStatus.textContent=candidates.length?'נמצאו '+candidates.length+' חבילות מועמדות.':'לא נמצאו חבילות מתאימות ליצירת מתקין.';
+          if(!family)planNotice('לא זוהתה משפחת חבילות חד-משמעית ('+binding.source+'). יש לבחור ידנית.');
         }
+        if(r[2].status!=='fulfilled')catalogStatus.textContent='איתור חבילות נכשל. אפשר לעיין בפרטי האיתור.';
         if(r[2].status==='fulfilled')for(const f of r[2].value.files){
           if(!f.url)continue;
           const a=document.createElement('a');a.href=f.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=(f.identifier||f.name)+' – candidate, not verified for offline install';links.append(a,document.createElement('br'));
         }
-      }catch(e){out.textContent=String(e);}finally{busy=false;check.disabled=false;planButton.disabled=!planSelect.options.length;}
+      }catch(e){out.textContent=String(e);catalogStatus.textContent='איתור החבילות נכשל: '+e.message;}finally{busy=false;check.disabled=false;planButton.disabled=!planSelect.options.length;}
     };
     document.documentElement.append(host);
   }
