@@ -1,6 +1,6 @@
 # Microsoft Store Offline
 
-**0.5.16 development — single-file browser-generated installer; first real offline installation confirmed on 0.5.15.**
+**0.5.17 development — single-file browser-generated installer; first real offline installation confirmed on 0.5.15.**
 
 Goal: one Tampermonkey script producing a single offline installer for compatible Windows Store apps, without a private server or helper program.
 
@@ -48,7 +48,7 @@ Live run 48414630774 reached FE3 over verified TLS on Windows, but GetCookie ret
 Windows live run 48421778606 verified the complete SHA-256 of Media Player (12,417,253 bytes) and Calculator (16,316,867 bytes); Paint manifest passed but full hash was skipped by the 32 MiB diagnostic limit. Linux still fails FE3 certificate validation. New real-overlay job ranks x64 Calculator candidates, resolves dependencies, writes a temporary actual EXE through the browser writer, and invokes native --embedded-check. It publishes only a diagnostic report, not Microsoft package binaries. No deployment. The new job is a test under development, not an established success.
 
 ## Offline acceptance and automatic selection
-Real Calculator overlay preflight passed in run 48422634628, with six packages and 40,123,427 output bytes. Automatic selection now shares the live integration planner for the three established product bindings. Other products still require manual selection. See docs/OFFLINE_TEST.md for the isolated desktop VM acceptance harness. The first user-reported offline installation is described in Current status; offline launch and clean-machine acceptance remain open.
+Real Calculator overlay preflight passed in run 48422634628, with six packages and 40,123,427 output bytes. Automatic selection now shares the live integration planner for the three established product bindings. 0.5.17 adds catalog-derived full package family matching (name and publisher ID) for additional products when a single valid family is returned in category-scoped fulfillment data. Multiple families or conflicts disable automatic selection; unknown products without a usable binding remain manual. The three tested Microsoft products retain a pinned fallback. New catalog extraction is fixture-tested, not yet confirmed across live products. See docs/OFFLINE_TEST.md for the isolated desktop VM acceptance harness. The first user-reported offline installation is described in Current status; offline launch and clean-machine acceptance remain open.
 
 ## Browser compatibility fix
 A real Tampermonkey screenshot reported Range body length mismatch and default selection of a UI.Xaml dependency. Range verification now accepts genuine cross-realm ArrayBuffers via the intrinsic byteLength getter, retains exact size checks and reports expected/received bytes separately from type errors. Known products only show ranked main-package candidates in the main selector; framework candidates remain in the dependency pool. Raw diagnostics are collapsed. The cross-realm explanation is a hypothesis pending a repeat test in Tampermonkey; no range validation was weakened.
