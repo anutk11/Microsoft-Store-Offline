@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         Microsoft Store Offline
+// @name         StorePack Offline
 // @namespace    ms-store-offline
-// @version      0.5.43
-// @description  Experimental offline installer builder; offline compatibility not guaranteed.
+// @version      0.5.44
+// @description  Independent installer builder for compatible Microsoft Store packages. Windows enforces trust and licensing.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
 // @grant        GM_xmlhttpRequest
@@ -29,11 +29,16 @@
       return p.includes('detail') && validId(id) ? id.toUpperCase() : null;
     } catch { return null; }
   }
+  const marketLocales=Object.freeze({US:'en-US',IL:'he-IL',GB:'en-GB',CA:'en-CA',AU:'en-AU',DE:'de-DE',FR:'fr-FR'});
+  function marketLanguages(market){
+    need(Object.hasOwn(marketLocales,market),'Unsupported market');
+    return [...new Set([marketLocales[market],'en-US','en'])];
+  }
   function endpoints(id, market = 'US') {
-    if (!validId(id) || !/^[A-Z]{2}$/.test(market)) throw Error('Invalid product or market');
+    if (!validId(id) || !Object.hasOwn(marketLocales,market)) throw Error('Invalid product or market');
     return {
-      catalog: 'https://displaycatalog.mp.microsoft.com/v7.0/products/'+id+'?fieldsTemplate=Details&market='+market+'&languages='+encodeURIComponent(market==='IL'?'he-IL,en-US,neutral':'en-US,neutral')+'&catalogIds=4',
-      edgeCatalog: 'https://storeedgefd.dsx.mp.microsoft.com/v9.0/products/'+id+'?market='+market+'&locale='+encodeURIComponent(market==='IL'?'he-il':'en-us')+'&deviceFamily=Windows.Desktop',
+      catalog: 'https://displaycatalog.mp.microsoft.com/v7.0/products/'+id+'?fieldsTemplate=Details&market='+market+'&languages='+encodeURIComponent([...marketLanguages(market).filter(x=>x!=='en'),'neutral'].join(','))+'&catalogIds=4',
+      edgeCatalog: 'https://storeedgefd.dsx.mp.microsoft.com/v9.0/products/'+id+'?market='+market+'&locale='+encodeURIComponent(marketLocales[market].toLowerCase())+'&deviceFamily=Windows.Desktop',
       manifest: 'https://storeedgefd.dsx.mp.microsoft.com/v9.0/packageManifests/'+id+'?Market='+market
     };
   }
@@ -212,11 +217,11 @@
   }
   let manualTargetArch=null;
   function targetProfile(market,arch='x64',os='10.0.22621.1'){
-    need(/^(US|IL)$/.test(market),'Unsupported market');
+    need(Object.hasOwn(marketLocales,market),'Unsupported market');
     need(['x64','x86','arm64'].includes(arch),'Invalid target architecture');
     version(os);
-    const language=market==='IL'?'he-IL':'en-US';
-    return {market,arch,os,language,languages:market==='IL'?['he-IL','en-US','en']:['en-US','en']};
+    const language=marketLocales[market];
+    return {market,arch,os,language,languages:marketLanguages(market)};
   }
   function deviceAttributes(market,arch='x64',os='10.0.22621.1'){
     const profile=targetProfile(market,arch,os);
@@ -1403,8 +1408,13 @@
     }finally{if(!done)await reader.cancel().catch(()=>{});reader.releaseLock();}
   }
 
+  function officialCompatibility(item,arch){
+    const a=String(item.architecture||'').toLowerCase();
+    const normalized=({amd64:'x64',x64:'x64',x86:'x86',arm64:'arm64',aarch64:'arm64',neutral:'neutral'})[a];
+    return !normalized?'unknown':normalized===arch||normalized==='neutral'?'match':'different';
+  }
   function classifyOffers(installers,files,family,arch){
-    const official=installers.filter(x=>x.kind==='win32'&&safeHttps(x.url));
+    const official=installers.filter(x=>x.kind==='win32'&&safeHttps(x.url)).map(x=>({...x,compatibility:officialCompatibility(x,arch)})).sort((a,b)=>({match:0,unknown:1,different:2})[a.compatibility]-({match:0,unknown:1,different:2})[b.compatibility]);
     const main=files.filter(x=>x.kind==='msix'&&x.url);
     // A dependency alone must not turn an encrypted product into a supported one.
     const compatible=mainChoices(main,family,arch);
@@ -1414,7 +1424,7 @@
   }
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,safeDisplayName,catalogTitle,namedPlan,installerFileName,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,officialCompatibility,marketLanguages,safeDisplayName,catalogTitle,namedPlan,installerFileName,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     let host=document.getElementById(ID);
@@ -1460,7 +1470,7 @@
     <button id="toggle">יצירת מתקין אופליין</button>
     <section hidden dir="rtl">
       <header><h2>מתקין אופליין</h2><button id="close" aria-label="סגור">×</button></header>
-      <small>Microsoft Store Offline · 0.5.43 · Windows</small>
+      <small>StorePack Offline · 0.5.44 · Windows</small>
       <p>יצירת קובץ EXE אחד עם החבילות הנדרשות. התאימות והרישוי תלויים באפליקציה.</p>
       <div class="step"><div class="stepTitle"><span class="num">1</span> איתור האפליקציה</div>
         <p id="targetSummary" class="status" role="status">מזהה את סוג מחשב היעד…</p>
@@ -1470,7 +1480,7 @@
         <p id="encryptedNotice" class="warning" hidden></p>
       </div>
       <details><summary>הגדרות ופרטי איתור</summary>
-        <label class="field">שוק <select id="market"><option>US</option><option>IL</option></select></label>
+        <label class="field">שוק <select id="market"><option value="US">ארצות הברית (US)</option><option value="IL">ישראל (IL)</option><option value="GB">בריטניה (GB)</option><option value="CA">קנדה (CA)</option><option value="AU">אוסטרליה (AU)</option><option value="DE">גרמניה (DE)</option><option value="FR">צרפת (FR)</option></select></label>
         <label class="field">ארכיטקטורת מחשב היעד (ניתן לשנות למחשב אחר) <select id="arch"><option>x64</option><option>x86</option><option>arm64</option></select></label>
         <label class="field">גרסת Windows <input id="os" value="10.0.22621.0"></label>
         <pre id="catalogRaw"></pre><div id="links"></div>
@@ -1652,7 +1662,15 @@
         for(const item of offers.official){
           const a=document.createElement('a');a.href=item.url;a.target='_blank';a.rel='noopener noreferrer';
           a.textContent='מתקין '+item.type+' · '+(item.architecture||'לא ידוע')+' · '+(item.version||'גרסה לא ידועה');
-          officialLinks.append(a,document.createElement('br'));
+          const row=document.createElement('div');row.append(a);
+          const status=document.createElement('small');status.textContent=' · '+({match:'תואם לארכיטקטורת היעד',unknown:'תאימות לא ידועה',different:'ארכיטקטורה אחרת'})[item.compatibility];row.append(status);
+          if(/^[a-f0-9]{64}$/.test(item.sha256||'')){
+            const copy=document.createElement('button');copy.className='secondary';copy.textContent='העתק SHA-256';
+            const hash=document.createElement('small');hash.dir='ltr';hash.textContent=item.sha256;hash.hidden=true;
+            copy.onclick=async()=>{try{await document.defaultView.navigator.clipboard.writeText(item.sha256);copy.textContent='הועתק';}catch{hash.hidden=false;copy.textContent='SHA-256 (להעתקה ידנית)';}};
+            row.append(document.createElement('br'),copy,hash);
+          }else{const hash=document.createElement('small');hash.textContent=' · אין SHA-256 בקטלוג';row.append(hash);}
+          officialLinks.append(row);
         }
         if(offers.encrypted){
           encryptedNotice.hidden=false;
