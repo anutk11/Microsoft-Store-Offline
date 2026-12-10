@@ -5,7 +5,7 @@ Windows 10/11 x64, Visual Studio 2022 MSVC and Windows SDK. Build:
 cmake -S installer -B build -A x64
 cmake --build build --config Release
 ```
-The resulting console executable has an asInvoker manifest and static MSVC runtime. It uses Windows Appx Packaging APIs to read identities for packages/bundles, BCrypt for SHA-256, and the OS PackageManager.AddPackageAsync for current-user deployment. No PowerShell child process or policy changes.
+The resulting Windows GUI-subsystem executable has an asInvoker manifest and static MSVC runtime. It uses Windows Appx Packaging APIs to read identities for packages/bundles, BCrypt for SHA-256, and the OS PackageManager.AddPackageAsync for current-user deployment. No PowerShell child process or policy changes.
 
 ```powershell
 .\build\Release\StoreOfflineInstaller.exe --inspect C:\Packages\app.msixbundle
@@ -22,4 +22,17 @@ References:
 
 `--archive-check <path>` verifies the restricted ZIP/ZIP64 format documented in docs/ARCHIVE.md. This does not authenticate packages, extract them or deploy them.
 
-`--embedded-check <archive or EXE path>` validates metadata, stages and checks packages, then cleans up without deploying. Running a stub with its own valid overlay and no arguments stages and checks the packages, displays their identities and requires explicit consent before deployment: graphical Yes/No for interactive Explorer launches, or typing INSTALL in a terminal. The GUI shows Windows-reported progress and a result dialog; console diagnostics remain available. `--gui` explicitly requests the GUI in an interactive console. A plain stub without an overlay displays help. Outer metadata is not authenticated; Windows trust checks occur only on deployment. Staging cleanup is best effort on normal exit/errors, not guaranteed after crash/power loss. Same-user hostile processes are out of scope for this POC.
+`--embedded-check <archive or EXE path>` validates metadata, stages and checks packages, then cleans up without deploying. Running a stub with its own valid overlay and no arguments stages and checks the packages, displays their identities and requires explicit consent before deployment: graphical Yes/No for interactive Explorer launches, or typing INSTALL in a terminal. The GUI shows Windows-reported progress and a result dialog; console diagnostics remain available. `--gui` explicitly requests graphical consent; `--cli` explicitly requests terminal consent. An Explorer launch without a parent console or redirected standard handles uses graphical consent. The GUI subsystem does not automatically create a console. CLI mode attempts AttachConsole(ATTACH_PARENT_PROCESS) and preserves inherited pipe/file handles. PowerShell or cmd may return immediately for GUI executables when invoked interactively; capture output with a pipe or use Start-Process -Wait -PassThru (or subprocess.run) when waiting for an exit code. A plain stub without an overlay displays help or an informational dialog. Outer metadata is not authenticated; Windows trust checks occur only on deployment. Staging cleanup is best effort on normal exit/errors, not guaranteed after crash/power loss. Same-user hostile processes are out of scope for this POC.
+
+## GUI-subsystem CLI examples (0.5.34)
+
+```powershell
+$output = & .\StoreOfflineInstaller.exe --self-test 2>&1
+$code = $LASTEXITCODE
+$output
+$code
+# Explicit terminal consent for an embedded installer; use an interactive terminal.
+& .\GeneratedInstaller.exe --cli | Out-Host
+```
+
+CLI mode never displays modal dialogs. Graphical mode still requires explicit confirmation. No silent installation mode has been added. Native smoke, redirected-file and pipe tests are required; Explorer launch and actual deployment UI require manual Windows validation.
