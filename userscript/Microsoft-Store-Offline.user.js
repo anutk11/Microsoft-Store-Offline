@@ -628,7 +628,8 @@
     const separate=files.filter(f=>{
       if(f.kind!=='msix'||!validFullName(f.identifier))return false;
       const [n,ver,a,res,p]=f.identifier.split('_');
-      return n.toLowerCase()===name.toLowerCase()&&p.toLowerCase()===pub.toLowerCase()&&compareVersion(ver,v)===0&&a==='neutral'&&res&&res!=='~';
+      if(n.toLowerCase()!==name.toLowerCase()||p.toLowerCase()!==pub.toLowerCase()||a!=='neutral'||!res||res==='~')return false;
+      try{return compareVersion(ver,v)===0;}catch{return false;}
     }).map(f=>({identity:f.identifier,available:!!payloadUrl(f,false)&&/^[a-f0-9]{64}$/.test(f.sha256||'')}));
     return {embedded,missing,separate,application:m.resources||{languages:[],scales:[],dx:[]}};
   }
@@ -1597,7 +1598,7 @@
         const result=await autoPlan(candidates,family,target.arch,target.os,planNotice,target.http);
         need(revision===attempt&&host.isConnected&&productId(location.href)===id&&arch.value===target.arch&&os.value===target.os&&http.checked===target.http&&planSelect.value===target.main&&market.value===target.market,'Selection changed; repeat the check');
         planSelect.value=String(result.candidate.index);
-        ready=result.items;save.disabled=false;showReady();
+        ready=result.items;save.disabled=false;showReady(result.plan);
         planResult.textContent=JSON.stringify({version:result.candidate.version,packages:ready.map(x=>({identity:x.identity,size:x.size})),totalBytes:ready.reduce((a,x)=>a+x.size,0),offlineStatus:'unverified'},null,2);
         downloadStatus.textContent='Ready to save experimental EXE; offline installation not yet proven.';
       }catch(e){planNotice('בחירה אוטומטית נכשלה: '+e.message);advanced.open=true;}
