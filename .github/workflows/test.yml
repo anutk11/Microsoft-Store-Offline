@@ -27,3 +27,8 @@ jobs:
           google-chrome --headless --no-sandbox --disable-gpu --virtual-time-budget=10000 --dump-dom "file://$PWD/tests/range_browser.html" > /tmp/range-browser.html
           cat /tmp/range-browser.html
           grep -q '<body>RANGE_BROWSER_PASS</body>' /tmp/range-browser.html
+      - name: Guided installer panel browser regression
+        run: |
+          google-chrome --headless --no-sandbox --disable-gpu --dump-dom "file://$PWD/tests/panel_browser.html" > /tmp/panel-browser.html
+          cat /tmp/panel-browser.html
+          grep -q '<body>PANEL_BROWSER_PASS</body>' /tmp/panel-browser.html
