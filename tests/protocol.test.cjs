@@ -237,3 +237,48 @@ test('idle watchdog aborts stream and cancels reader',async()=>{
  await assert.rejects(session.read(),/Stream idle timeout/);
  assert.equal(aborted,1);assert.equal(cancelled,1);
 });
+
+test('generic network failures retry with bounds but explicit policy or TLS failures do not',()=>{
+ for(const prefix of ['Range','Stream']){
+  for(const detail of ['','; status 0','; status 0; fetch failed','; ERR_INTERNET_DISCONNECTED']){
+   assert.equal(f.transientNetworkDetail(prefix+' network error (https://example'+detail+')',prefix),true);
+  }
+  for(const detail of ['; status 0; TLS error','; status 0; permission denied','; ERR_CERT_COMMON_NAME_INVALID','; ERR_BLOCKED_BY_CLIENT','; status 403','; redirect']){
+   assert.equal(f.transientNetworkDetail(prefix+' network error (https://example'+detail+')',prefix),false);
+  }
+ }
+});
+test('FE3 session cookie must retain at least one minute of validity',()=>{
+ const now=1000000;
+ assert.equal(f.usableCookie({data:'x',expires:new Date(now+61000).toISOString()},now),true);
+ assert.equal(f.usableCookie({data:'x',expires:new Date(now+59000).toISOString()},now),false);
+ assert.equal(f.usableCookie({data:'',expires:new Date(now+61000).toISOString()},now),false);
+});
+test('cancellation rejects a pending stream read without waiting for idle watchdog',async()=>{
+ const {item}=renewalFixture(),target={...item,size:3};let aborted=0,readerCancelled=0,stop=false;
+ const request=o=>{o.onloadstart({status:206,finalUrl:target.url,responseHeaders:'Content-Range: bytes 0-2/3',response:{getReader:()=>({read:()=>new Promise(()=>{}),cancel:()=>{readerCancelled++;return Promise.resolve();}})}});return {abort(){aborted++;}};};
+ const session=await f.openRangeStream(target,0,()=>stop,request,30000);
+ const pending=session.read();stop=true;
+ await assert.rejects(pending,/Download cancelled/);
+ assert.equal(aborted,1);assert.equal(readerCancelled,1);
+});
+test('renewal cannot loop on a permanent 403 at the same offset',async()=>{
+ const {item,row}=renewalFixture();let calls=0;
+ const gen=f.downloadChunks(item,()=>{},()=>false,{makeSource:()=>({async read(){throw Error('Server did not honor HTTP Range (status 403)');}}),renew:async old=>{calls++;return f.renewedPayload(old,[row]);},wait:async()=>{}});
+ await assert.rejects(gen.next(),/limit reached/);assert.equal(calls,2);
+});
+test('interrupted stream produces byte-identical ZIP64 archive, with hash and CRC verified',async()=>{
+ const {item}=renewalFixture(),size=1024*1024+7,bytes=new Uint8Array(size);
+ bytes.fill(1,0,1024*1024);bytes.fill(2,1024*1024);
+ const target={...item,size,sha256:new f.Sha256().update(bytes).finish(),ranges:[]};
+ const offsets=[];
+ const options={stream:true,wait:async()=>{},openStream:async(_,start)=>{
+  offsets.push(start);let calls=0;
+  return {async read(){calls++;if(start===0){if(calls===1)return {done:false,value:bytes.slice(0,1024*1024+2)};throw Error('Stream interrupted');}
+  return calls===1?{done:false,value:bytes.slice(start)}:{done:true};},close(){}};
+ }};
+ const build=async source=>{const out=[];await f.buildArchive({write:async b=>out.push(Buffer.from(b))},new Uint8Array([77,90]),[target],source);return Buffer.concat(out);};
+ const expected=await build(async function*(){yield bytes;});
+ const actual=await build((item,notify,cancelled)=>f.downloadChunks(item,notify,cancelled,options));
+ assert.deepEqual(actual,expected);assert.deepEqual(offsets,[0,1024*1024]);
+});
