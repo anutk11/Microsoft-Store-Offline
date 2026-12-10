@@ -134,3 +134,19 @@ test('bounded retry only for transient failures, never integrity or permission f
  count=0;await assert.rejects(f.readWithRetry(async()=>{count++;throw Error('Range timeout');},()=>false,async()=>{}),/Range timeout/);assert.equal(count,4);
  let cancelled=false;await assert.rejects(f.readWithRetry(async()=>{throw Error('Range timeout');},()=>cancelled,async()=>{cancelled=true;}),/Download cancelled/);
 });
+
+test('Win32 offers are visible separately and never treated as MSIX payloads',()=>{
+ const installer={kind:'win32',type:'exe',url:'https://vendor.example/setup.exe'};
+ const offers=f.classifyOffers([installer,{...installer,url:'http://vendor.example/setup.exe'},{...installer,kind:'msix'}],[],null,'x64');
+ assert.deepEqual(offers.official,[installer]);assert.equal(offers.compatible,0);assert.equal(offers.encryptedOnly,false);
+});
+test('encrypted main product cannot be mistaken for a downloadable framework',()=>{
+ const family='example.app_8wekyb3d8bbwe',base={name:'app.msix',kind:'msix',url:'https://tlu.dl.delivery.mp.microsoft.com/a',sha256:'a'.repeat(64)};
+ const encrypted={kind:'encrypted',name:'app.emsixbundle',identifier:'Example.App_1.0.0.0_neutral_~_8wekyb3d8bbwe',url:null};
+ const dep={...base,identifier:'Example.Framework_1.0.0.0_x64__8wekyb3d8bbwe'};
+ const offers=f.classifyOffers([],[encrypted,dep],family,'x64');
+ assert.equal(offers.encryptedOnly,true);assert.equal(offers.compatible,0);
+ const clear={...base,identifier:'Example.App_1.0.0.0_x64__8wekyb3d8bbwe'};
+ assert.equal(f.classifyOffers([],[encrypted,dep,clear],family,'x64').encryptedOnly,false);
+ assert.equal(f.classifyOffers([],[encrypted,dep],null,'x64').encryptedOnly,false);
+});
