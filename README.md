@@ -1,14 +1,18 @@
-# Microsoft Store Offline
+# StorePack Offline
 
-**0.5.41 RC1 — release candidate, not a stable release.**
+**0.5.44 RC1 — release candidate, not a stable release.**
 
-A single Tampermonkey userscript creates a standalone offline EXE for compatible Microsoft Store packages. It does not need a private server or a separately installed helper. Windows still enforces package trust, licensing and deployment policy.
+An independent project, not affiliated with or endorsed by Microsoft. A single Tampermonkey userscript creates a standalone offline EXE for compatible Microsoft Store packages. It does not need a private server or a separately installed helper. Windows still enforces package trust, licensing and deployment policy.
 
 ## Download and use
 
 Open the [Native installer workflow](https://github.com/anutk11/Microsoft-Store-Offline/actions/workflows/installer.yml), choose a successful run, and download the `release-candidate` artifact. It contains one universal ZIP supporting x64, x86 and ARM64. The browser estimates the current Windows architecture locally, shows the selected target, and permits manual override for another computer. Verify SHA-256 against the accompanying checksums, extract and import the included userscript into Tampermonkey on Chrome or Edge. The raw source userscript does not include native engines. See [START-HERE](docs/START-HERE.md) for instructions in English and Hebrew.
 
 The candidate ZIP contains the standalone script, quickstart, build-info.json and SHA256SUMS.txt. The external checksum covers the universal ZIP. Internal x64 artifacts remain for CI, not end-user distribution. Build metadata identifies the exact source commit, run and native engine hashes. These are CI artifacts, not signed releases or independent publisher authentication.
+
+## Upgrading from Microsoft Store Offline
+
+The visible userscript name has changed to StorePack Offline. Disable the previous script in Tampermonkey before importing the new one, to avoid duplicate panels. The repository and script filename remain unchanged.
 
 ## Supported behavior
 
@@ -17,7 +21,7 @@ The candidate ZIP contains the standalone script, quickstart, build-info.json an
 - Framework dependency planning with version, architecture and publisher constraints; unresolved metadata warnings block export. Optional, separately delivered resources and host runtime dependencies are not generally resolved.
 - ZIP64 single-file export with CRC-32, SHA-256, inspected-range replay, bounded retry, URL renewal and cancellation. Optional streaming needs field validation.
 - Native Windows GUI/CLI, Hebrew and English, explicit consent, bounded staging and package role/identity validation. No administrative elevation, policy changes or license bypass. The outer EXE is unsigned.
-- Original Win32 installer links are separate; encrypted packages are unsupported.
+- Original Win32 installer links are separate, sorted by target architecture and show catalog SHA-256 when provided; hashes are not locally verified. Seven market profiles are available (US, IL, GB, CA, AU, DE, FR). Encrypted packages are unsupported.
 
 ## Verification status
 
