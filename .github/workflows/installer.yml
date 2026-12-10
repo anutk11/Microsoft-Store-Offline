@@ -126,6 +126,23 @@ jobs:
         run: |
           python tools/package_candidate.py --source userscript/Microsoft-Store-Offline.user.js --multi dist/Microsoft-Store-Offline.user.js --guide docs/START-HERE.md --commit "$env:GITHUB_SHA" --run-id "$env:GITHUB_RUN_ID" --out candidate
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build standalone Chrome and Edge MV3 extension
+        shell: pwsh
+        run: |
+          python tools/build_extension.py --script dist/Microsoft-Store-Offline.user.js --out extension-dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem extension-dist/StorePack-Offline/*.js | ForEach-Object {
+            node --check $_.FullName
+            if ($LASTEXITCODE -ne 0) { throw "Invalid JavaScript: $_" }
+          }
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: storepack-offline-mv3
+          path: |
+            extension-dist/*.zip
+            extension-dist/SHA256SUMS.txt
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main'
         with:
