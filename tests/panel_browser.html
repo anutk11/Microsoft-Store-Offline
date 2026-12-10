@@ -1,0 +1,20 @@
+<!doctype html><meta charset="utf-8"><title>Installer panel regression</title><body>WAITING<script>window.module={exports:{}};</script><script src="../userscript/Microsoft-Store-Offline.user.js"></script><script>
+try{
+ const f=module.exports,assert=(v,m)=>{if(!v)throw Error(m)};
+ f.refresh('https://apps.microsoft.com/detail/9WZDNCRFHVN5');
+ const host=document.getElementById('ms-offline-poc'),root=host.shadowRoot,q=id=>root.querySelector('#'+id);
+ assert(root.querySelector('section').hidden,'panel initially closed');
+ q('toggle').click();assert(!root.querySelector('section').hidden,'open panel');
+ assert(root.querySelectorAll('.step').length===3,'three-step flow');
+ assert(q('planPanel').hidden&&q('save').disabled&&q('cancel').disabled,'no unverified export');
+ assert(!q('allowHttp').checked,'HTTP requires explicit consent');
+ assert(!q('advanced').open,'advanced settings collapsed');
+ q('market').value='IL';q('market').dispatchEvent(new Event('change'));
+ assert(q('catalogStatus').textContent.length>0&&q('save').disabled,'market change invalidates plan');
+ q('close').click();assert(root.querySelector('section').hidden,'close panel');
+ f.refresh('https://apps.microsoft.com/detail/9PCFS5B6T72H');
+ assert(document.getElementById('ms-offline-poc')!==host,'SPA product change remounts panel');
+ f.refresh('https://apps.microsoft.com/home');assert(!document.getElementById('ms-offline-poc'),'nonproduct page removes panel');
+ document.body.textContent='PANEL_BROWSER_PASS';
+}catch(e){document.body.textContent='PANEL_BROWSER_FAIL '+e.message}
+</script>
