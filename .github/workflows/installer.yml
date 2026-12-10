@@ -16,6 +16,9 @@ jobs:
       - name: Verify icon, version and DPI resources
         shell: pwsh
         run: ./installer/tests/resources.ps1 -Exe ./build/Release/StoreOfflineInstaller.exe
+      - name: GUI subsystem CLI redirection tests
+        shell: pwsh
+        run: python installer/tests/cli_stdio.py ./build/Release/StoreOfflineInstaller.exe
       - name: Native smoke tests (no deployment)
         shell: pwsh
         run: ./installer/tests/smoke.ps1 -Exe ./build/Release/StoreOfflineInstaller.exe
@@ -46,8 +49,11 @@ jobs:
         run: |
           node tests/write_overlay.cjs build/Release/StoreOfflineInstaller.exe build/test-overlay.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./build/Release/StoreOfflineInstaller.exe --archive-check (Resolve-Path build/test-overlay.exe)
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $output = & ./build/Release/StoreOfflineInstaller.exe --archive-check (Resolve-Path build/test-overlay.exe) 2>&1
+          $code = $LASTEXITCODE
+          $output | Out-Host
+          if ($code -ne 0) { exit $code }
+          if (($output | Out-String) -notmatch 'ARCHIVE_CHECK_PASS') { throw 'Missing archive check marker' }
       - name: Embed compiled stub into standalone userscript
         shell: pwsh
         run: |
@@ -90,7 +96,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build-arm64 --config Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & build-x86/Release/StoreOfflineInstaller.exe --self-test
+          python installer/tests/cli_stdio.py build-x86/Release/StoreOfflineInstaller.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify resources on all native architectures
         shell: pwsh
