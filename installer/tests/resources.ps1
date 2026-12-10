@@ -15,7 +15,7 @@ $source=Get-Content (Join-Path $PSScriptRoot '../../userscript/Microsoft-Store-O
 if ($source -notmatch '(?m)^// @version +(\d+\.\d+\.\d+)\s*$') { throw 'Missing userscript version' }
 $expected=$Matches[1]
 $version=[System.Diagnostics.FileVersionInfo]::GetVersionInfo($path)
-if ($version.ProductVersion -ne $expected -or $version.FileVersion -ne $expected -or $version.ProductName -ne 'Microsoft Store Offline') {
+if ($version.ProductVersion -ne $expected -or $version.FileVersion -ne $expected -or $version.ProductName -ne 'StorePack Offline') {
     throw "Version resource mismatch: $($version.ProductVersion) / $($version.FileVersion), expected $expected"
 }
 if (-not ('MsoResources' -as [type])) {
