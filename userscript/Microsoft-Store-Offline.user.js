@@ -1095,13 +1095,14 @@
     const makeSource=options.makeSource||rangeSource,renew=options.renew||renewPayload;
     let current=item,source=null,renewals=0,useStream=options.stream===true,reconnects=0,consecutive=0,lastRenewOffset=-1,stalledRenewals=0,lastRenewTime=0;
     const pause=ms=>cancellableWait(ms,cancelled,options.wait);
+    const report=(mode,offset)=>options.onTransport?.({mode,offset,identity:item.identity});
     async function refresh(offset){
       need(!cancelled(),'Download cancelled');
       stalledRenewals=offset===lastRenewOffset?stalledRenewals+1:1;
       need(renewable(current)&&renewals<6&&stalledRenewals<=2,'Package URL renewal unavailable or limit reached');
       if(renewals){const delay=Math.max(0,2000-(Date.now()-lastRenewTime));if(delay)await pause(delay);}
       need(!cancelled(),'Download cancelled');
-      renewals++;lastRenewOffset=offset;lastRenewTime=Date.now();
+      renewals++;lastRenewOffset=offset;lastRenewTime=Date.now();report('Renewing URL',offset);
       const next=await renew(current);
       need(!cancelled(),'Download cancelled');
       current=next;source=null;
@@ -1114,6 +1115,7 @@
         const before=p;
         try{
           const session=await (options.openStream||openRangeStream)(current,p,cancelled);
+          report('Streaming',p);
           for await(const chunk of coalescedStream(session,item.size-p,cancelled)){
             yield chunk;
             p+=chunk.length;notify(p,item.size);
@@ -1121,17 +1123,18 @@
           need(p===item.size,'Stream size mismatch');return;
         }catch(e){
           if(cancelled())throw Error('Download cancelled');
-          if(e?.message==='Stream initialization unavailable'&&p===before){useStream=false;continue;}
+          if(e?.message==='Stream initialization unavailable'&&p===before){report('Stream unavailable; Range fallback',p);useStream=false;continue;}
           if(p===item.size)throw e;
           if(renewalError(e)&&renewable(current)){await refresh(p);continue;}
           if(!transientStreamError(e))throw e;
           consecutive=p>before?1:consecutive+1;
           if(++reconnects>12||consecutive>3)throw e;
+          report('Reconnecting stream',p);
           await pause(500*2**(consecutive-1));
           continue;
         }
       }
-      if(!source)source=makeSource(current,budget,current.allowHttp===true);
+      if(!source){source=makeSource(current,budget,current.allowHttp===true);report('Range chunks',p);}
       let b;
       try{b=await readWithRetry(()=>source.read(p,n),cancelled,options.wait);}
       catch(e){
@@ -1287,7 +1290,7 @@
         </div>
         <div class="step"><div class="stepTitle"><span class="num">3</span> שמירת המתקין</div>
           <div class="actions"><button id="save" disabled>הורד קובץ EXE</button><button id="cancel" class="secondary" disabled>ביטול</button></div>
-          <div id="progressPanel" hidden><progress id="downloadProgress" max="100" value="0"></progress><div id="progressText"></div></div>
+          <div id="progressPanel" hidden><progress id="downloadProgress" max="100" value="0"></progress><div id="progressText"></div><div id="transportStatus" class="status" dir="ltr"></div></div>
           <p id="downloadStatus" class="status" role="status"></p>
           <small>המתקין החיצוני אינו חתום. Windows מבצע את בדיקות החתימה והמדיניות של החבילות.</small>
         </div>
@@ -1301,7 +1304,7 @@
     const catalogStatus=shadow.querySelector('#catalogStatus'),planSummary=shadow.querySelector('#planSummary'),advanced=shadow.querySelector('#advanced');
     const planPanel=shadow.querySelector('#planPanel'),planSelect=shadow.querySelector('#mainCandidate'),planButton=shadow.querySelector('#plan'),planResult=shadow.querySelector('#planResult');
     const save=shadow.querySelector('#save'),cancel=shadow.querySelector('#cancel'),downloadStatus=shadow.querySelector('#downloadStatus');
-    const progressPanel=shadow.querySelector('#progressPanel'),progressBar=shadow.querySelector('#downloadProgress'),progressText=shadow.querySelector('#progressText');
+    const progressPanel=shadow.querySelector('#progressPanel'),progressBar=shadow.querySelector('#downloadProgress'),progressText=shadow.querySelector('#progressText'),transportStatus=shadow.querySelector('#transportStatus');
     const auto=shadow.querySelector('#auto');let family=null;
     let candidates=[],ready=null,cancelled=false,busy=false,revision=0;
     const invalidate=()=>{revision++;ready=null;save.disabled=true;planSummary.textContent='יש לבדוק את הגרסה והתלויות לפני יצירת EXE.';downloadStatus.textContent='';progressPanel.hidden=true;};
@@ -1344,7 +1347,7 @@
       if(!ready||busy)return;busy=true;
       const selected=ready,useStream=shadow.querySelector('#useStream').checked,targetArch=shadow.querySelector('#arch').value;
       const controls=[...shadow.querySelectorAll('select,input')];const previous=controls.map(el=>el.disabled);controls.forEach(el=>el.disabled=true);
-      progressPanel.hidden=false;progressBar.value=0;progressText.textContent='';
+      progressPanel.hidden=false;progressBar.value=0;progressText.textContent='';transportStatus.textContent='';
       const started=performance.now();
       let stub;
       save.disabled=true;check.disabled=true;planButton.disabled=true;auto.disabled=true;cancel.disabled=false;cancelled=false;
@@ -1356,7 +1359,7 @@
         const handle=await savePicker(pageWindow,{suggestedName:fileName,types:[{description:'Windows installer',accept:{'application/octet-stream':['.exe']}}]});
         stub=await nativeStub(targetArch);
         sink=await handle.createWritable();
-        await buildArchive(sink,stub,selected,(item,notify,cancelled)=>downloadChunks(item,notify,cancelled,{stream:useStream}),(msg,progress)=>{
+        await buildArchive(sink,stub,selected,(item,notify,cancelled)=>downloadChunks(item,notify,cancelled,{stream:useStream,onTransport:e=>{transportStatus.textContent=e.mode+' · offset '+e.offset+' bytes';}}),(msg,progress)=>{
           downloadStatus.textContent=msg;
           if(!progress)return;
           const pct=progress.total?Math.min(100,Math.floor(progress.received/progress.total*100)):0;
