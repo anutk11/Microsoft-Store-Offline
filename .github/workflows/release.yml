@@ -7,6 +7,8 @@ on:
       - '.github/workflows/release.yml'
       - 'tools/package_candidate.py'
       - 'tools/release_checksums.py'
+  pull_request:
+    branches: ['review/winget-crosscheck', 'main']
   workflow_dispatch:
 permissions:
   contents: read
