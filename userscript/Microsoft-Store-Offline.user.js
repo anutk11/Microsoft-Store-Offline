@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         StorePack Offline
 // @namespace    ms-store-offline
-// @version      0.5.44
+// @version      0.5.45
 // @description  Independent installer builder for compatible Microsoft Store packages. Windows enforces trust and licensing.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -1470,7 +1470,7 @@
     <button id="toggle">יצירת מתקין אופליין</button>
     <section hidden dir="rtl">
       <header><h2>מתקין אופליין</h2><button id="close" aria-label="סגור">×</button></header>
-      <small>StorePack Offline · 0.5.44 · Windows</small>
+      <small>StorePack Offline · 0.5.45 · Windows</small>
       <p>יצירת קובץ EXE אחד עם החבילות הנדרשות. התאימות והרישוי תלויים באפליקציה.</p>
       <div class="step"><div class="stepTitle"><span class="num">1</span> איתור האפליקציה</div>
         <p id="targetSummary" class="status" role="status">מזהה את סוג מחשב היעד…</p>
@@ -1522,7 +1522,7 @@
       const inv=plan?.resourceInventory;
       if(inv){
         const langs=[...new Set([...inv.application.languages,...inv.embedded.flatMap(x=>x.languages)])].sort();
-        if(inv.embedded.length)planSummary.textContent+=' · '+inv.embedded.length+' חבילות משאבים בתוך ה-Bundle';
+        if(inv.embedded.length)planSummary.textContent+=' · '+inv.embedded.length+' חבילות משאבים בתוך ה-Bundle; ניתן לבחור בהתקנת כל המשאבים בחלון ההתקנה';
         if(langs.length)planSummary.textContent+=' · שפות שזוהו: '+langs.slice(0,12).join(', ')+(langs.length>12?'…':'');
         if(inv.missing.length||inv.separate.length)planSummary.textContent+=' · משאבים חיצוניים או חסרים אינם מותקנים בגרסה זו; ייתכן שחסרה שפה או תצוגה.';
       }
