@@ -4,16 +4,17 @@ exe=pathlib.Path(sys.argv[1]).resolve()
 makeappx=sys.argv[2]
 
 def run(args, expected, marker, env=None):
-    p=subprocess.run([str(exe),*map(str,args)],capture_output=True,text=True,errors='replace',env=env)
+    p=subprocess.run([str(exe),*map(str,args)],capture_output=True,text=True,errors='replace',env=env,timeout=30)
     if p.returncode!=expected or marker not in p.stdout+p.stderr:
         raise AssertionError((args,p.returncode,p.stdout,p.stderr))
     return p.stdout
 
-def overlay(data, metadata, prefix=b'MZ'):
+def overlay(data, metadata, prefix=b'MZ', extra=()):
     b=io.BytesIO()
     with zipfile.ZipFile(b,'w',compression=zipfile.ZIP_STORED) as z:
         z.writestr('manifest.json',metadata)
         z.writestr('main.msix',data)
+        for name,payload in extra:z.writestr(name,payload)
         z.comment=b'\0'*24
     raw=bytearray(b.getvalue())
     raw[-24:]=struct.pack('<8sQQ',b'MSOZIP01',len(prefix),len(raw))
@@ -36,7 +37,19 @@ with tempfile.TemporaryDirectory() as d:
     inspected=run(['--inspect',package],0,'PackageFullName:')
     assert 'Role: Framework' in inspected,inspected
     identity=next(line.split(': ',1)[1].strip() for line in inspected.splitlines() if line.startswith('PackageFullName:'))
-    data=package.read_bytes()
+    framework_data=package.read_bytes()
+    framework_identity=identity
+    # An unsigned synthetic application, used only for preflight/cancel.
+    # Never pass INSTALL consent for this fixture.
+    manifest_path=source/'AppxManifest.xml'
+    xml=manifest_path.read_text(encoding='utf-8').replace('Example.MSOFixture','Example.MSOApp').replace('<Framework>true</Framework>','').replace('</Package>','<Applications><Application Id="App" Executable="App.exe" EntryPoint="Windows.FullTrustApplication"><uap:VisualElements DisplayName="Fixture" Description="Fixture" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="logo.png"/></Application></Applications></Package>').replace('xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"','xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"')
+    manifest_path.write_text(xml,encoding='utf-8')
+    (source/'App.exe').write_bytes(b'Not an executable; preflight fixture only')
+    app=root/'app.msix'
+    subprocess.run([makeappx,'pack','/d',str(source),'/p',str(app),'/nv','/o'],check=True)
+    inspected=run(['--inspect',app],0,'Role: Application')
+    identity=next(line.split(': ',1)[1].strip() for line in inspected.splitlines() if line.startswith('PackageFullName:'))
+    data=app.read_bytes()
     item={'file':'main.msix','sha256':hashlib.sha256(data).hexdigest(),'identity':identity}
     def metadata(obj):return json.dumps(obj,separators=(',',':')).encode('ascii')
     valid={'version':1,'files':[item]}
@@ -81,10 +94,24 @@ with tempfile.TemporaryDirectory() as d:
     assert p.returncode==4 and 'Installation cancelled' in p.stdout,(p.returncode,p.stdout,p.stderr)
     assert not list(temp.iterdir())
     print('PASS self-overlay consent cancellation')
-    # The synthetic fixture is a framework, not an application. Even with
-    # consent it must be rejected before PackageManager is invoked.
-    p=subprocess.run([str(own)],input='INSTALL\n',capture_output=True,text=True,errors='replace',env=env)
+    # Framework-as-main must now fail even in non-deploying preflight.
+    framework_item=dict(item,sha256=hashlib.sha256(framework_data).hexdigest(),identity=framework_identity)
+    framework_meta=metadata({'version':1,'files':[framework_item]})
+    check('framework as main rejected in preflight',framework_meta,2,'Invalid deployment roles',framework_data)
+    own.write_bytes(overlay(framework_data,framework_meta,exe.read_bytes()))
+    p=subprocess.run([str(own),'--cli'],input='INSTALL\n',capture_output=True,text=True,errors='replace',env=env,timeout=30)
     assert p.returncode==2 and 'Invalid deployment roles' in p.stderr,(p.returncode,p.stdout,p.stderr)
-    assert 'Submitting ' not in p.stdout and not list(temp.iterdir())
-    print('PASS framework as main rejected before deployment')
+    assert 'Submitting ' not in p.stdout and 'Type INSTALL' not in p.stdout and not list(temp.iterdir())
+    print('PASS framework as main rejected before consent')
+    dep=dict(framework_item,file='dep-001.msix')
+    archive.write_bytes(overlay(data,metadata({'version':1,'files':[item,dep]}),extra=[(dep['file'],framework_data)]))
+    run(['--embedded-check',archive],0,'EMBEDDED_PREFLIGHT_PASS',env)
+    assert not list(temp.iterdir())
+    print('PASS valid application and framework roles')
+    wrong_main=dict(framework_item)
+    wrong_dep=dict(item,file='dep-001.msix')
+    archive.write_bytes(overlay(framework_data,metadata({'version':1,'files':[wrong_main,wrong_dep]}),extra=[(wrong_dep['file'],data)]))
+    run(['--embedded-check',archive],2,'Invalid deployment roles',env)
+    assert not list(temp.iterdir())
+    print('PASS reversed deployment roles rejected')
 print('EMBEDDED_FIXTURES_PASS')
