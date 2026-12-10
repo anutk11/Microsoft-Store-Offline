@@ -311,7 +311,8 @@
         const updateId=identity?.getAttribute('UpdateID'),revision=identity?.getAttribute('RevisionNumber');
         if(!guid(updateId)||!/^\d{1,10}$/.test(revision||''))continue;
         const packageIdentity=first(meta,'ExtendedProperties')?.getAttribute('PackageIdentityName')||'';
-        const creationDate=fe3Date(first(meta,'Properties')?.getAttribute('CreationDate'));
+        const coreMeta=parseXML(core.get(id),true);
+        const creationDate=fe3Date(direct(coreMeta.documentElement,'Properties')?.getAttribute('CreationDate')||first(coreMeta,'Properties')?.getAttribute('CreationDate'));
         for(const f of nodes(first(meta,'Files'),'File')){
           const name=f.getAttribute('FileName')||'',kind=packageType(name.split('.').pop()),digest=digestKey(f.getAttribute('Digest'));
           if(!['encrypted','msix'].includes(kind)||f.getAttribute('PatchingType')==='DynamicMetadata'||/^Abm_/i.test(name)||!digest)continue;
@@ -1464,6 +1465,12 @@
     return !normalized?'unknown':normalized===arch||normalized==='neutral'?'match':'different';
   }
   function encryptedVisibility(offers){return {warning:!!offers.encryptedOnly,details:!!offers.encrypted&&!offers.encryptedOnly};}
+  function renderEncryptedNotice(offers,warning,details){
+    const state=encryptedVisibility(offers);
+    warning.hidden=!state.warning;details.hidden=!state.details;
+    warning.textContent=state.warning?'נמצאו חבילות מוצפנות של האפליקציה, ללא חבילה גלויה מתאימה ליעד. אין יצירת EXE עבורן. ייתכן שנדרש רישיון או התקנה דרך החנות.':'';
+    details.textContent=state.details?'נמצאו גם חבילות מוצפנות שאינן כלולות במתקין.':'';
+  }
   function classifyOffers(installers,files,family,arch){
     const official=installers.filter(x=>x.kind==='win32'&&safeHttps(x.url)).map(x=>({...x,compatibility:officialCompatibility(x,arch)})).sort((a,b)=>({match:0,unknown:1,different:2})[a.compatibility]-({match:0,unknown:1,different:2})[b.compatibility]);
     const main=files.filter(x=>x.kind==='msix'&&x.url);
@@ -1475,7 +1482,7 @@
   }
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,fe3Date,safeInspectReason,encryptedVisibility,officialCompatibility,marketLanguages,safeDisplayName,catalogTitle,namedPlan,installerFileName,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,fe3Date,safeInspectReason,encryptedVisibility,renderEncryptedNotice,officialCompatibility,marketLanguages,safeDisplayName,catalogTitle,namedPlan,installerFileName,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     let host=document.getElementById(ID);
@@ -1542,7 +1549,7 @@
           <button id="auto" class="wide" hidden>בחר גרסה ותלויות אוטומטית</button>
           <p id="planSummary" class="summary" role="status">בחר גרסה מתאימה כדי להמשיך.</p>
           <details id="advanced"><summary>בחירה ידנית ואבחון מתקדם</summary>
-            <label class="field">חבילה ראשית <select id="mainCandidate"></select></label>
+            <label class="field">חבילה ראשית <select id="mainCandidate"></select></label><small id="rankingNote" role="status"></small>
             
             
             <div class="actions"><button id="plan" class="secondary">בדוק תלויות</button><button id="probe" class="secondary">בדיקת חיבור</button></div>
@@ -1584,7 +1591,9 @@
     shadow.querySelector('#market').addEventListener('change',()=>{invalidate();clearOffers();candidates=[];family=null;planPanel.hidden=true;catalogStatus.textContent='השוק השתנה. יש לאתר חבילות מחדש.';});
     function refreshChoices(){
       planSelect.replaceChildren();
-      for(const index of mainChoices(candidates,family,shadow.querySelector('#arch').value)){
+      const indexes=mainChoices(candidates,family,shadow.querySelector('#arch').value);
+      shadow.querySelector('#rankingNote').textContent=!family?'זיהוי משפחה חסר — בחירה ידנית.':indexes.length&&indexes.every(i=>fe3Date(candidates[i].updateDate))?'מיון לפי תאריך עדכון FE3 ולאחר מכן מספר גרסה.':indexes.length?'חסרים תאריכי FE3 — מיון לפי מספר גרסה.':'';
+      for(const index of indexes){
         const f=candidates[index],option=document.createElement('option');
         option.value=String(index);option.textContent=(f.identifier||f.name)+(fe3Date(f.updateDate)?' · '+fe3Date(f.updateDate).slice(0,7):'');planSelect.append(option);
       }
@@ -1693,7 +1702,7 @@
         need(revision===attempt&&host.isConnected&&productId(location.href)===id&&arch.value===target.arch&&os.value===target.os&&http.checked===target.http&&planSelect.value===target.main&&market.value===target.market,'Selection changed; repeat the check');
         planSelect.value=String(result.candidate.index);
         ready=packagePlan(namedPlan(result.plan,productTitle,family));save.disabled=false;showReady(result.plan);
-        planResult.textContent=JSON.stringify({version:result.candidate.version,packages:ready.map(x=>({identity:x.identity,size:x.size})),totalBytes:ready.reduce((a,x)=>a+x.size,0),offlineStatus:'unverified'},null,2);
+        planResult.textContent=JSON.stringify({version:result.candidate.version,packages:ready.map(x=>({identity:x.identity,size:x.size})),totalBytes:ready.reduce((a,x)=>a+x.size,0),rejectedCandidates:result.failures,offlineStatus:'unverified'},null,2);
         downloadStatus.textContent='המתקין מוכן ליצירה. התקנה ללא אינטרנט טרם אומתה.';
       }catch(e){planNotice('בחירה אוטומטית נכשלה: '+e.message);advanced.open=true;}
       finally{busy=false;auto.disabled=false;planButton.disabled=!planSelect.options.length;check.disabled=false;}
@@ -1727,10 +1736,7 @@
           }else{const hash=document.createElement('small');hash.textContent=' · אין SHA-256 בקטלוג';row.append(hash);}
           officialLinks.append(row);
         }
-        const encryption=encryptedVisibility(offers);
-        if(encryption.warning){
-          encryptedNotice.hidden=false;encryptedNotice.textContent='נמצאו חבילות מוצפנות של האפליקציה, ללא חבילה גלויה מתאימה ליעד. אין יצירת EXE עבורן. ייתכן שנדרש רישיון או התקנה דרך החנות.';
-        }else if(encryption.details){encryptedDetails.hidden=false;encryptedDetails.textContent='נמצאו גם חבילות מוצפנות שאינן כלולות במתקין.';}
+        renderEncryptedNotice(offers,encryptedNotice,encryptedDetails);
         candidates=offers.main;
         refreshChoices();
         if(offers.encryptedOnly)planPanel.hidden=true;
