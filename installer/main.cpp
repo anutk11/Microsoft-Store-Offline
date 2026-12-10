@@ -249,6 +249,7 @@ static std::wstring deploymentDiagnostic;
 static unsigned boundedProgress(unsigned value){return value>100?100:value;}
 class DeploymentWindow {
     HWND window=nullptr,bar=nullptr,status=nullptr;
+    HFONT scaledFont=nullptr;
     std::wstring phaseName;
     static LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
         if(msg==WM_CLOSE)return 0; // Never interrupt Windows deployment by closing this window.
@@ -263,21 +264,30 @@ public:
         WNDCLASSW wc{};wc.lpfnWndProc=proc;wc.hInstance=instance;
         wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.hbrBackground=reinterpret_cast<HBRUSH>(COLOR_WINDOW+1);
         wc.lpszClassName=L"MSODeploymentProgress";
+        wc.hIcon=LoadIconW(instance,MAKEINTRESOURCEW(1));
         if(!RegisterClassW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return;
+        // The executable is system-DPI aware. Keep logical dimensions and
+        // scale all coordinates/font sizes consistently at system DPI.
+        const UINT dpi=GetDpiForSystem();
+        const auto scale=[dpi](int n){return MulDiv(n,static_cast<int>(dpi?dpi:96),96);};
+        RECT bounds{0,0,scale(500),scale(210)};
+        constexpr DWORD style=WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU;
+        if(!AdjustWindowRectExForDpi(&bounds,style,FALSE,WS_EX_DLGMODALFRAME,dpi?dpi:96))return;
         window=CreateWindowExW(WS_EX_DLGMODALFRAME,wc.lpszClassName,L"Microsoft Store Offline",
-            WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU,CW_USEDEFAULT,CW_USEDEFAULT,500,220,
+            style,CW_USEDEFAULT,CW_USEDEFAULT,bounds.right-bounds.left,bounds.bottom-bounds.top,
             nullptr,nullptr,instance,nullptr);
         if(!window)return;
         if(auto menu=GetSystemMenu(window,FALSE))EnableMenuItem(menu,SC_CLOSE,MF_BYCOMMAND|MF_GRAYED);
-        const auto font=GetStockObject(DEFAULT_GUI_FONT);
+        scaledFont=CreateFontW(-MulDiv(10,static_cast<int>(dpi?dpi:96),72),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI");
+        const auto font=scaledFont?reinterpret_cast<HGDIOBJ>(scaledFont):GetStockObject(DEFAULT_GUI_FONT);
         auto label=CreateWindowExW(0,L"STATIC",heading,WS_CHILD|WS_VISIBLE,
-            24,24,440,24,window,nullptr,instance,nullptr);
+            scale(24),scale(24),scale(452),scale(28),window,nullptr,instance,nullptr);
         status=CreateWindowExW(0,L"STATIC",L"Preparing...",WS_CHILD|WS_VISIBLE,
-            24,60,440,24,window,nullptr,instance,nullptr);
+            scale(24),scale(60),scale(452),scale(28),window,nullptr,instance,nullptr);
         bar=CreateWindowExW(0,PROGRESS_CLASSW,L"",WS_CHILD|WS_VISIBLE|PBS_SMOOTH,
-            24,95,440,22,window,nullptr,instance,nullptr);
+            scale(24),scale(95),scale(452),scale(22),window,nullptr,instance,nullptr);
         auto note=CreateWindowExW(0,L"STATIC",explanation,
-            WS_CHILD|WS_VISIBLE,24,132,440,36,window,nullptr,instance,nullptr);
+            WS_CHILD|WS_VISIBLE,scale(24),scale(132),scale(452),scale(65),window,nullptr,instance,nullptr);
         if(!label||!status||!bar||!note){DestroyWindow(window);window=nullptr;return;}
         for(auto child:{label,status,note})SendMessageW(child,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
         SendMessageW(bar,PBM_SETRANGE32,0,100);
@@ -287,7 +297,7 @@ public:
     DeploymentWindow& operator=(const DeploymentWindow&)=delete;
     ~DeploymentWindow(){close();}
     bool active()const{return window!=nullptr;}
-    void close(){if(window){DestroyWindow(window);window=nullptr;bar=nullptr;status=nullptr;}}
+    void close(){if(window){DestroyWindow(window);window=nullptr;bar=nullptr;status=nullptr;}if(scaledFont){DeleteObject(scaledFont);scaledFont=nullptr;}}
     void update(unsigned value){
         if(!window)return;
         const auto pct=boundedProgress(value);
