@@ -158,8 +158,10 @@ static int embedded(const std::wstring& path,bool install){
     if(display.version==2)std::wcout<<L"Manifest v2 target: "<<std::wstring(display.target.begin(),display.target.end())<<L"\n";
     if(!install){std::wcout<<L"EMBEDDED_PREFLIGHT_PASS (hash/identity/roles only; not trust)\n";return 0;}
     if(graphical){
-        if(!confirmGui(identities,label)){std::wcout<<L"Installation cancelled.\n";return 4;}
-        return deploy(uris,identities);
+        const bool bundle=isBundle(files.front()->path);
+        bool allResources=false;
+        if(!confirmGui(identities,label,bundle?&allResources:nullptr)){std::wcout<<L"Installation cancelled.\n";return 4;}
+        return deploy(uris,identities,bundle,allResources);
     }
     std::wcout<<L"\nPackage metadata is supplied by the outer unsigned installer; it is not proof of publisher trust.\n"
         L"Windows will enforce its package trust, licensing and policy checks. Install the packages listed above for this user? Type INSTALL: "<<std::flush;
