@@ -780,6 +780,25 @@
     }
     return {main,dependencies:[...chosen.values()],status:'manifest-plan-unverified',warnings,diagnostics,inspected:cache.size+1};
   }
+  function eligibleHttpFallback(error){
+    const msg=String(error?.message||'');
+    if(transientRangeError(error))return true;
+    // HTTP is an explicitly authorized original transport, not a TLS bypass
+    // for the authenticated metadata endpoints. Never downgrade on bad bytes,
+    // redirect, permission denial, or HTTP response validation failures.
+    return /^Range network error \(https:\/\/[^;)]+(?:; status 0)?; (?:ERR_TLS_CERT_ALTNAME_INVALID|ERR_CERT_COMMON_NAME_INVALID|TLS error)\)$/.test(msg);
+  }
+  async function choosePayloadTransport(file,budget,consent,makeSource=rangeSource){
+    if(!consent||!originalHttpCdn(file.httpUrl)||!safeCdn(file.url)||!/^[a-f0-9]{64}$/.test(file.sha256||''))return false;
+    try{
+      const b=await makeSource(file,budget,false).read(0,4);
+      need(b.length===4&&b[0]===80&&b[1]===75&&b[2]===3&&b[3]===4,'HTTPS probe is not a ZIP local header');
+      return false;
+    }catch(e){
+      if(!eligibleHttpFallback(e))throw e;
+      return true;
+    }
+  }
   async function planCandidates(files,mainIndex,arch,os,notify=()=>{},allowHttp=false,inspectOverride){
     need(Number.isInteger(mainIndex)&&files[mainIndex]?.kind==='msix','Select a main candidate');
     version(os);need(['x64','x86','arm64'].includes(arch),'Invalid architecture');
@@ -789,8 +808,9 @@
       need(count<40,'Too many matching manifest candidates');count++;
       notify('Inspecting '+count+' manifests…');
       const kind=file.name.split('.').pop().toLowerCase(),ranges=[];
-      const manifest=inspectOverride?await inspectOverride(file):await inspectPackage(recordedSource(rangeSource(file,budget,allowHttp),ranges),kind,arch);
-      const entry={file,manifest,ranges,allowHttp};
+      const useHttp=inspectOverride?allowHttp:await choosePayloadTransport(file,budget,allowHttp);
+      const manifest=inspectOverride?await inspectOverride(file):await inspectPackage(recordedSource(rangeSource(file,budget,useHttp),ranges),kind,arch);
+      const entry={file,manifest,ranges,allowHttp:useHttp};
       // Authenticate the identity binding and eligibility before using any
       // candidate in the dependency graph, not only after choosing a plan.
       packagePlan({status:'manifest-plan-unverified',main:entry,dependencies:[]});
@@ -1249,7 +1269,7 @@
   }
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     let host=document.getElementById(ID);
@@ -1311,7 +1331,7 @@
       </details>
       <div id="planPanel" hidden>
         <div class="step"><div class="stepTitle"><span class="num">2</span> בחירת גרסה ותלויות</div>
-          <p class="warning"><label><input type="checkbox" id="allowHttp"> אפשר תוכן HTTP מקורי ממיקרוסופט בלבד, ללא הצפנת תעבורה. אימות SHA-256 חובה.</label></p>
+          <p class="warning"><label><input type="checkbox" id="allowHttp"> אפשר מעבר ל-HTTP מקורי ממיקרוסופט אם HTTPS נכשל בתעבורה. HTTP אינו מוצפן; אימות SHA-256 חובה.</label></p>
           <button id="auto" class="wide" hidden>בחר גרסה ותלויות אוטומטית</button>
           <p id="planSummary" class="summary" role="status">בחר גרסה מתאימה כדי להמשיך.</p>
           <details id="advanced"><summary>בחירה ידנית ואבחון מתקדם</summary>
