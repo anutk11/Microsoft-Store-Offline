@@ -74,6 +74,7 @@ def main():
     dest.mkdir(exist_ok=False)
     for file in ("app.html","app.css","launch.js","worker.js","transport.js"):
         shutil.copyfile(ROOT/"extension"/file,dest/file)
+    shutil.copyfile(ROOT/"LICENSE",dest/"LICENSE")
     manifest=json.loads((ROOT/"extension/manifest.json").read_text(encoding="utf-8"))
     if manifest["version"]!=canonical:raise ValueError("Manifest version differs from VERSION")
     manifest["version"]=canonical

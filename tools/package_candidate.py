@@ -34,6 +34,7 @@ def make_bundle(out, version, commit, run_id, variant, script, archs, guide, sou
           "outerInstallerSigned":False,"cleanOfflineDeploymentVerified":False,
           "notes":"CI package artifact; manual browser and isolated desktop acceptance required."}
     files={"Microsoft-Store-Offline.user.js":data,"START-HERE.md":guide,
+           "LICENSE":(pathlib.Path(__file__).resolve().parents[1]/"LICENSE").read_bytes(),
            "build-info.json":(json.dumps(info,indent=2,sort_keys=True)+"\n").encode()}
     files["SHA256SUMS.txt"]="".join(f"{sha(b)}  {name}\n" for name,b in sorted(files.items())).encode()
     target=out/f"Microsoft-Store-Offline-{release_tag[1:]}.zip"
