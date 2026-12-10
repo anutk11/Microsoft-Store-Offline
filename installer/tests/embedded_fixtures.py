@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory() as d:
     # An unsigned synthetic application, used only for preflight/cancel.
     # Never pass INSTALL consent for this fixture.
     manifest_path=source/'AppxManifest.xml'
-    xml=manifest_path.read_text(encoding='utf-8').replace('Example.MSOFixture','Example.MSOApp').replace('<Framework>true</Framework>','').replace('</Package>','<Applications><Application Id="App" Executable="App.exe" EntryPoint="Windows.FullTrustApplication"><uap:VisualElements DisplayName="Fixture" Description="Fixture" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="logo.png"/></Application></Applications></Package>').replace('xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"','xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"')
+    xml=manifest_path.read_text(encoding='utf-8').replace('Example.MSOFixture','Example.MSOApp').replace('<Framework>true</Framework>','').replace('</Package>','<Applications><Application Id="App" Executable="App.exe" EntryPoint="Example.MSOApp.App"><uap:VisualElements DisplayName="Fixture" Description="Fixture" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="logo.png"/></Application></Applications></Package>').replace('xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"','xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"')
     manifest_path.write_text(xml,encoding='utf-8')
     (source/'App.exe').write_bytes(b'Not an executable; preflight fixture only')
     app=root/'app.msix'
