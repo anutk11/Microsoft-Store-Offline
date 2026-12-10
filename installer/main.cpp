@@ -154,8 +154,16 @@ static Identity identity(const LocalFile& file){
         check_hresult(manifest->GetPackageId(id.put()));
         com_ptr<IAppxManifestProperties> properties;
         check_hresult(manifest->GetProperties(properties.put()));
-        check_hresult(properties->GetBoolValue(L"Framework",&framework));
-        check_hresult(properties->GetBoolValue(L"ResourcePackage",&resource));
+        // Both flags are optional. The Windows SDK documents E_INVALIDARG
+        // with FALSE for a valid property absent from the manifest.
+        const auto readFlag=[&](const wchar_t* key){
+            BOOL value=FALSE;
+            const auto hr=properties->GetBoolValue(key,&value);
+            if(hr==E_INVALIDARG)return FALSE;
+            check_hresult(hr);return value;
+        };
+        framework=readFlag(L"Framework");
+        resource=readFlag(L"ResourcePackage");
     }
     LPWSTR full=nullptr,publisher=nullptr;
     check_hresult(id->GetPackageFullName(&full));
@@ -290,13 +298,16 @@ public:
         while(PeekMessageW(&msg,window,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}
     }
 };
+static bool validDeploymentRoles(const std::vector<Identity>& identities){
+    if(identities.empty()||identities.front().framework||identities.front().resource)return false;
+    return std::all_of(identities.begin()+1,identities.end(),[](const Identity& id){return id.framework&&!id.resource;});
+}
 static int deploy(const std::vector<Uri>& uris,const std::vector<Identity>& identities){
     require(!uris.empty()&&uris.size()==identities.size(),"Deployment identity count mismatch");
-    require(!identities.front().framework&&!identities.front().resource,"Main package must be an application, not a framework or resource package");
+    require(validDeploymentRoles(identities),"Invalid deployment roles: main must be an application and dependencies must be standalone frameworks");
     PackageManager manager;
     std::vector<Uri> deps;
     for(size_t i=1;i<uris.size();++i){
-        require(identities[i].framework&&!identities[i].resource,"Dependency is not a standalone framework package");
         if(!existingFramework(manager,identities[i]))deps.push_back(uris[i]);
     }
     const size_t submitCount=deps.size()+1;
@@ -360,6 +371,8 @@ static bool confirmGui(const std::vector<Identity>& ids){
 }
 #include "embedded.hpp"
 static void selfTest(){
+    const Identity app{L"App",L"CN=Test",false,false},framework{L"Framework",L"CN=Test",true,false},resource{L"Resource",L"CN=Test",false,true};
+    require(validDeploymentRoles({app})&&validDeploymentRoles({app,framework})&&!validDeploymentRoles({framework})&&!validDeploymentRoles({app,app})&&!validDeploymentRoles({app,resource})&&!validDeploymentRoles({}),"deployment role validation");
     require(boundedProgress(0)==0&&boundedProgress(62)==62&&boundedProgress(100)==100&&boundedProgress(999)==100,"progress bounds");
     require(hashValid(std::wstring(64,L'A'))&&!hashValid(L"bad"),"hash input test");
     require(packagePath(L"C:\\x.MSIX")&&isBundle(L"C:\\x.AppxBundle")&&!packagePath(L"C:\\x.emsix"),"extension test");
@@ -399,7 +412,7 @@ static int run(int argc,wchar_t** argv){
     }
     if(mode==L"--inspect"&&argc==3){
         LocalFile f(argv[2]);auto digest=sha256(f.h);auto id=identity(f);
-        std::wcout<<L"SHA256: "<<digest<<L"\nPackageFullName: "<<id.full<<L"\nPublisher: "<<id.publisher<<L"\nTrust: NOT VERIFIED\n";
+        std::wcout<<L"SHA256: "<<digest<<L"\nPackageFullName: "<<id.full<<L"\nPublisher: "<<id.publisher<<L"\nRole: "<<(id.framework?L"Framework":id.resource?L"Resource":isBundle(f.path)?L"Bundle":L"Application")<<L"\nTrust: NOT VERIFIED\n";
         return 0;
     }
     require((mode==L"--check"||mode==L"--install")&&argc>=5&&(argc-2)%3==0&&(argc-2)/3<=128,"Invalid arguments (see --help)");
