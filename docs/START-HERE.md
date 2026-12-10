@@ -33,3 +33,9 @@ StorePack Offline הוא פרויקט עצמאי שאינו מוצר רשמי ש
 `build-info.json` identifies the source commit, workflow run, script SHA-256, architectures and embedded engine hashes. Report the source commit and the relevant sanitized error. Do not share cookies, signed download URLs, account tokens, or private paths.
 
 Repository: https://github.com/anutk11/Microsoft-Store-Offline
+
+## Bundle resource option (0.5.45)
+
+For an original signed app bundle, the graphical consent dialog offers an unchecked option to install all languages and display resources included in the bundle. The standard Windows applicability selection remains the default. Selecting the option uses Windows DeploymentOptions.InstallAllResources and may use more disk space; it does not download missing files or override signing/licensing policy. CLI deployment retains the default behavior. Independently delivered resource packages are still inventory-only; they are not passed as framework dependencies. This option needs a real offline bundle deployment and registration check.
+
+בחבילות Bundle ניתן לסמן בחלון ההתקנה התקנת כל השפות ומשאבי התצוגה הכלולים בחבילה. האפשרות כבויה כברירת מחדל, ו-Windows ממשיך לבדוק חתימות ורישוי. חבילות משאבים חיצוניות עדיין אינן מותקנות במסלול זה.
