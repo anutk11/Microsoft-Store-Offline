@@ -65,32 +65,37 @@ async function transport(o){
   });
   await page.addScriptTag({path:path.resolve('userscript/Microsoft-Store-Offline.user.js')});
   if(process.env.MSO_REAL_OVERLAY==='1'){
+   const target=products.find(x=>x[1]===(process.env.MSO_PRODUCT_ID||'9WZDNCRFHVN5'));
+   if(!target)throw Error('Unknown integration target');
+   const [label,id,expected]=target;
    const stubPath=path.resolve(process.env.MSO_STUB||'build/Release/StoreOfflineInstaller.exe');
-   const output=path.resolve('build/live-calculator-overlay.exe'),stub=fs.readFileSync(stubPath);
+   const output=path.resolve('build/live-'+id+'-overlay.exe'),stub=fs.readFileSync(stubPath);
    const cap=384*1024*1024;
-   let fd=null,written=0,complete=false;
-   const report={target:'Calculator',status:'failed',stages:{}};
+   let fd=null,written=0,complete=false,created=false;
+   const report={target:label,id,status:'failed',stages:{}};
    try{
     await page.exposeFunction('msoWrite',data=>{
      if(typeof data!=='string'||data.length>6*1024*1024)throw Error('Invalid bridge chunk');
      const b=Buffer.from(data,'base64');
      if(!b.length||b.length>4*1024*1024||written+b.length>cap)throw Error('Overlay size limit');
-     if(fd===null)fd=fs.openSync(output,'wx');
+     if(fd===null){fd=fs.openSync(output,'wx');created=true;}
      for(let p=0;p<b.length;)p+=fs.writeSync(fd,b,p,b.length-p);
      written+=b.length;
     });
-    const result=await page.evaluate(async({stub64,cap})=>{
+    const result=await page.evaluate(async({stub64,cap,id,expected})=>{
      const f=module.exports,out={stages:{}};
      try{
-      const catalog=await f.discoverCatalog('9WZDNCRFHVN5','US');
-      out.stages.catalog={ok:catalog.categories.length>0,source:catalog.source};
+      const catalog=await f.discoverCatalog(id,'US');
+      const binding=f.selectProductBinding(id,catalog.families||[]);
+      out.stages.catalog={ok:catalog.categories.length>0,source:catalog.source,families:catalog.families||[],binding};
+      if(!binding.family||binding.family.toLowerCase()!==expected.toLowerCase()+'_8wekyb3d8bbwe')throw Error('Product binding is missing or conflicts with expected test identity');
       const resolved=await f.resolveFE3(catalog.categories,'US');
       out.stages.fe3={ok:resolved.files.some(x=>x.url),count:resolved.files.length,warnings:resolved.warnings.length};
-      const ranked=f.rankMainCandidates(resolved.files,'Microsoft.WindowsCalculator','x64');
+      const ranked=f.rankMainCandidates(resolved.files,binding.family,'x64');
       out.stages.ranking={count:ranked.length,candidates:ranked.slice(0,5).map(x=>({version:x.version,bundle:x.bundle,architecture:x.architecture}))};
       let selected;
       try{
-       const result=await f.autoPlan(resolved.files,'Microsoft.WindowsCalculator','x64','10.0.26100.0',()=>{},true);
+       const result=await f.autoPlan(resolved.files,binding.family,'x64','10.0.26100.0',()=>{},true);
        selected=result.items;
        const size=selected.reduce((n,x)=>n+x.size,0);
        if(size>cap-8*1024*1024)throw Error('Package total exceeds integration budget');
@@ -105,7 +110,7 @@ async function transport(o){
       await f.buildArchive(sink,native,selected,f.downloadChunks);
       out.stages.archive={ok:true};return out;
      }catch(e){out.error=e.message;return out;}
-    },{stub64:stub.toString('base64'),cap});
+    },{stub64:stub.toString('base64'),cap,id,expected});
     report.stages=result.stages;if(result.error)report.error=result.error;
     if(fd!==null){fs.closeSync(fd);fd=null;}
     if(result.stages.archive?.ok){
@@ -116,7 +121,7 @@ async function transport(o){
     }
    }finally{
     if(fd!==null)fs.closeSync(fd);
-    if(written&&fs.existsSync(output))fs.unlinkSync(output);
+    if(created&&fs.existsSync(output))fs.unlinkSync(output);
     report.status=complete?'passed':'failed';
     report.writtenBytes=written;
     fs.writeFileSync('live-overlay-report.json',JSON.stringify(report,null,2));
@@ -130,7 +135,7 @@ async function transport(o){
     const f=module.exports,out={label,id,stages:{}};
     const mark=(stage,detail)=>out.stages[stage]=detail;
     let categories;
-    try{const data=await f.discoverCatalog(id,'US');categories=data.categories;mark('catalog',{ok:categories.length>0,source:data.source,categories:categories.length,errors:data.errors});}
+    try{const data=await f.discoverCatalog(id,'US');categories=data.categories;mark('catalog',{ok:categories.length>0,source:data.source,categories:categories.length,families:data.families||[],binding:f.selectProductBinding(id,data.families||[]),errors:data.errors});}
     catch(e){categories=[];mark('catalog',{ok:false,error:e.message});}
     const endpoint='https://fe3.delivery.mp.microsoft.com/ClientWebService/client.asmx';
     const call=async(url,body)=>f.requestText(url,'POST',body,'application/soap+xml; charset=utf-8');
