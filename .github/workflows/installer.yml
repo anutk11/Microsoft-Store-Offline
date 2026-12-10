@@ -7,6 +7,8 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Configure and build x64
         run: |
           cmake -S installer -B build -A x64 -DMSO_BUILD_DIAGNOSTICS=ON
