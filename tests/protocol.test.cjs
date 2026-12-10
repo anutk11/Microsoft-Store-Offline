@@ -93,3 +93,23 @@ test('range diagnostics identify transport without exposing signed URL or server
  assert.equal(f.rangeNetworkDetail({status:0,error:'@connect permission denied '+url},url),'http://tlu.dl.delivery.mp.microsoft.com; status 0; permission denied');
  assert.equal(f.rangeNetworkDetail({status:403,error:'arbitrary response body secret'},url),'http://tlu.dl.delivery.mp.microsoft.com; status 403');
 });
+
+test('catalog binding uses category-scoped full package family and refuses conflicts',()=>{
+ const cat='12345678-1234-1234-1234-123456789abc',pfn='Example.App_8wekyb3d8bbwe';
+ const sku=d=>({FulfillmentData:d});
+ const data={WuCategoryId:cat,PackageFamilyName:pfn};
+ const b={Payload:{Skus:[sku(data),sku(JSON.stringify(data)),sku({PackageFamilyName:'Other.App_8wekyb3d8bbwe'}),sku({WuCategoryId:cat,PackageFamilyName:'bad'})]}};
+ assert.deepEqual(f.catalogFamilies(b,'StoreEdge'),[pfn.toLowerCase()]);
+ assert.deepEqual(f.catalogFamilies({Product:{DisplaySkuAvailabilities:[{Sku:{Properties:sku(data)}}]}},'DisplayCatalog'),[pfn.toLowerCase()]);
+ assert.deepEqual(f.selectProductBinding('UNKNOWN',[pfn.toLowerCase()]),{family:pfn.toLowerCase(),source:'catalog'});
+ assert.equal(f.selectProductBinding('UNKNOWN',[pfn.toLowerCase(),'other.app_8wekyb3d8bbwe']).family,null);
+ assert.equal(f.selectProductBinding('9WZDNCRFHVN5',[pfn.toLowerCase()]).source,'conflict');
+ assert.equal(f.selectProductBinding('9WZDNCRFHVN5',[]).family,'Microsoft.WindowsCalculator_8wekyb3d8bbwe');
+ assert.equal(f.selectProductBinding('UNKNOWN',[]).family,null);
+});
+test('full-family ranking excludes same-name packages of a different publisher',()=>{
+ const base={name:'app.msix',kind:'msix',url:'https://tlu.dl.delivery.mp.microsoft.com/a',sha256:'a'.repeat(64)};
+ const rows=[{...base,identifier:'Example.App_9.0.0.0_x64__0000000000000'},{...base,identifier:'Example.App_1.0.0.0_x64__8wekyb3d8bbwe'}];
+ assert.deepEqual(f.mainChoices(rows,'example.app_8wekyb3d8bbwe','x64'),[1]);
+ assert.deepEqual(f.mainChoices(rows,'Example.App','x64'),[0,1]);
+});
