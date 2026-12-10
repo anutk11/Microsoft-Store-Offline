@@ -6,6 +6,7 @@ import sys
 import tempfile
 
 exe=str(pathlib.Path(sys.argv[1]).resolve())
+diagnostics="--diagnostics" in sys.argv[2:]
 
 def run(args, expected, marker, **kwargs):
     p=subprocess.run([exe,*args],timeout=30,capture_output=True,text=True,errors="replace",**kwargs)
@@ -13,8 +14,15 @@ def run(args, expected, marker, **kwargs):
     assert marker in p.stdout+p.stderr,(args,p.stdout,p.stderr)
     return p
 
-run(["--help"],0,"local POC",input="")
-run(["--self-test"],0,"SELF_TEST_PASS",input="")
+help_result=run(["--help"],0,"Microsoft Store Offline installer",input="")
+assert ("--self-test" in help_result.stdout)==diagnostics
+if diagnostics:
+    run(["--self-test"],0,"SELF_TEST_PASS",input="")
+else:
+    run(["--self-test"],2,"Invalid arguments",input="")
+    binary=pathlib.Path(exe).read_bytes()
+    for marker in ("SELF_TEST_PASS","--self-test","local POC","Unicode URI must preserve UTF-16","Example.Lib_2.0.0.0_x64__abc"):
+        assert marker.encode("ascii") not in binary and marker.encode("utf-16le") not in binary,marker
 run(["--inspect",r"\\server\share\test.msix"],2,"absolute local",input="")
 p=run(["--install"],2,"Invalid arguments",input="")
 assert "Invalid arguments" in p.stderr
@@ -31,9 +39,9 @@ with tempfile.TemporaryDirectory() as d:
     out=pathlib.Path(d)/"stdout.txt"
     err=pathlib.Path(d)/"stderr.txt"
     with out.open("wb") as o,err.open("wb") as e:
-        p=subprocess.run([exe,"--self-test"],stdin=subprocess.DEVNULL,stdout=o,stderr=e,timeout=30)
+        p=subprocess.run([exe,"--help"],stdin=subprocess.DEVNULL,stdout=o,stderr=e,timeout=30)
         assert p.returncode==0,p.returncode
-    assert b"SELF_TEST_PASS" in out.read_bytes()
+    assert b"Microsoft Store Offline installer" in out.read_bytes()
     assert not err.read_bytes()
     with out.open("wb") as o,err.open("wb") as e:
         p=subprocess.run([exe,"--install"],stdin=subprocess.DEVNULL,stdout=o,stderr=e,timeout=30)
