@@ -44,3 +44,7 @@ Manual acceptance still required: both languages, 100/150/200% system DPI, long 
 ## Production and diagnostic targets (0.5.36)
 
 The default build produces StoreOfflineInstaller.exe without the self-test entrypoint or fixture strings. Configure with `-DMSO_BUILD_DIAGNOSTICS=ON` to additionally build StoreOfflineInstallerDiagnostics.exe; only that executable supports `--self-test`. The production executable retains `--help`, `--inspect`, `--check`, `--archive-check`, `--embedded-check`, and explicit consent for GUI/embedded CLI. CI tests the diagnostic binary separately and runs non-deploying archive, preflight and CLI integration tests on the actual production binary. The embedding tool rejects diagnostic fixture markers in ASCII and UTF-16LE. No trust checks or validation code are removed. Only production binaries are embedded or distributed. Release candidate status is conditional on CI and the remaining real-browser and clean-VM acceptance tests.
+
+## Offline licensing diagnostics
+
+After successful deployment, a best-effort read-only current-user PackageManager query reports SignatureKind=Store (or Developer, Enterprise, System, None, Unknown). The Store-only informational note appears on the GUI success screen and CLI. Query errors or ambiguous bundle registration do not change INSTALL_SUCCESS or its exit code. No automatic launch, license acquisition or policy changes are performed.

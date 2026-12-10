@@ -97,3 +97,24 @@ test('v2 canonical metadata retains strict integrity fields and safe display lab
  for(const displayName of ['ms-resource:AppName','\u202eFake','\u0000test','a'.repeat(257),''])assert.equal(Buffer.from(archiveManifest([{...main,displayName}]).displayNameUtf8,'hex').toString(),'Example.App');
  assert.throws(()=>archiveManifest([{...main,targetArch:'invalid'}]),/Invalid installer target/);
 });
+
+test('v3 FE3 source hint preserves hashes and v1/v2 compatibility',()=>{
+ const {archiveManifest}=require('../userscript/Microsoft-Store-Offline.user.js');
+ const item={file:'main.msix',identity:'Example.App_1.0.0.0_x64__0000000000000',sha256:'a'.repeat(64)};
+ assert.equal(archiveManifest([item]).version,1);
+ const target={...item,targetArch:'x64',displayName:'Example'};
+ assert.equal(archiveManifest([target]).version,2);
+ const v3=archiveManifest([{...target,mainKind:'store-msix'}]);
+ assert.deepEqual(Object.keys(v3),['version','displayNameUtf8','target','mainKind','files']);
+ assert.equal(v3.version,3);assert.equal(v3.mainKind,'store-msix');assert.deepEqual(v3.files,[item]);
+});
+
+test('packagePlan carries FE3 source hint only on the main target item',()=>{
+ const manifest={name:'Example.App',publisher:'CN=Test',version:'1.0.0.0',architecture:'x64'};
+ const file={name:'app.msix',kind:'msix',size:3,url:'https://tlu.dl.delivery.mp.microsoft.com/a',identifier:'Example.App_1.0.0.0_x64__'+publisherId(manifest.publisher),sha256:'a'.repeat(64),origin:{categories:[],market:'US',arch:'x64',os:'10.0.26100.0'}};
+ const plan={status:'manifest-plan-unverified',targetArch:'x64',main:{file,manifest},dependencies:[]};
+ const {archiveManifest}=require('../userscript/Microsoft-Store-Offline.user.js');
+ assert.equal(packagePlan(plan)[0].mainKind,'store-msix');
+ assert.equal(archiveManifest(packagePlan(plan)).version,3);
+ delete file.origin;assert.equal(archiveManifest(packagePlan(plan)).version,2);
+});

@@ -17,7 +17,13 @@ try{
  assert(!q('encryptedNotice').hidden&&q('encryptedDetails').hidden,'encrypted-only warning');
  f.renderEncryptedNotice({encrypted:0,encryptedOnly:false},q('encryptedNotice'),q('encryptedDetails'));
  assert(q('encryptedNotice').hidden&&q('encryptedDetails').hidden,'clears stale notice');
- assert(!q('advanced').open,'advanced settings collapsed');
+ f.renderOfflineNotice({compatible:1,official:[{compatibility:'match'}]},q('storeLicenseInfo'),q('win32LicenseInfo'),q('win32Recommendation'));
+  assert(!q('storeLicenseInfo').hidden&&q('storeLicenseInfo').classList.contains('info')&&!q('storeLicenseInfo').classList.contains('warning'),'Store licensing is info, not warning');
+  assert(!q('win32LicenseInfo').hidden&&q('win32LicenseInfo').classList.contains('positive')&&q('win32LicenseInfo').textContent.includes('ClipSVC'),'Win32 licensing label');
+  assert(!q('win32Recommendation').hidden,'compatible standalone Win32 recommendation');
+  f.renderOfflineNotice({compatible:0,official:[]},q('storeLicenseInfo'),q('win32LicenseInfo'),q('win32Recommendation'));
+  assert(q('storeLicenseInfo').hidden&&q('win32LicenseInfo').hidden&&q('win32Recommendation').hidden,'offline notices clear');
+  assert(!q('advanced').open,'advanced settings collapsed');
  q('arch').value='arm64';q('arch').dispatchEvent(new Event('change'));
  assert(q('targetSummary').textContent.includes('ARM64')&&!q('check').disabled,'manual override shown');
  q('market').value='IL';q('market').dispatchEvent(new Event('change'));

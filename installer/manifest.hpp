@@ -5,7 +5,7 @@
 #include <map>
 namespace msomanifest {
 struct Item {std::string file,sha256,identity;};
-struct Display {unsigned version=1;std::string nameUtf8,target;};
+struct Display {unsigned version=1;std::string nameUtf8,target,mainKind;};
 class Parser {
     const std::string& s;size_t p=0;
     void lit(const std::string& x){msozip::ok(s.compare(p,x.size(),x)==0,"Invalid canonical manifest");p+=x.size();}
@@ -23,8 +23,8 @@ public:
     explicit Parser(const std::string& input):s(input){}
     std::vector<Item> parse(Display* display=nullptr){
         Display info;
-        if(s.compare(0,12,"{\"version\":2")==0){
-            info.version=2;lit("{\"version\":2,\"displayNameUtf8\":\"");
+        if(s.compare(0,12,"{\"version\":2")==0||s.compare(0,12,"{\"version\":3")==0){
+            info.version=s[11]=='3'?3u:2u;lit(info.version==3?"{\"version\":3,\"displayNameUtf8\":\"":"{\"version\":2,\"displayNameUtf8\":\"");
             auto hex=field(1024);
             msozip::ok(hex.size()%2==0,"Invalid display name encoding");
             auto digit=[](char c)->unsigned{
@@ -34,6 +34,7 @@ public:
             for(size_t i=0;i<hex.size();i+=2)info.nameUtf8.push_back(static_cast<char>((digit(hex[i])<<4)|digit(hex[i+1])));
             lit(",\"target\":\"");info.target=field(5);
             msozip::ok(info.target=="x64"||info.target=="x86"||info.target=="arm64","Invalid installer target");
+            if(info.version==3){lit(",\"mainKind\":\"");info.mainKind=field(16);msozip::ok(info.mainKind=="store-msix","Invalid main package kind");}
             lit(",\"files\":[");
         }else lit("{\"version\":1,\"files\":[");
         if(display)*display=info;

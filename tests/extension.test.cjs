@@ -55,3 +55,15 @@ test('stream response delivers reader without buffering payload',async()=>{
  const r=await new Promise((resolve,reject)=>request({...range,responseType:'stream',headers:{Range:'bytes=0-'},onloadstart:resolve,onerror:reject},async()=>reply([1,2,3,4])));
  const reader=r.response.getReader();assert.deepEqual([...(await reader.read()).value],[1,2,3,4]);assert((await reader.read()).done);
 });
+
+test('shared offline notices are conditional and cleared',()=>{
+ const {renderOfflineNotice}=require('../userscript/Microsoft-Store-Offline.user.js');
+ const store={},win32={},recommend={};
+ renderOfflineNotice({compatible:1,official:[{compatibility:'match'}]},store,win32,recommend);
+ assert.equal(store.hidden,false);assert.match(store.textContent,/רישיון מקומי/);
+ assert.equal(win32.hidden,false);assert.match(win32.textContent,/ClipSVC/);assert.match(win32.textContent,/Web Bootstrapper/);
+ assert.equal(recommend.hidden,false);
+ renderOfflineNotice({compatible:1,official:[{compatibility:'different'}]},store,win32,recommend);assert.equal(recommend.hidden,true);
+ renderOfflineNotice({compatible:0,official:[]},store,win32,recommend);
+ for(const element of [store,win32,recommend]){assert.equal(element.hidden,true);assert.equal(element.textContent,'');}
+});

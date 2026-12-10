@@ -9,6 +9,15 @@ assert.equal(manifest.version,src.match(/^\/\/ @version\s+(\S+)/m)[1]);
 assert.equal(manifest.manifest_version,3);
 assert.deepEqual(Object.keys(entries).sort(),['arm64','x64','x86']);
 assert(!manifest.web_accessible_resources&&!manifest.externally_connectable);
+// Compare licensing behavior of the actual packaged engines, not just source.
+for(const offers of [{compatible:0,official:[]},{compatible:1,official:[]},{compatible:0,official:[{compatibility:'match'}]},{compatible:1,official:[{compatibility:'match'}]},{compatible:1,official:[{compatibility:'different'}]}]){
+ const rendered=engine=>{const elements=[{},{},{}];engine.renderOfflineNotice(offers,...elements);return elements;};
+ assert.deepEqual(rendered(f),rendered(u));
+}
+const hint={file:'main.msix',identity:'Example.App_1.0.0.0_x64__0000000000000',sha256:'a'.repeat(64),targetArch:'x64',displayName:'Example',mainKind:'store-msix'};
+assert.deepEqual(f.archiveManifest([hint]),u.archiveManifest([hint]));
+assert.equal(f.archiveManifest([hint]).version,3);
+console.log('MV3_SHARED_LICENSING_PASS');
 const load=async(resource,size)=>{
  const b=fs.readFileSync(path.join(root,resource));assert.equal(b.length,size);
  return new Uint8Array(b);

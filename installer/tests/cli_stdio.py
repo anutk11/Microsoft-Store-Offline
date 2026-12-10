@@ -17,7 +17,8 @@ def run(args, expected, marker, **kwargs):
 help_result=run(["--help"],0,"StorePack Offline installer",input="")
 assert ("--self-test" in help_result.stdout)==diagnostics
 if diagnostics:
-    run(["--self-test"],0,"SELF_TEST_PASS",input="")
+    result=run(["--self-test"],0,"SELF_TEST_PASS",input="")
+    assert "LICENSE_DIAGNOSTICS_PASS" in result.stdout,result.stdout
 else:
     run(["--self-test"],2,"Invalid arguments",input="")
     binary=pathlib.Path(exe).read_bytes()

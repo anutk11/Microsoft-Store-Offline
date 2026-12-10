@@ -64,6 +64,11 @@ with tempfile.TemporaryDirectory() as d:
     check('valid unsigned package preflight',metadata(valid),0,'EMBEDDED_PREFLIGHT_PASS')
     v2={'version':2,'displayNameUtf8':'מחשבון'.encode('utf-8').hex(),'target':'x64','files':[item]}
     check('v2 UTF-8 display preflight',metadata(v2),0,'Manifest v2 target: x64')
+    v3={'version':3,'displayNameUtf8':v2['displayNameUtf8'],'target':'x64','mainKind':'store-msix','files':[item]}
+    check('v3 Store source hint',metadata(v3),0,'MainKind=store-msix')
+    check('v3 invalid kind',metadata(dict(v3,mainKind='unknown')),2,'Invalid main package kind')
+    check('v3 wrong architecture',metadata(dict(v3,target='arm64')),2,'Installer target does not match native engine')
+    check('v3 duplicate kind',metadata(v3).replace(b'"mainKind":"store-msix"',b'"mainKind":"store-msix","mainKind":"store-msix"'),2,'Invalid canonical manifest')
     check('v2 malformed hex',metadata(dict(v2,displayNameUtf8='zz')),2,'Invalid display name encoding')
     check('v2 invalid UTF-8',metadata(dict(v2,displayNameUtf8='ff')),2,'Invalid display name UTF-8')
     check('v2 NUL label',metadata(dict(v2,displayNameUtf8='00')),2,'Unsafe display name character')

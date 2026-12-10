@@ -17,6 +17,7 @@
 #include <array>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -356,6 +357,52 @@ static bool validDeploymentRoles(const std::vector<Identity>& identities){
 static DeploymentOptions resourceOptions(bool bundle,bool all){
     return bundle&&all?DeploymentOptions::InstallAllResources:DeploymentOptions::None;
 }
+// Read-only post-deployment diagnosis; the unsigned archive hint is not proof.
+using Windows::ApplicationModel::PackageSignatureKind;
+static std::optional<PackageSignatureKind> installedSignature;
+template<class Query> static std::optional<PackageSignatureKind> bestEffortSignature(Query&& query) noexcept {
+    try{return query();}catch(...){return std::nullopt;}
+}
+static std::optional<PackageSignatureKind> queryMainSignature(const PackageManager& manager,const Identity& wanted,bool bundle) noexcept {
+    return bestEffortSignature([&]()->std::optional<PackageSignatureKind>{
+        try{
+            const auto exact=manager.FindPackageForUser(L"",wanted.full);
+            if(exact&&lower(std::wstring(exact.Id().FullName()))==lower(wanted.full))return exact.SignatureKind();
+        }catch(...){}
+        if(!bundle)return std::nullopt;
+        // A bundle can register its selected app rather than its neutral ID.
+        // Only a unique current-user app in the exact family is accepted.
+        const auto first=wanted.full.find(L'_'),last=wanted.full.rfind(L'_');
+        if(first==std::wstring::npos||last==first)return std::nullopt;
+        const auto family=wanted.full.substr(0,first)+wanted.full.substr(last);
+        std::optional<PackageSignatureKind> kind;
+        unsigned matches=0;
+        for(const auto& package:manager.FindPackagesForUser(L"",family)){
+            if(package.IsFramework()||package.IsResourcePackage()||package.IsBundle())continue;
+            const auto id=package.Id();
+            if(lower(std::wstring(id.FamilyName()))!=lower(family)||std::wstring(id.Publisher())!=wanted.publisher)continue;
+            if(++matches!=1)return std::nullopt;
+            kind=package.SignatureKind();
+        }
+        return kind;
+    });
+}
+static const wchar_t* signatureName(std::optional<PackageSignatureKind> kind) noexcept {
+    if(!kind)return L"Unknown";
+    switch(*kind){
+    case PackageSignatureKind::None:return L"None";
+    case PackageSignatureKind::Store:return L"Store";
+    case PackageSignatureKind::Developer:return L"Developer";
+    case PackageSignatureKind::Enterprise:return L"Enterprise";
+    case PackageSignatureKind::System:return L"System";
+    default:return L"Unknown";
+    }
+}
+static constexpr wchar_t storeLicenseCli[]=L"Note: First launch on machines without a cached/OEM Store license may require brief online reactive licensing (ClipSVC).";
+static const wchar_t* storeLicenseGui(){
+    return tr(L"If this application does not open on a fully disconnected computer without a local Store license, its first launch may require a brief online Windows license check (no Microsoft account needed in the tested scenario).",
+        L"אם האפליקציה לא נפתחת במחשב מנותק לחלוטין ללא רישיון Store מקומי, ייתכן שנדרש חיבור קצר וחד-פעמי לרשת בהפעלה הראשונה לאימות רישיון Windows (ללא חשבון מיקרוסופט בתרחיש שנבדק).");
+}
 static int deploy(const std::vector<Uri>& uris,const std::vector<Identity>& identities,bool bundle=false,bool allResources=false){
     require(!uris.empty()&&uris.size()==identities.size(),"Deployment identity count mismatch");
     require(validDeploymentRoles(identities),"Invalid deployment roles: main must be an application and dependencies must be standalone frameworks");
@@ -407,6 +454,11 @@ static int deploy(const std::vector<Uri>& uris,const std::vector<Identity>& iden
         std::wcerr<<L"Packages are in use. Close the listed applications normally, or restart Windows and retry. No processes were forcibly closed.\n";
     check_hresult(error);
     std::wcout<<L"INSTALL_SUCCESS\n";
+    installedSignature=queryMainSignature(manager,identities.front(),bundle);
+    try{
+        std::wcout<<L"SignatureKind="<<signatureName(installedSignature)<<L"\n";
+        if(installedSignature==PackageSignatureKind::Store)std::wcout<<storeLicenseCli<<L"\n";
+    }catch(...){} // Diagnostic output must not change the success result.
     return 0;
 }
 static constexpr wchar_t installerTitle[]=L"StorePack Offline";
@@ -467,7 +519,8 @@ static bool confirmGui(const std::vector<Identity>& ids,const std::wstring& labe
 static void showOutcome(int code,uint32_t hr,const std::wstring& detail){
     const bool error=code!=0;
     const auto heading=error?tr(L"Installation did not complete",L"ההתקנה לא הושלמה"):tr(L"Installation completed",L"ההתקנה הושלמה");
-    const std::wstring body=error?friendlyError(hr):tr(L"Open the application from the Start menu.",L"ניתן לפתוח את האפליקציה מתפריט ההתחלה.");
+    std::wstring body=error?friendlyError(hr):tr(L"Open the application from the Start menu.",L"ניתן לפתוח את האפליקציה מתפריט ההתחלה.");
+    if(!error&&installedSignature==PackageSignatureKind::Store)body+=std::wstring(L"\n\n")+storeLicenseGui();
     auto diagnostic=detail+L"\n"+deploymentDiagnostic;
     if(diagnostic.size()>8192)diagnostic.resize(8192);
     int result=IDOK;
@@ -506,6 +559,11 @@ static void selfTest(){
     require(!frameworkKey(L"Example.Lib_3.0.0.0_x64_en-us_abc",resource)&&!frameworkKey(L"Example.Lib_65536.0.0.0_x64__abc",resource),"framework rejects resource or malformed version");
     HashContext ctx;unsigned char abc[]={'a','b','c'};ctx.add(abc,3);
     require(ctx.finish()==L"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","SHA-256 known answer");
+    require(bestEffortSignature([]{return PackageSignatureKind::Store;})==PackageSignatureKind::Store,"Store signature diagnostic");
+    require(bestEffortSignature([]()->PackageSignatureKind{throw std::runtime_error("simulated");})==std::nullopt,"Signature query failure is nonfatal");
+    require(bestEffortSignature([]()->PackageSignatureKind{throw hresult_error(E_FAIL);})==std::nullopt,"WinRT signature query failure is nonfatal");
+    require(std::wstring(signatureName(PackageSignatureKind::Store))==L"Store"&&std::wstring(signatureName(PackageSignatureKind::None))==L"None"&&std::wstring(signatureName(std::nullopt))==L"Unknown","Signature CLI label");
+    std::wcout<<L"LICENSE_DIAGNOSTICS_PASS\n";
     std::wcout<<L"SELF_TEST_PASS\n";
 }
 #endif
@@ -559,7 +617,7 @@ static int run(int argc,wchar_t** argv){
     }
     require(validDeploymentRoles(identities),"Invalid deployment roles: main must be an application and dependencies must be standalone frameworks");
     if(mode==L"--check"){std::wcout<<L"PREFLIGHT_PASS (hash, identity and roles only; Windows trust not yet checked)\n";return 0;}
-    return deploy(uris,identities);
+    return deploy(uris,identities,isBundle(files.front()->path));
 }
 static bool validStdHandle(HANDLE h){
     return h&&h!=INVALID_HANDLE_VALUE&&GetFileType(h)!=FILE_TYPE_UNKNOWN;
