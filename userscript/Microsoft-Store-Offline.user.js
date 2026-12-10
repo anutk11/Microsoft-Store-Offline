@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Store Offline
 // @namespace    ms-store-offline
-// @version      0.5.23
+// @version      0.5.24
 // @description  Experimental offline installer builder; offline compatibility not guaranteed.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -877,9 +877,18 @@
     need(new Sha256().update(b).finish()===EMBEDDED_STUB.sha256,'Native stub SHA-256 mismatch');return b;
   }
 
+  function classifyOffers(installers,files,family,arch){
+    const official=installers.filter(x=>x.kind==='win32'&&safeHttps(x.url));
+    const main=files.filter(x=>x.kind==='msix'&&x.url);
+    // A dependency alone must not turn an encrypted product into a supported one.
+    const compatible=mainChoices(main,family,arch);
+    const encrypted=files.filter(x=>x.kind==='encrypted'&&(!family||matchesFamily(x.identifier,family)));
+    return {official,main,compatible:compatible.length,encrypted:encrypted.length,
+      encryptedOnly:!!family&&encrypted.length>0&&compatible.length===0};
+  }
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     let host=document.getElementById(ID);
@@ -925,11 +934,13 @@
     <button id="toggle">יצירת מתקין אופליין</button>
     <section hidden dir="rtl">
       <header><h2>מתקין אופליין</h2><button id="close" aria-label="סגור">×</button></header>
-      <small>Microsoft Store Offline · 0.5.23 · Windows x64</small>
+      <small>Microsoft Store Offline · 0.5.24 · Windows x64</small>
       <p>יצירת קובץ EXE אחד עם החבילות הנדרשות. התאימות והרישוי תלויים באפליקציה.</p>
       <div class="step"><div class="stepTitle"><span class="num">1</span> איתור האפליקציה</div>
         <button id="check" class="wide">אתר חבילות בחנות</button>
         <p id="catalogStatus" class="status" role="status"></p>
+        <div id="officialPanel" class="summary" hidden><strong>מתקינים מקוריים לפי נתוני החנות</strong><p>קישורים למתקיני Win32. לא נארזו או אומתו כאן; ייתכן שנדרש חיבור לרשת.</p><div id="officialLinks"></div></div>
+        <p id="encryptedNotice" class="warning" hidden></p>
       </div>
       <details><summary>הגדרות ופרטי איתור</summary>
         <label class="field">שוק <select id="market"><option>US</option><option>IL</option></select></label>
@@ -961,6 +972,8 @@
     const section=shadow.querySelector('section'),check=shadow.querySelector('#check'),out=shadow.querySelector('#catalogRaw'),links=shadow.querySelector('#links');
     shadow.querySelector('#toggle').onclick=()=>{section.hidden=!section.hidden;};
     shadow.querySelector('#close').onclick=()=>{section.hidden=true;};
+    const officialPanel=shadow.querySelector('#officialPanel'),officialLinks=shadow.querySelector('#officialLinks'),encryptedNotice=shadow.querySelector('#encryptedNotice');
+    const clearOffers=()=>{officialPanel.hidden=true;officialLinks.replaceChildren();encryptedNotice.hidden=true;encryptedNotice.textContent='';};
     const catalogStatus=shadow.querySelector('#catalogStatus'),planSummary=shadow.querySelector('#planSummary'),advanced=shadow.querySelector('#advanced');
     const planPanel=shadow.querySelector('#planPanel'),planSelect=shadow.querySelector('#mainCandidate'),planButton=shadow.querySelector('#plan'),planResult=shadow.querySelector('#planResult');
     const save=shadow.querySelector('#save'),cancel=shadow.querySelector('#cancel'),downloadStatus=shadow.querySelector('#downloadStatus');
@@ -971,7 +984,7 @@
     const showReady=()=>{planSummary.textContent='מוכן ליצירת מתקין · '+ready.length+' חבילות · '+(ready.reduce((a,x)=>a+x.size,0)/1048576).toFixed(1)+' MiB';};
     const planNotice=msg=>{planSummary.textContent=msg;planResult.textContent=msg;};
     for(const el of [planSelect,shadow.querySelector('#arch'),shadow.querySelector('#os'),shadow.querySelector('#allowHttp')])el.addEventListener('change',invalidate);
-    shadow.querySelector('#market').addEventListener('change',()=>{invalidate();candidates=[];family=null;planPanel.hidden=true;catalogStatus.textContent='השוק השתנה. יש לאתר חבילות מחדש.';});
+    shadow.querySelector('#market').addEventListener('change',()=>{invalidate();clearOffers();candidates=[];family=null;planPanel.hidden=true;catalogStatus.textContent='השוק השתנה. יש לאתר חבילות מחדש.';});
     function refreshChoices(){
       planSelect.replaceChildren();
       for(const index of mainChoices(candidates,family,shadow.querySelector('#arch').value)){
@@ -985,7 +998,7 @@
       if(!family)advanced.open=true;
     }
     const resetTarget=()=>{
-      candidates=[];family=null;planSelect.replaceChildren();planPanel.hidden=true;
+      clearOffers();candidates=[];family=null;planSelect.replaceChildren();planPanel.hidden=true;
       catalogStatus.textContent='יעד Windows השתנה. יש לאתר חבילות מחדש.';
     };
     shadow.querySelector('#arch').addEventListener('change',resetTarget);
@@ -1063,7 +1076,7 @@
       finally{busy=false;auto.disabled=false;planButton.disabled=!planSelect.options.length;check.disabled=false;}
     };
     check.onclick=async()=>{
-      if(busy)return;busy=true;invalidate();const attempt=revision;check.disabled=true;catalogStatus.textContent='מאתר חבילות במיקרוסופט…';out.textContent='Checking Microsoft endpoints…';links.replaceChildren();planPanel.hidden=true;planSelect.replaceChildren();planResult.textContent='';candidates=[];family=null;
+      if(busy)return;busy=true;invalidate();const attempt=revision;check.disabled=true;catalogStatus.textContent='מאתר חבילות במיקרוסופט…';out.textContent='Checking Microsoft endpoints…';links.replaceChildren();clearOffers();planPanel.hidden=true;planSelect.replaceChildren();planResult.textContent='';candidates=[];family=null;
       try{
         const urls=endpoints(id,shadow.querySelector('#market').value);
         const market=shadow.querySelector('#market').value;
@@ -1073,19 +1086,28 @@
         if(revision!==attempt||!host.isConnected||current!==id||shadow.querySelector('#market').value!==market)return;
         const value=x=>x.status==='fulfilled'?x.value:{error:String(x.reason)};
         out.textContent=JSON.stringify({productId:id,offlineStatus:'unverified',catalog:value(r[0]),installers:value(r[1]),fe3:value(r[2])},null,2);
-        if(r[1].status==='fulfilled')for(const item of r[1].value){
-          if(item.kind!=='win32')continue;
-          const a=document.createElement('a');a.href=item.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent='Original '+item.type+' ('+(item.architecture||'unknown arch')+') – offline and hash not verified';links.append(a,document.createElement('br'));
-        }
         const binding=selectProductBinding(id,r[0].status==='fulfilled'?r[0].value.families||[]:[]);
         family=binding.family;
-        if(r[2].status==='fulfilled'){
-          candidates=r[2].value.files.filter(f=>f.kind==='msix'&&f.url);
-          refreshChoices();
-          catalogStatus.textContent=candidates.length?'נמצאו '+candidates.length+' חבילות מועמדות.':'לא נמצאו חבילות מתאימות ליצירת מתקין.';
-          if(!family)planNotice('לא זוהתה משפחת חבילות חד-משמעית ('+binding.source+'). יש לבחור ידנית.');
+        const offers=classifyOffers(r[1].status==='fulfilled'?r[1].value:[],r[2].status==='fulfilled'?r[2].value.files:[],family,target.arch);
+        officialPanel.hidden=!offers.official.length;
+        for(const item of offers.official){
+          const a=document.createElement('a');a.href=item.url;a.target='_blank';a.rel='noopener noreferrer';
+          a.textContent='מתקין '+item.type+' · '+(item.architecture||'לא ידוע')+' · '+(item.version||'גרסה לא ידועה');
+          officialLinks.append(a,document.createElement('br'));
         }
-        if(r[2].status!=='fulfilled')catalogStatus.textContent='איתור חבילות נכשל. אפשר לעיין בפרטי האיתור.';
+        if(offers.encrypted){
+          encryptedNotice.hidden=false;
+          encryptedNotice.textContent=offers.encryptedOnly?'נמצאו חבילות מוצפנות של האפליקציה, ללא חבילה גלויה מתאימה ליעד. אין יצירת EXE עבורן. ייתכן שנדרש רישיון או התקנה דרך החנות.':'נמצאו גם חבילות מוצפנות. הן אינן נכללות במתקין; הזכאות והרישוי תלויים בחנות.';
+        }
+        candidates=offers.main;
+        refreshChoices();
+        if(offers.encryptedOnly)planPanel.hidden=true;
+        if(offers.compatible&&!offers.encryptedOnly)catalogStatus.textContent='נמצאו חבילות מועמדות ליצירת מתקין.';
+        else if(offers.official.length)catalogStatus.textContent='נמצאו קישורים למתקינים מקוריים.';
+        else if(offers.encryptedOnly)catalogStatus.textContent='לא ניתן ליצור מתקין עבור החבילות המוצפנות.';
+        else if(r[2].status!=='fulfilled')catalogStatus.textContent='איתור חבילות נכשל. אפשר לעיין בפרטי האיתור.';
+        else catalogStatus.textContent='לא נמצאו חבילות מתאימות ליצירת מתקין.';
+        if(!family&&candidates.length)planNotice('לא זוהתה משפחת חבילות חד-משמעית ('+binding.source+'). יש לבחור ידנית.');
         if(r[2].status==='fulfilled')for(const f of r[2].value.files){
           if(!f.url)continue;
           const a=document.createElement('a');a.href=f.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=(f.identifier||f.name)+' – candidate, not verified for offline install';links.append(a,document.createElement('br'));
