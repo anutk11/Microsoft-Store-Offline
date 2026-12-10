@@ -111,7 +111,7 @@ static std::wstring displayLabel(const msomanifest::Display& display){
     return label;
 }
 static int embedded(const std::wstring& path,bool install){
-    DeploymentWindow verification(install&&graphical,L"Checking installer packages",L"Extracting and checking",L"Verifying package contents before installation. Please wait.");
+    DeploymentWindow verification(install&&graphical,tr(L"Checking installer packages",L"בודק את חבילות ההתקנה"),tr(L"Extracting and checking",L"חילוץ ואימות"),tr(L"Verifying package contents before installation. Please wait.",L"מתבצע אימות תוכן החבילות לפני ההתקנה. נא להמתין."));
     verification.update(0);
     msozip::Reader reader{std::filesystem::path(path)};
     msomanifest::Display display;
@@ -143,10 +143,10 @@ static int embedded(const std::wstring& path,bool install){
         const auto staged=stage.write(reader,*it,expected,[&](size_t bytes){
             extracted=msozip::add(extracted,bytes);
             const auto pct=total?static_cast<unsigned>(static_cast<long double>(extracted)*99/total):0;
-            if(verification.active()&&pct!=lastPct){lastPct=pct;verification.update(pct);}
+            if(verification.active()){if(pct!=lastPct){lastPct=pct;verification.update(pct);}else verification.pump();}
         });
         auto file=std::make_unique<LocalFile>(staged);
-        require(sha256(file->h)==expected,"Staged SHA-256 mismatch");
+        require(sha256(file->h,[&]{verification.pump();})==expected,"Staged SHA-256 mismatch");
         auto id=identity(*file);
         require(lower(id.full)==lower(name),"Embedded package identity mismatch");
         require(names.insert(lower(id.full)).second,"Duplicate embedded identity");
