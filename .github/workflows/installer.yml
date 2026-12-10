@@ -13,6 +13,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build --config Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify icon, version and DPI resources
+        shell: pwsh
+        run: ./installer/tests/resources.ps1 -Exe ./build/Release/StoreOfflineInstaller.exe
       - name: Native smoke tests (no deployment)
         shell: pwsh
         run: ./installer/tests/smoke.ps1 -Exe ./build/Release/StoreOfflineInstaller.exe
@@ -89,6 +92,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & build-x86/Release/StoreOfflineInstaller.exe --self-test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify resources on all native architectures
+        shell: pwsh
+        run: |
+          ./installer/tests/resources.ps1 -Exe ./build-x86/Release/StoreOfflineInstaller.exe
+          ./installer/tests/resources.ps1 -Exe ./build-arm64/Release/StoreOfflineInstaller.exe
       - name: Generate and verify compressed standalone userscript
         shell: pwsh
         run: |
