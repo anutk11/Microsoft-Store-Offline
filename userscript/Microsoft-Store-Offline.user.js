@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         Microsoft Store Offline - FE3 POC
+// @name         Microsoft Store Offline
 // @namespace    ms-store-offline
-// @version      0.5.22
+// @version      0.5.23
 // @description  Experimental offline installer builder; offline compatibility not guaranteed.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -32,8 +32,8 @@
   function endpoints(id, market = 'US') {
     if (!validId(id) || !/^[A-Z]{2}$/.test(market)) throw Error('Invalid product or market');
     return {
-      catalog: 'https://displaycatalog.mp.microsoft.com/v7.0/products/'+id+'?fieldsTemplate=Details&market='+market+'&languages=en-US%2Cneutral&catalogIds=4',
-      edgeCatalog: 'https://storeedgefd.dsx.mp.microsoft.com/v9.0/products/'+id+'?market='+market+'&locale=en-us&deviceFamily=Windows.Desktop',
+      catalog: 'https://displaycatalog.mp.microsoft.com/v7.0/products/'+id+'?fieldsTemplate=Details&market='+market+'&languages='+encodeURIComponent(market==='IL'?'he-IL,en-US,neutral':'en-US,neutral')+'&catalogIds=4',
+      edgeCatalog: 'https://storeedgefd.dsx.mp.microsoft.com/v9.0/products/'+id+'?market='+market+'&locale='+encodeURIComponent(market==='IL'?'he-il':'en-us')+'&deviceFamily=Windows.Desktop',
       manifest: 'https://storeedgefd.dsx.mp.microsoft.com/v9.0/packageManifests/'+id+'?Market='+market
     };
   }
@@ -166,9 +166,17 @@
     throw Error(errors.join('; '));
   }
   const BASELINE=[1,2,3,10,11,17,19,2359974,2359977,5143990,5169043,5169044,5169047,8788830,8806526,9125350,9154769,10809856,23110993,23110994,23110995,23110996,23110999,23111000,23111001,23111002,23111003,23111004,24513870,28880263,30077688,30486944,59830006,59830007,59830008,60484010,62450018,62450019,62450020,98959022,98959023,98959024,98959025,98959026,105939029,105995585,106017178,107825194,117765322,129905029,130040030,130040031,130040032,130040033,133399034,138372035,138372036,139536037,139536038,139536039,139536040,142045136,158941041,158941042,158941043,158941044,159776047,160733048,160733049,160733050,160733051,160733055,160733056,161870057,161870058,161870059];
-  function deviceAttributes(market){
-    if(!/^(US|IL)$/.test(market))throw Error('Unsupported market');
-    return ['App=WU_STORE','AppVer=0.0.0.0','DeviceFamily=Windows.Desktop','OSArchitecture=AMD64','OSVersion=10.0.22621.1','InstallationType=Client','FlightRing=Retail','IsFlightingEnabled=0','BranchReadinessLevel=CB','AttrDataVer=21','OSSkuId=48','InstallLanguage=en-'+market,'OSUILocale=en-'+market,'FlightContent=Mainline','UpdateManagementGroup=2'].join(';')+';';
+  function targetProfile(market,arch='x64',os='10.0.22621.1'){
+    need(/^(US|IL)$/.test(market),'Unsupported market');
+    need(['x64','x86','arm64'].includes(arch),'Invalid target architecture');
+    version(os);
+    const language=market==='IL'?'he-IL':'en-US';
+    return {market,arch,os,language,languages:market==='IL'?['he-IL','en-US','en']:['en-US','en']};
+  }
+  function deviceAttributes(market,arch='x64',os='10.0.22621.1'){
+    const profile=targetProfile(market,arch,os);
+    const architecture={x64:'AMD64',x86:'x86',arm64:'ARM64'}[profile.arch];
+    return ['App=WU_STORE','AppVer=0.0.0.0','DeviceFamily=Windows.Desktop','OSArchitecture='+architecture,'OSVersion='+profile.os,'InstallationType=Client','FlightRing=Retail','IsFlightingEnabled=0','BranchReadinessLevel=CB','AttrDataVer=21','OSSkuId=48','InstallLanguage='+profile.language,'OSUILocale='+profile.language,'FlightContent=Mainline','UpdateManagementGroup=2'].join(';')+';';
   }
   function soapEnvelope(action,body,uuid,now,secured=false){
     if(!['SyncUpdates','GetExtendedUpdateInfo2'].includes(action))throw Error('Invalid action');
@@ -181,15 +189,15 @@
     return '<cookie><Expiration>'+xmlEscape(cookie.expires)+'</Expiration><EncryptedData>'+xmlEscape(cookie.data)+'</EncryptedData></cookie>';
   }
   function tags(name,values,inner){return '<'+name+'>'+values.map(v=>'<'+inner+'>'+xmlEscape(v)+'</'+inner+'>').join('')+'</'+name+'>';}
-  function syncEnvelope(category,cookie,market,uuid,now){
+  function syncEnvelope(category,cookie,market,uuid,now,arch='x64',os='10.0.22621.1'){
     if(!guid(category))throw Error('Invalid category');
-    const attrs=deviceAttributes(market),lang='en-'+market;
-    const body=cookieXML(cookie)+'<parameters><ExpressQuery>false</ExpressQuery>'+tags('InstalledNonLeafUpdateIDs',BASELINE,'int')+'<OtherCachedUpdateIDs/><SkipSoftwareSync>false</SkipSoftwareSync><NeedTwoGroupOutOfScopeUpdates>true</NeedTwoGroupOutOfScopeUpdates><FilterAppCategoryIds><CategoryIdentifier><Id>'+category+'</Id></CategoryIdentifier></FilterAppCategoryIds><TreatAppCategoryIdsAsInstalled>true</TreatAppCategoryIdsAsInstalled><AlsoPerformRegularSync>false</AlsoPerformRegularSync><ComputerSpec/><ExtendedUpdateInfoParameters>'+tags('XmlUpdateFragmentTypes',['Core','Extended','Published'],'XmlUpdateFragmentType')+tags('Locales',[lang,'en'],'string')+'</ExtendedUpdateInfoParameters>'+tags('ClientPreferredLanguages',[lang],'string')+'<ProductsParameters><SyncCurrentVersionOnly>false</SyncCurrentVersionOnly><DeviceAttributes>'+xmlEscape(attrs)+'</DeviceAttributes><CallerAttributes>Interactive=1;IsSeeker=0;</CallerAttributes><Products/></ProductsParameters></parameters>';
+    const profile=targetProfile(market,arch,os),attrs=deviceAttributes(market,arch,os);
+    const body=cookieXML(cookie)+'<parameters><ExpressQuery>false</ExpressQuery>'+tags('InstalledNonLeafUpdateIDs',BASELINE,'int')+'<OtherCachedUpdateIDs/><SkipSoftwareSync>false</SkipSoftwareSync><NeedTwoGroupOutOfScopeUpdates>true</NeedTwoGroupOutOfScopeUpdates><FilterAppCategoryIds><CategoryIdentifier><Id>'+category+'</Id></CategoryIdentifier></FilterAppCategoryIds><TreatAppCategoryIdsAsInstalled>true</TreatAppCategoryIdsAsInstalled><AlsoPerformRegularSync>false</AlsoPerformRegularSync><ComputerSpec/><ExtendedUpdateInfoParameters>'+tags('XmlUpdateFragmentTypes',['Core','Extended','Published'],'XmlUpdateFragmentType')+tags('Locales',profile.languages,'string')+'</ExtendedUpdateInfoParameters>'+tags('ClientPreferredLanguages',profile.languages,'string')+'<ProductsParameters><SyncCurrentVersionOnly>false</SyncCurrentVersionOnly><DeviceAttributes>'+xmlEscape(attrs)+'</DeviceAttributes><CallerAttributes>Interactive=1;IsSeeker=0;</CallerAttributes><Products/></ProductsParameters></parameters>';
     return soapEnvelope('SyncUpdates',body,uuid,now);
   }
-  function infoEnvelope(update,cookie,market,uuid,now){
+  function infoEnvelope(update,cookie,market,uuid,now,arch='x64',os='10.0.22621.1'){
     if(!guid(update.updateId)||!/^\d{1,10}$/.test(String(update.revision)))throw Error('Invalid revision');
-    const body=cookieXML(cookie)+'<updateIDs><UpdateIdentity><UpdateID>'+update.updateId+'</UpdateID><RevisionNumber>'+update.revision+'</RevisionNumber></UpdateIdentity></updateIDs>'+tags('infoTypes',['FileUrl'],'XmlUpdateFragmentType')+'<deviceAttributes>'+xmlEscape(deviceAttributes(market))+'</deviceAttributes>';
+    const body=cookieXML(cookie)+'<updateIDs><UpdateIdentity><UpdateID>'+update.updateId+'</UpdateID><RevisionNumber>'+update.revision+'</RevisionNumber></UpdateIdentity></updateIDs>'+tags('infoTypes',['FileUrl'],'XmlUpdateFragmentType')+'<deviceAttributes>'+xmlEscape(deviceAttributes(market,arch,os))+'</deviceAttributes>';
     return soapEnvelope('GetExtendedUpdateInfo2',body,uuid,now,true);
   }
   function parseXML(raw, fragment=false){
@@ -307,7 +315,8 @@
     }
     return files.map(f=>({...f,url:f.kind==='msix'?byDigest.get(f.digest)||byDigest.get(f.sha256)||null:null,httpUrl:f.kind==='msix'&&/^[a-f0-9]{64}$/.test(f.sha256||'')?httpByDigest.get(f.digest)||httpByDigest.get(f.sha256)||null:null}));
   }
-  async function resolveFE3(categories,market){
+  async function resolveFE3(categories,market,arch='x64',os='10.0.22621.1'){
+    targetProfile(market,arch,os);
     if(!categories.length)return {status:'no-category',files:[],warnings:[]};
     if(categories.length>4)throw Error('Too many categories; manual review required');
     const soap=async(url,body)=>requestText(url,'POST',body,'application/soap+xml; charset=utf-8');
@@ -316,7 +325,7 @@
     let cookie=readCookie(first(doc,'GetCookieResult'));
     const files=[],warnings=[];
     for(const category of categories){
-      const parsed=parseSync(await soap(FE3,syncEnvelope(category,cookie,market,uuid(),now())));
+      const parsed=parseSync(await soap(FE3,syncEnvelope(category,cookie,market,uuid(),now(),arch,os)));
       if(parsed.cookie)cookie=parsed.cookie;
       warnings.push(...parsed.warnings);
       const groups=new Map();
@@ -329,7 +338,7 @@
       if(groups.size>80)throw Error('Too many revisions; manual review required');
       for(const group of groups.values()){
         try{
-          const locations=parseLocations(await soap(FE3_SECURED,infoEnvelope(group[0],cookie,market,uuid(),now())));
+          const locations=parseLocations(await soap(FE3_SECURED,infoEnvelope(group[0],cookie,market,uuid(),now(),arch,os)));
           files.push(...matchLocations(group,locations));
         }catch(e){warnings.push('Revision '+group[0].updateId+': '+e.message);files.push(...group.map(f=>({...f,url:null})));}
       }
@@ -848,7 +857,7 @@
 
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     let host=document.getElementById(ID);
@@ -894,7 +903,7 @@
     <button id="toggle">יצירת מתקין אופליין</button>
     <section hidden dir="rtl">
       <header><h2>מתקין אופליין</h2><button id="close" aria-label="סגור">×</button></header>
-      <small>Microsoft Store Offline · 0.5.22 · Windows x64</small>
+      <small>Microsoft Store Offline · 0.5.23 · Windows x64</small>
       <p>יצירת קובץ EXE אחד עם החבילות הנדרשות. התאימות והרישוי תלויים באפליקציה.</p>
       <div class="step"><div class="stepTitle"><span class="num">1</span> איתור האפליקציה</div>
         <button id="check" class="wide">אתר חבילות בחנות</button>
@@ -902,6 +911,8 @@
       </div>
       <details><summary>הגדרות ופרטי איתור</summary>
         <label class="field">שוק <select id="market"><option>US</option><option>IL</option></select></label>
+        <label class="field">ארכיטקטורה <select id="arch"><option>x64</option><option>x86</option><option>arm64</option></select></label>
+        <label class="field">גרסת Windows <input id="os" value="10.0.22621.0"></label>
         <pre id="catalogRaw"></pre><div id="links"></div>
       </details>
       <div id="planPanel" hidden>
@@ -911,8 +922,8 @@
           <p id="planSummary" class="summary" role="status">בחר גרסה מתאימה כדי להמשיך.</p>
           <details id="advanced"><summary>בחירה ידנית ואבחון מתקדם</summary>
             <label class="field">חבילה ראשית <select id="mainCandidate"></select></label>
-            <label class="field">ארכיטקטורה <select id="arch"><option>x64</option><option>x86</option><option>arm64</option></select></label>
-            <label class="field">גרסת Windows <input id="os" value="10.0.22621.0"></label>
+            
+            
             <div class="actions"><button id="plan" class="secondary">בדוק תלויות</button><button id="probe" class="secondary">בדיקת חיבור</button></div>
             <pre id="probeResult"></pre><pre id="planResult"></pre>
           </details>
@@ -951,7 +962,12 @@
       if(family&&!planSelect.options.length&&candidates.length)planNotice('לא נמצאה חבילה ראשית מתאימה לארכיטקטורה שנבחרה.');
       if(!family)advanced.open=true;
     }
-    shadow.querySelector('#arch').addEventListener('change',refreshChoices);
+    const resetTarget=()=>{
+      candidates=[];family=null;planSelect.replaceChildren();planPanel.hidden=true;
+      catalogStatus.textContent='יעד Windows השתנה. יש לאתר חבילות מחדש.';
+    };
+    shadow.querySelector('#arch').addEventListener('change',resetTarget);
+    shadow.querySelector('#os').addEventListener('change',resetTarget);
     const probeButton=shadow.querySelector('#probe'),probeResult=shadow.querySelector('#probeResult');
     probeButton.onclick=async()=>{
       if(busy||!planSelect.options.length)return;
@@ -1027,8 +1043,9 @@
       try{
         const urls=endpoints(id,shadow.querySelector('#market').value);
         const market=shadow.querySelector('#market').value;
+        const target=targetProfile(market,shadow.querySelector('#arch').value,shadow.querySelector('#os').value);
         const catalog=discoverCatalog(id,market);
-        const r=await Promise.allSettled([catalog,getJSON(urls.manifest).then(parseManifest),catalog.then(c=>resolveFE3(c.categories,market))]);
+        const r=await Promise.allSettled([catalog,getJSON(urls.manifest).then(parseManifest),catalog.then(c=>resolveFE3(c.categories,market,target.arch,target.os))]);
         if(revision!==attempt||!host.isConnected||current!==id||shadow.querySelector('#market').value!==market)return;
         const value=x=>x.status==='fulfilled'?x.value:{error:String(x.reason)};
         out.textContent=JSON.stringify({productId:id,offlineStatus:'unverified',catalog:value(r[0]),installers:value(r[1]),fe3:value(r[2])},null,2);
