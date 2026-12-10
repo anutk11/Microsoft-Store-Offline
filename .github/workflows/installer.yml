@@ -156,6 +156,14 @@ jobs:
             extension-dist/SHA256SUMS.txt
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
+        if: github.ref != 'refs/heads/main'
+        with:
+          name: storepack-offline-mv3-preview
+          path: |
+            extension-dist/*.zip
+            extension-dist/SHA256SUMS.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main'
         with:
           name: release-candidate

@@ -1483,7 +1483,14 @@
   const WINGET_RAW='https://raw.githubusercontent.com/microsoft/winget-pkgs/';
   const wingetId=v=>typeof v==='string'&&v.length<=120&&/^[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9][A-Za-z0-9-]*){1,7}$/.test(v);
   const wingetVersion=v=>typeof v==='string'&&v.length<=64&&/^[0-9]+(?:\.[0-9]+){0,7}$/.test(v)&&v.split('.').every(x=>x.length<=9);
-  const wingetNorm=v=>typeof v==='string'&&v.length<=256?v.normalize('NFC').trim().replace(/\s+/g,' ').toLowerCase():'';
+  const wingetNorm=v=>typeof v==='string'&&v.length<=256&&!/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(v)?v.normalize('NFC').trim().replace(/\s+/g,' ').toLowerCase():'';
+  function wingetSafeUrl(raw){
+    if(typeof raw!=='string'||raw.length>4096||/[\s\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\\]/u.test(raw))return null;
+    const url=safeHttps(raw);if(!url)return null;
+    const u=new URL(url);
+    if(u.port||u.hash||!u.hostname.includes('.')||/^\d+\.\d+\.\d+\.\d+$/.test(u.hostname)||u.hostname.endsWith('.localhost')||u.hostname.endsWith('.local'))return null;
+    return url;
+  }
   const wingetFamily=v=>typeof v==='string'&&/^[A-Za-z0-9.-]{3,50}_[a-hj-km-np-tv-z0-9]{13}$/i.test(v);
   const wingetTypes=new Set(['exe','burn','msi','wix','inno','nullsoft','msix','appx']);
   const wingetFields=new Set(['PackageIdentifier','PackageVersion','ManifestType','ManifestVersion','Publisher','PackageName','PackageFamilyName','ProductId','InstallerType','Architecture','InstallerUrl','InstallerSha256','Scope','DownloadCommandProhibited','SignatureSha256','Authentication']);
@@ -1557,7 +1564,7 @@
     const out=[];
     for(const row of installers){
       const get=k=>row[k]??root[k],type=get('InstallerType'),arch=get('Architecture'),scope=get('Scope')||'unknown';
-      const url=safeHttps(get('InstallerUrl')),hash=get('InstallerSha256'),match=wingetMatch(row,root,locale,target);
+      const url=wingetSafeUrl(get('InstallerUrl')),hash=get('InstallerSha256'),match=wingetMatch(row,root,locale,target);
       // Never inherit URL or hash across installer records; skip authentication
       // and download-prohibited entries, and mismatched architectures.
       if(!match||!wingetTypes.has(type)||![target.arch,'neutral'].includes(arch)||!['user','machine','unknown'].includes(scope)||
@@ -1612,7 +1619,7 @@
     need(validId(target.id)&&['x64','x86','arm64'].includes(target.arch),'Invalid Winget target');
     const ids=wingetCandidateIds(target,manual),key='winget-v1:'+JSON.stringify([target.id,target.family||'',target.publisher||'',target.title||'',target.arch,ids]);
     const cached=storage.get(key),t=now();
-    if(cached&&cached.at<=t&&t-cached.at<WINGET_TTL&&Array.isArray(cached.rows)&&cached.rows.length<=8&&cached.rows.every(x=>wingetId(x.id)&&wingetVersion(x.version)&&wingetTypes.has(x.type)&&[target.arch,'neutral'].includes(x.arch)&&safeHttps(x.url)===x.url&&/^[a-f0-9]{64}$/.test(x.sha256)&&/^[a-f0-9]{40}$/.test(x.revision)&&[1,2,3].includes(x.match)&&x.signatureUnknown===['msix','appx'].includes(x.type)))return {rows:cached.rows,cached:true,limited:true};
+    if(cached&&cached.at<=t&&t-cached.at<WINGET_TTL&&Array.isArray(cached.rows)&&cached.rows.length<=8&&cached.rows.every(x=>wingetId(x.id)&&wingetVersion(x.version)&&wingetTypes.has(x.type)&&[target.arch,'neutral'].includes(x.arch)&&wingetSafeUrl(x.url)===x.url&&/^[a-f0-9]{64}$/.test(x.sha256)&&/^[a-f0-9]{40}$/.test(x.revision)&&[1,2,3].includes(x.match)&&x.signatureUnknown===['msix','appx'].includes(x.type)))return {rows:cached.rows,cached:true,limited:true};
     if(wingetPending.has(key))return wingetPending.get(key);
     if(wingetActive)throw Error('Winget lookup already running');
     const task=(async()=>{

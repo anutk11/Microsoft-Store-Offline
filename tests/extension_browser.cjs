@@ -46,6 +46,20 @@ const {chromium}=require('playwright');
   assert(await panel.locator('#wingetPanel').isHidden());
   assert.equal(await page.evaluate(()=>typeof StorePackWingetFetch),'function');
   assert.equal(await page.evaluate(async()=>{try{await StorePackWingetFetch('https://api.github.com/repos/evil/winget-pkgs/git/ref/heads/master');return false;}catch{return true;}}),true);
+  // Positive request through the actual extension worker; controlled response.
+  const githubUrl='https://api.github.com/repos/microsoft/winget-pkgs/git/ref/heads/master';
+  await worker.evaluate(url=>{
+    globalThis.__wingetTestOriginalFetch=globalThis.fetch;
+    globalThis.fetch=async(u,opts)=>{
+      if(u!==url||opts.method!=='GET'||opts.credentials!=='omit'||opts.redirect!=='error')throw Error('Unexpected Winget worker request');
+      const r=new Response('{"ref":"refs/heads/master"}',{status:200});
+      Object.defineProperty(r,'url',{value:u});return r;
+    };
+  },githubUrl);
+  try{
+    const result=await page.evaluate(url=>StorePackWingetFetch(url),githubUrl);
+    assert.equal(result.status,200);assert.equal(JSON.parse(result.text).ref,'refs/heads/master');
+  }finally{await worker.evaluate(()=>{globalThis.fetch=globalThis.__wingetTestOriginalFetch;delete globalThis.__wingetTestOriginalFetch;});}
   // Controlled responses via extension-page fetch; no external test account.
   const response=await page.evaluate(async()=>{
     const url='https://tlu.dl.delivery.mp.microsoft.com/filestreamingservice/files/abc';
