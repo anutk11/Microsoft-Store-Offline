@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Store Offline
 // @namespace    ms-store-offline
-// @version      0.5.30
+// @version      0.5.31
 // @description  Experimental offline installer builder; offline compatibility not guaranteed.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -534,18 +534,28 @@
     need(['x86','x64','arm','arm64','neutral'].includes(architecture),'Unsupported architecture');
     const properties=onlyChild(root,'Properties'),deps=onlyChild(root,'Dependencies');
     const frameworks=childList(properties,'Framework'),resources=childList(properties,'ResourcePackage');
-    const requirements=[],families=[],unsupported=[];
+    const requirements=[],families=[],unsupported=[],hostRequirements=[],otherRequirements=[];
     for(const d of Array.from(deps.children)){
-      if(d.localName==='TargetDeviceFamily'){
+      if(d.localName==='TargetDeviceFamily'&&d.namespaceURI===root.namespaceURI){
         const name=d.getAttribute('Name')||'',min=d.getAttribute('MinVersion')||'';version(min);families.push({name,min});
-      }else if(d.localName==='PackageDependency'){
+      }else if(d.localName==='PackageDependency'&&d.namespaceURI===root.namespaceURI){
         const name=d.getAttribute('Name')||'',publisher=d.getAttribute('Publisher')||id.publisher,min=d.getAttribute('MinVersion')||'0.0.0.0';
         need(/^[A-Za-z0-9.-]{3,50}$/.test(name)&&publisher.length<=8192,'Invalid dependency identity');version(min);
-        const optional=Array.from(d.attributes).some(a=>a.localName==='Optional'&&a.value==='true');
+        const optional=d.getAttributeNS('http://schemas.microsoft.com/appx/manifest/uap/windows10/6','Optional')==='true';
         requirements.push({name,publisher,min,optional});
-      }else unsupported.push(d.localName);
+      }else if(d.localName==='HostRuntimeDependency'&&['http://schemas.microsoft.com/appx/manifest/uap/windows10/10','http://schemas.microsoft.com/appx/manifest/uap/windows10/13'].includes(d.namespaceURI)){
+        const name=d.getAttribute('Name')||'',publisher=d.getAttribute('Publisher')||'',min=d.getAttribute('MinVersion')||'';
+        need(/^[A-Za-z0-9.-]{3,50}(?:_[a-hj-km-np-tv-z0-9]{13})?$/i.test(name)&&publisher.length>0&&publisher.length<=8192,'Invalid host runtime identity');version(min);
+        hostRequirements.push({name,publisher,min,kind:'host-runtime',schema:d.namespaceURI.endsWith('/13')?'uap13':'uap10'});
+        unsupported.push('HostRuntimeDependency');
+      }else{
+        // Unknown namespaces cannot masquerade as ordinary or optional
+        // framework dependencies. Keep the unsupported type visible.
+        unsupported.push(d.localName);
+        otherRequirements.push({type:d.localName,namespace:d.namespaceURI||''});
+      }
     }
-    return {...id,architecture,framework:frameworks.some(x=>x.textContent.trim()==='true'),resource:resources.some(x=>x.textContent.trim()==='true'),requirements,families,unsupported};
+    return {...id,architecture,framework:frameworks.some(x=>x.textContent.trim()==='true'),resource:resources.some(x=>x.textContent.trim()==='true'),requirements,families,unsupported,hostRequirements,otherRequirements};
   }
   function parseBundleManifest(raw,arch){
     const root=parseXML(raw).documentElement;
@@ -604,13 +614,18 @@
     need(app.name===bundle.name&&app.publisher===bundle.publisher&&app.architecture===bundle.innerArchitecture&&(!bundle.innerVersion||compareVersion(app.version,bundle.innerVersion)===0),'Bundle/inner package identity mismatch');
     return {...app,bundle:true,bundleVersion:bundle.version};
   }
+  function unsupportedDependencyMessage(m){
+    if(m.hostRequirements?.length)return 'HostRuntimeDependency requires a separate host application deployment plan: '+m.hostRequirements.map(x=>x.name+' >= '+x.min).join(', ');
+    if(m.unsupported?.length)return 'Unsupported dependency types: '+[...new Set(m.unsupported)].join(', ');
+    return '';
+  }
   function targetCompatible(m,arch,os){
     return !m.resource&&!m.unsupported.length&&(m.architecture===arch||m.architecture==='neutral')&&m.families.some(f=>['Windows.Desktop','Windows.Universal'].includes(f.name)&&compareVersion(os,f.min)>=0);
   }
   const familyKey=m=>m.name.toLowerCase()+'\0'+m.publisher;
   function solveDependencies(main,candidates,arch,os){
     need(['x64','x86','arm64'].includes(arch),'Invalid target architecture');version(os);
-    need(!main.manifest.framework&&targetCompatible(main.manifest,arch,os),'Main application not compatible with target or has unsupported dependencies');
+    need(!main.manifest.framework&&targetCompatible(main.manifest,arch,os),unsupportedDependencyMessage(main.manifest)||'Main application not compatible with target');
     let steps=0;
     const eligible=candidates.filter(c=>c.manifest.framework&&targetCompatible(c.manifest,arch,os));
     function search(pending,selected,edges){
@@ -710,7 +725,7 @@
   // Prefer newer exact-publisher standalone frameworks. Only inspect a
   // candidate when the dependency graph needs it; backtrack on conflicts.
   async function lazyDependencyPlan(main,pool,arch,os,inspect){
-    need(!main.manifest.framework&&targetCompatible(main.manifest,arch,os),'Main application not compatible with target or has unsupported dependencies');
+    need(!main.manifest.framework&&targetCompatible(main.manifest,arch,os),unsupportedDependencyMessage(main.manifest)||'Main application not compatible with target');
     const cache=new Map(),catalog=new Map(),failures=new Map();
     let steps=0;
     function options(dep){
@@ -811,6 +826,8 @@
       const useHttp=inspectOverride?allowHttp:await choosePayloadTransport(file,budget,allowHttp);
       const manifest=inspectOverride?await inspectOverride(file):await inspectPackage(recordedSource(rangeSource(file,budget,useHttp),ranges),kind,arch);
       const entry={file,manifest,ranges,allowHttp:useHttp};
+      const unsupported=unsupportedDependencyMessage(manifest);
+      need(!unsupported,unsupported);
       // Authenticate the identity binding and eligibility before using any
       // candidate in the dependency graph, not only after choosing a plan.
       packagePlan({status:'manifest-plan-unverified',main:entry,dependencies:[]});
@@ -1269,7 +1286,7 @@
   }
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,unsupportedDependencyMessage,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     let host=document.getElementById(ID);
@@ -1315,7 +1332,7 @@
     <button id="toggle">יצירת מתקין אופליין</button>
     <section hidden dir="rtl">
       <header><h2>מתקין אופליין</h2><button id="close" aria-label="סגור">×</button></header>
-      <small>Microsoft Store Offline · 0.5.30 · Windows</small>
+      <small>Microsoft Store Offline · 0.5.31 · Windows</small>
       <p>יצירת קובץ EXE אחד עם החבילות הנדרשות. התאימות והרישוי תלויים באפליקציה.</p>
       <div class="step"><div class="stepTitle"><span class="num">1</span> איתור האפליקציה</div>
         <button id="check" class="wide">אתר חבילות בחנות</button>
