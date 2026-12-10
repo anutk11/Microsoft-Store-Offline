@@ -9,7 +9,7 @@ import zipfile
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
-def make_bundle(out, version, commit, run_id, variant, script, archs, guide):
+def make_bundle(out, version, commit, run_id, variant, script, archs, guide, source):
     data=script.read_bytes()
     text=data.decode("utf-8").replace("\r\n","\n")
     match=re.search(r"^  const EMBEDDED_STUB = (.+); // @build-stub$",text,re.M)
@@ -18,6 +18,8 @@ def make_bundle(out, version, commit, run_id, variant, script, archs, guide):
         match=re.search(r"^\s*const EMBEDDED_STUB = (.+); // @build-stub$",text,re.M)
     if not match or re.findall(r"^// @version\s+(\S+)",text,re.M)!=[version]:
         raise ValueError("Missing embedded engines or mismatched userscript version")
+    if text[:match.start(1)]+'null'+text[match.end(1):]!=source:
+        raise ValueError('Built userscript differs from source outside the embedded engines')
     entries=json.loads(match.group(1))
     if set(entries)!=set(archs):
         raise ValueError("Unexpected embedded architecture set")
@@ -59,13 +61,14 @@ def main():
     p.add_argument("--run-id",required=True)
     p.add_argument("--out",type=pathlib.Path,required=True)
     args=p.parse_args()
-    versions=re.findall(r"^// @version\s+(\d+\.\d+\.\d+)\s*$",args.source.read_text(encoding="utf-8"),re.M)
+    source=args.source.read_text(encoding="utf-8")
+    versions=re.findall(r"^// @version\s+(\d+\.\d+\.\d+)\s*$",source,re.M)
     if len(versions)!=1 or not re.fullmatch(r"[0-9a-f]{40}",args.commit) or not args.run_id.isdecimal():
         raise ValueError("Invalid build provenance")
     args.out.mkdir(parents=True,exist_ok=True)
     guide=args.guide.read_bytes()
-    paths=[make_bundle(args.out,versions[0],args.commit,args.run_id,"x64",args.x64,["x64"],guide),
-           make_bundle(args.out,versions[0],args.commit,args.run_id,"multiarch",args.multi,["x64","x86","arm64"],guide)]
+    paths=[make_bundle(args.out,versions[0],args.commit,args.run_id,"x64",args.x64,["x64"],guide,source),
+           make_bundle(args.out,versions[0],args.commit,args.run_id,"multiarch",args.multi,["x64","x86","arm64"],guide,source)]
     (args.out/"SHA256SUMS.txt").write_bytes("".join(f"{sha(p.read_bytes())}  {p.name}\n" for p in paths).encode())
 
 if __name__=="__main__":
