@@ -8,6 +8,15 @@ try{
  assert(root.querySelectorAll('.step').length===3,'three-step flow');
  assert(q('planPanel').hidden&&q('save').disabled&&q('cancel').disabled,'no unverified export');
  assert(!q('allowHttp').checked,'HTTP requires explicit consent');
+ assert(q('os').value==='10.0.26100.0','24H2 default');
+ q('osPreset').value='10.0.19045.0';q('osPreset').dispatchEvent(new Event('change'));
+ assert(q('os').value==='10.0.19045.0'&&q('save').disabled,'preset changes target and invalidates');
+ f.renderEncryptedNotice({encrypted:2,encryptedOnly:false},q('encryptedNotice'),q('encryptedDetails'));
+ assert(q('encryptedNotice').hidden&&!q('encryptedDetails').hidden,'historical encryption details only');
+ f.renderEncryptedNotice({encrypted:2,encryptedOnly:true},q('encryptedNotice'),q('encryptedDetails'));
+ assert(!q('encryptedNotice').hidden&&q('encryptedDetails').hidden,'encrypted-only warning');
+ f.renderEncryptedNotice({encrypted:0,encryptedOnly:false},q('encryptedNotice'),q('encryptedDetails'));
+ assert(q('encryptedNotice').hidden&&q('encryptedDetails').hidden,'clears stale notice');
  assert(!q('advanced').open,'advanced settings collapsed');
  q('arch').value='arm64';q('arch').dispatchEvent(new Event('change'));
  assert(q('targetSummary').textContent.includes('ARM64')&&!q('check').disabled,'manual override shown');
