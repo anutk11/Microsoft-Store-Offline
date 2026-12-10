@@ -311,7 +311,7 @@
       if(p&&/^\d+$/.test(p)&&Number(p)*1000<=now)continue;
       if(!byDigest.has(digest)||!loc.httpUrl)byDigest.set(digest,url);
       const original=originalHttpCdn(loc.httpUrl);
-      if(original&&!httpByDigest.has(digest))httpByDigest.set(digest,original);
+      if(original&&!urlExpired(original,now,0)&&!httpByDigest.has(digest))httpByDigest.set(digest,original);
     }
     return files.map(f=>({...f,url:f.kind==='msix'?byDigest.get(f.digest)||byDigest.get(f.sha256)||null:null,httpUrl:f.kind==='msix'&&/^[a-f0-9]{64}$/.test(f.sha256||'')?httpByDigest.get(f.digest)||httpByDigest.get(f.sha256)||null:null}));
   }
@@ -367,7 +367,7 @@
     try{return new Uint8Array(value);}catch{throw Error('Range body is detached or inaccessible');}
   }
   function rangeReply(response,start,end,total,originalHttp=null){
-    need(response.status===206,'Server did not honor HTTP Range');
+    need(response.status===206,'Server did not honor HTTP Range'+(Number.isInteger(response.status)&&response.status>=100&&response.status<=599?' (status '+response.status+')':''));
     need(originalHttp?originalHttpCdn(response.finalUrl)===originalHttp:!!safeCdn(response.finalUrl),'Unexpected range response host or redirect');
     const h=new Map();
     for(const line of String(response.responseHeaders||'').split(/\r?\n/)){
