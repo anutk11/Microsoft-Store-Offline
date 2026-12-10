@@ -399,7 +399,7 @@ static const wchar_t* signatureName(std::optional<PackageSignatureKind> kind) no
     }
 }
 static constexpr wchar_t storeLicenseCli[]=L"Note: First launch of this Store-signed app on machines without a cached/OEM Store license may require brief online reactive licensing (ClipSVC).";
-static constexpr wchar_t storeLicenseCliHe[]=L"\u05d4\u05e2\u05e8\u05d4: \u05d4\u05e4\u05e2\u05dc\u05d4 \u05e8\u05d0\u05e9\u05d5\u05e0\u05d4 \u05e9\u05dc \u05d0\u05e4\u05dc\u05d9\u05e7\u05e6\u05d9\u05d9\u05ea Store \u05d7\u05ea\u05d5\u05de\u05d4 \u05e2\u05e9\u05d5\u05d9\u05d4 \u05dc\u05d3\u05e8\u05d5\u05e9 \u05d7\u05d9\u05d1\u05d5\u05e8 \u05dc\u05e8\u05e9\u05ea \u05dc\u05d1\u05d3\u05d9\u05e7\u05ea \u05e8\u05d9\u05e9\u05d5\u05d9\u05df \u05d1\u05d4\u05d9\u05e2\u05d3\u05e8 \u05e8\u05d9\u05e9\u05d5\u05d9\u05df \u05de\u05e7\u05d5\u05de\u05d9/OEM (ClipSVC).";
+static constexpr wchar_t storeLicenseCliHe[]=L"הערה: הפעלה ראשונה של אפליקציית Store חתומה עשויה לדרוש חיבור לרשת לבדיקת רישיון בהיעדר רישיון מקומי או OEM (ClipSVC).";
 static const wchar_t* storeLicenseGui(){
     return tr(L"Installation succeeded. First launch of this Store-signed application may require a brief online Windows license check if there is no cached/OEM entitlement.",
         L"ההתקנה הצליחה. הפעלה ראשונה של אפליקציה חתומת Store עשויה לדרוש חיבור קצר לרשת לבדיקת רישיון Windows, אם אין רישיון מקומי או OEM.");
@@ -542,7 +542,7 @@ static void selfTest(){
     require(friendlyError(0x80073D06u).find(L"newer version")!=std::wstring::npos,"English newer-version translation");
     hebrewUi=true;require(friendlyError(0x80073D02u).find(L"יש לסגור")!=std::wstring::npos,"Hebrew error translation");
     require(friendlyError(0x80073D06u).find(L"גרסה חדשה יותר")!=std::wstring::npos,"Hebrew newer-version translation");
-    require(friendlyError(0xD0000272u).find(L"\u05e8\u05d9\u05e9\u05d5\u05d9\u05df")!=std::wstring::npos,"Hebrew activation diagnostic");
+    require(friendlyError(0xD0000272u).find(L"רישיון")!=std::wstring::npos,"Hebrew activation diagnostic");
     require(friendlyError(0x800704CFu).find(L"\u05e8\u05e9\u05ea")!=std::wstring::npos,"Hebrew network diagnostic");
     hebrewUi=false;require(friendlyError(0xD0000272u).find(L"first launch")!=std::wstring::npos,"English activation diagnostic");
     require(friendlyError(0x800704CFu).find(L"network")!=std::wstring::npos,"English network diagnostic");
