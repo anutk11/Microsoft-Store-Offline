@@ -815,11 +815,33 @@
       return {file:(i===0?'main':'dep-'+String(i).padStart(3,'0'))+'.'+ext,sha256:digest,identity,url:file.url,httpUrl:file.httpUrl,allowHttp,ranges,size:file.size,kind:'msix'};
     });
   }
+  function transientRangeError(error){
+    const msg=String(error?.message||'');
+    return /^Range timeout(?: |$|\()/.test(msg)
+      || /^Range network error \([^)]*(?:ERR_CONNECTION_RESET|ERR_CONNECTION_CLOSED|ERR_NETWORK_CHANGED|ERR_TIMED_OUT|ECONNRESET|ETIMEDOUT|status (?:408|429|500|502|503|504))\b/.test(msg)
+      || /^Server did not honor HTTP Range \(status (?:408|429|500|502|503|504)\)$/.test(msg);
+  }
+  async function readWithRetry(read,cancelled=()=>false,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
+    for(let attempt=0;;attempt++){
+      need(!cancelled(),'Download cancelled');
+      try{
+        const result=await read();
+        need(!cancelled(),'Download cancelled');
+        return result;
+      }catch(e){
+        if(cancelled())throw Error('Download cancelled');
+        if(attempt>=3||!transientRangeError(e))throw e;
+        await wait(500*2**attempt);
+      }
+    }
+  }
   async function* downloadChunks(item,notify,cancelled){
-    const budget={requests:Math.ceil(item.size/zipLimit),bytes:item.size},source=rangeSource(item,budget,item.allowHttp===true);
+    // Up to three retries per chunk; no retry for integrity or policy errors.
+    const budget={requests:4*Math.ceil(item.size/zipLimit),bytes:4*item.size},source=rangeSource(item,budget,item.allowHttp===true);
     for(let p=0;p<item.size;){
       need(!cancelled(),'Download cancelled');const n=Math.min(zipLimit,item.size-p);
-      const b=await source.read(p,n);need(!cancelled(),'Download cancelled');p+=b.length;notify(p,item.size);yield b;
+      const b=await readWithRetry(()=>source.read(p,n),cancelled);
+      p+=b.length;notify(p,item.size);yield b;
     }
   }
   async function buildArchive(sink,stub,items,source,notify=()=>{},cancelled=()=>false){
@@ -857,7 +879,7 @@
 
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     let host=document.getElementById(ID);
@@ -992,7 +1014,9 @@
       let sink;
       try{
         const pageWindow=typeof unsafeWindow!=='undefined'?unsafeWindow:document.defaultView;
-        const handle=await savePicker(pageWindow,{suggestedName:'OfflineSetup-'+id+'-x64.exe',types:[{description:'Windows installer',accept:{'application/octet-stream':['.exe']}}]});
+        const suggested=selected[0].identity.split('_');
+        const fileName=suggested[0]+'-'+suggested[1]+'-x64.exe';
+        const handle=await savePicker(pageWindow,{suggestedName:fileName,types:[{description:'Windows installer',accept:{'application/octet-stream':['.exe']}}]});
         stub=nativeStub();
         sink=await handle.createWritable();
         await buildArchive(sink,stub,selected,downloadChunks,(msg,progress)=>{
