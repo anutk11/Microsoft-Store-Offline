@@ -268,17 +268,66 @@ test('renewal cannot loop on a permanent 403 at the same offset',async()=>{
  await assert.rejects(gen.next(),/limit reached/);assert.equal(calls,2);
 });
 test('interrupted stream produces byte-identical ZIP64 archive, with hash and CRC verified',async()=>{
- const {item}=renewalFixture(),size=1024*1024+7,bytes=new Uint8Array(size);
+ const {item}=renewalFixture(),size=2*1024*1024+7,bytes=new Uint8Array(size);
  bytes.fill(1,0,1024*1024);bytes.fill(2,1024*1024);
- const target={...item,size,sha256:new f.Sha256().update(bytes).finish(),ranges:[]};
+ const proofStart=1024*1024+100*1024,proofLength=400*1024;
+ const target={...item,size,sha256:new f.Sha256().update(bytes).finish(),ranges:[{offset:proofStart,length:proofLength,sha256:new f.Sha256().update(bytes.subarray(proofStart,proofStart+proofLength)).finish()}]};
  const offsets=[];
  const options={stream:true,wait:async()=>{},openStream:async(_,start)=>{
   offsets.push(start);let calls=0;
-  return {async read(){calls++;if(start===0){if(calls===1)return {done:false,value:bytes.slice(0,1024*1024+2)};throw Error('Stream interrupted');}
+  return {async read(){calls++;if(start===0){if(calls===1)return {done:false,value:bytes.slice(0,1024*1024+300*1024)};throw Error('Stream interrupted');}
   return calls===1?{done:false,value:bytes.slice(start)}:{done:true};},close(){}};
  }};
  const build=async source=>{const out=[];await f.buildArchive({write:async b=>out.push(Buffer.from(b))},new Uint8Array([77,90]),[target],source);return Buffer.concat(out);};
  const expected=await build(async function*(){yield bytes;});
  const actual=await build((item,notify,cancelled)=>f.downloadChunks(item,notify,cancelled,options));
  assert.deepEqual(actual,expected);assert.deepEqual(offsets,[0,1024*1024]);
+});
+
+test('backoff cancellation interrupts a pending wait without another read',async()=>{
+ let count=0,stop=false;
+ const result=f.readWithRetry(async()=>{count++;throw Error('Range timeout');},()=>stop,()=>new Promise(()=>{}));
+ setTimeout(()=>{stop=true;},10);
+ await assert.rejects(result,/Download cancelled/);assert.equal(count,1);
+});
+test('explicit cookie fault refreshes once; other faults do not retry',async()=>{
+ const gets=[],sends=[],clears=[];
+ const get=async force=>{gets.push(force);return force?'fresh':'cached';};
+ const result=await f.withFreshCookieRetry(get,async c=>{sends.push(c);if(c==='cached')throw Error('HTTP 500 (SOAP s:Sender/wu:InvalidCookie)');return 'ok';},c=>clears.push(c));
+ assert.equal(result,'ok');assert.deepEqual(gets,[false,true]);assert.deepEqual(sends,['cached','fresh']);assert.deepEqual(clears,['cached']);
+ gets.length=0;
+ await assert.rejects(f.withFreshCookieRetry(get,async()=>{throw Error('HTTP 500 (SOAP s:Sender/wu:CookieExpired)');},()=>{}),/CookieExpired/);
+ assert.deepEqual(gets,[false,true]);
+ gets.length=0;
+ await assert.rejects(f.withFreshCookieRetry(get,async()=>{throw Error('HTTP 403');},()=>{}),/403/);
+ assert.deepEqual(gets,[false]);
+});
+function lazyFixture(){
+ const publisher='CN=Test',p=f.publisherId(publisher),os='10.0.26100.0';
+ const dep=(name,min='1.0.0.0')=>({name,publisher,min,optional:false});
+ const entry=(name,v,requirements=[],framework=true)=>({manifest:{name,publisher,version:v,architecture:'x64',framework,resource:false,unsupported:[],families:[{name:'Windows.Desktop',min:'10.0.0.0'}],requirements},file:{kind:'msix',name:'a.msix',identifier:name+'_'+v+'_x64__'+p,architecture:'x64',url:'https://tlu.dl.delivery.mp.microsoft.com/a'}});
+ return {dep,entry,os};
+}
+test('lazy dependency inspection skips older versions after a complete verified graph',async()=>{
+ const {dep,entry,os}=lazyFixture(),main=entry('Example.App','1.0.0.0',[dep('Example.Lib')],false);
+ const older=entry('Example.Lib','1.0.0.0'),newer=entry('Example.Lib','2.0.0.0');
+ const calls=[];
+ const result=await f.lazyDependencyPlan(main,[older.file,newer.file],'x64',os,async file=>{calls.push(file);assert.equal(file,newer.file);return newer;});
+ assert.deepEqual(calls,[newer.file]);assert.deepEqual(result.dependencies,[newer]);assert.deepEqual(result.warnings,[]);
+});
+test('lazy resolver backtracks when a newer framework graph is unsatisfiable',async()=>{
+ const {dep,entry,os}=lazyFixture(),main=entry('Example.App','1.0.0.0',[dep('Example.Lib')],false);
+ const older=entry('Example.Lib','1.0.0.0'),newer=entry('Example.Lib','2.0.0.0',[dep('Missing.Lib')]);
+ const map=new Map([[older.file,older],[newer.file,newer]]);
+ const result=await f.lazyDependencyPlan(main,[older.file,newer.file],'x64',os,async file=>map.get(file));
+ assert.deepEqual(result.dependencies,[older]);assert.deepEqual(result.warnings,[]);
+});
+test('unreadable newer or unknown identity remains blocking; irrelevant publisher is skipped',async()=>{
+ const {dep,entry,os}=lazyFixture(),main=entry('Example.App','1.0.0.0',[dep('Example.Lib')],false);
+ const older=entry('Example.Lib','1.0.0.0'),newer=entry('Example.Lib','2.0.0.0');
+ const wrong={...newer.file,identifier:newer.file.identifier.replace(/[^_]+$/,'0000000000000')};
+ const unknown={...newer.file,identifier:'Example.Lib_unknown'};
+ const calls=[];
+ const result=await f.lazyDependencyPlan(main,[wrong,unknown,older.file,newer.file],'x64',os,async file=>{calls.push(file);if(file===newer.file)throw Error('Range timeout');return older;});
+ assert.deepEqual(calls,[newer.file,older.file]);assert.equal(result.warnings.length,2);assert.deepEqual(result.dependencies,[older]);
 });
