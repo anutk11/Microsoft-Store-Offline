@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Store Offline
 // @namespace    ms-store-offline
-// @version      0.5.28
+// @version      0.5.29
 // @description  Experimental offline installer builder; offline compatibility not guaranteed.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -673,39 +673,98 @@
     }
     throw Error('No verified candidate plan: '+failures.map(x=>x.version+': '+x.error).join('; '));
   }
-  async function planCandidates(files,mainIndex,arch,os,notify=()=>{},allowHttp=false){
+  // Prefer newer exact-publisher standalone frameworks. Only inspect a
+  // candidate when the dependency graph needs it; backtrack on conflicts.
+  async function lazyDependencyPlan(main,pool,arch,os,inspect){
+    need(!main.manifest.framework&&targetCompatible(main.manifest,arch,os),'Main application not compatible with target or has unsupported dependencies');
+    const cache=new Map(),catalog=new Map(),failures=new Map();
+    let steps=0;
+    function options(dep){
+      const key=familyKey(dep);
+      if(catalog.has(key))return catalog.get(key);
+      const name=dep.name.toLowerCase(),publisher=publisherId(dep.publisher),out=[],bad=[];
+      for(const file of pool){
+        if(!file.identifier?.toLowerCase().startsWith(name+'_')&&file.packageIdentity?.toLowerCase()!==name)continue;
+        if(validFullName(file.identifier)){
+          const [n,v,a,r,p]=file.identifier.split('_');
+          if(n.toLowerCase()!==name||p.toLowerCase()!==publisher)continue;
+          const bundle=file.name.toLowerCase().endsWith('bundle');
+          if(!bundle&&(![arch,'neutral'].includes(a)||r))continue;
+          // Native deployment accepts standalone framework dependencies only.
+          if(bundle){bad.push({file:file.identifier,error:'Unsupported framework bundle candidate'});continue;}
+          out.push({file,version:v,architecture:a});
+        }else{
+          // Unknown identity is not silently treated as an older candidate.
+          if(!['unknown','neutral',arch,undefined].includes(file.architecture)&&!file.name.toLowerCase().endsWith('bundle'))continue;
+          bad.push({file:file.identifier||file.name,error:'Unparseable framework candidate identity'});
+        }
+      }
+      out.sort((a,b)=>compareVersion(b.version,a.version)||Number(b.architecture===arch)-Number(a.architecture===arch));
+      const entry={out,bad};catalog.set(key,entry);return entry;
+    }
+    async function get(candidate,key){
+      if(!cache.has(candidate.file)){
+        try{cache.set(candidate.file,await inspect(candidate.file));}
+        catch(e){
+          if(e?.message==='Too many matching manifest candidates'||e?.message==='Metadata budget exhausted')throw e;
+          cache.set(candidate.file,null);
+          if(!failures.has(key))failures.set(key,[]);
+          failures.get(key).push({file:candidate.file.identifier,error:e.message,version:candidate.version});
+        }
+      }
+      return cache.get(candidate.file);
+    }
+    async function search(pending,chosen){
+      need(++steps<=4096,'Dependency search limit exceeded');
+      if(!pending.length)return chosen;
+      const [{dep,ancestors},...rest]=pending,key=familyKey(dep);
+      if(dep.optional)return search(rest,chosen);
+      if(ancestors.includes(key))return null;
+      if(chosen.has(key)){
+        return compareVersion(chosen.get(key).manifest.version,dep.min)>=0?search(rest,chosen):null;
+      }
+      for(const candidate of options(dep).out){
+        if(compareVersion(candidate.version,dep.min)<0)break;
+        const entry=await get(candidate,key);
+        if(!entry||!entry.manifest.framework||familyKey(entry.manifest)!==key||!targetCompatible(entry.manifest,arch,os)||compareVersion(entry.manifest.version,dep.min)<0)continue;
+        const next=new Map(chosen);next.set(key,entry);
+        const more=entry.manifest.requirements.map(d=>({dep:d,ancestors:[...ancestors,key]}));
+        const result=await search([...more,...rest],next);
+        if(result)return result;
+      }
+      return null;
+    }
+    const chosen=await search(main.manifest.requirements.map(dep=>({dep,ancestors:[familyKey(main.manifest)]})),new Map());
+    need(chosen,'Missing, conflicting, or cyclic required framework dependencies');
+    const warnings=[],diagnostics=[];
+    for(const [key,entry] of chosen){
+      warnings.push(...(catalog.get(key)?.bad||[]));
+      for(const failure of failures.get(key)||[]){
+        (compareVersion(failure.version,entry.manifest.version)>=0?warnings:diagnostics).push(failure);
+      }
+    }
+    return {main,dependencies:[...chosen.values()],status:'manifest-plan-unverified',warnings,diagnostics,inspected:cache.size+1};
+  }
+  async function planCandidates(files,mainIndex,arch,os,notify=()=>{},allowHttp=false,inspectOverride){
     need(Number.isInteger(mainIndex)&&files[mainIndex]?.kind==='msix','Select a main candidate');
     version(os);need(['x64','x86','arm64'].includes(arch),'Invalid architecture');
     const selected=files[mainIndex],pool=files.filter((f,i)=>i!==mainIndex&&f.kind==='msix'&&f.url);
-    const budget={requests:400,bytes:48*1024*1024},inspected=[],warnings=[],seen=new Set();
+    const budget={requests:400,bytes:48*1024*1024};let count=0;
     async function inspect(file){
-      need(inspected.length+warnings.length<40,'Too many matching manifest candidates');
-      notify('Inspecting '+(inspected.length+warnings.length+1)+' manifests…');
-      try{
-        const kind=file.name.split('.').pop().toLowerCase(),ranges=[],manifest=await inspectPackage(recordedSource(rangeSource(file,budget,allowHttp),ranges),kind,arch);
-        inspected.push({file,manifest,ranges,allowHttp});
-      }catch(e){
-        if(file===selected)throw Error('Main manifest: '+e.message);
-        warnings.push({file:file.identifier||file.name,error:e.message});
-      }
-      seen.add(file);
+      need(count<40,'Too many matching manifest candidates');count++;
+      notify('Inspecting '+count+' manifests…');
+      const kind=file.name.split('.').pop().toLowerCase(),ranges=[];
+      const manifest=inspectOverride?await inspectOverride(file):await inspectPackage(recordedSource(rangeSource(file,budget,allowHttp),ranges),kind,arch);
+      const entry={file,manifest,ranges,allowHttp};
+      // Authenticate the identity binding and eligibility before using any
+      // candidate in the dependency graph, not only after choosing a plan.
+      packagePlan({status:'manifest-plan-unverified',main:entry,dependencies:[]});
+      return entry;
     }
-    await inspect(selected);
-    for(let i=0;i<inspected.length;i++){
-      for(const dep of inspected[i].manifest.requirements){
-        if(dep.optional)continue;
-        const name=dep.name.toLowerCase();
-        for(const f of pool){
-          if(seen.has(f))continue;
-          if(f.identifier?.toLowerCase().startsWith(name+'_')||f.packageIdentity?.toLowerCase()===name){
-            if(!['unknown','neutral',arch].includes(f.architecture)&&!f.name.toLowerCase().endsWith('bundle'))continue;
-            await inspect(f);
-          }
-        }
-      }
-    }
-    const result=solveDependencies(inspected[0],inspected.slice(1),arch,os);
-    return {...result,warnings,bytesRead:48*1024*1024-budget.bytes,requests:400-budget.requests,
+    let main;
+    try{main=await inspect(selected);}catch(e){throw Error('Main manifest: '+e.message);}
+    const result=await lazyDependencyPlan(main,pool,arch,os,inspect);
+    return {...result,bytesRead:48*1024*1024-budget.bytes,requests:400-budget.requests,
       offlineStatus:'unverified',note:'Required manifest frameworks only. Optional/resource/language/external content and licensing not proven. Candidate set may be incomplete.'};
   }
 
@@ -1120,7 +1179,7 @@
   }
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     let host=document.getElementById(ID);
@@ -1166,7 +1225,7 @@
     <button id="toggle">יצירת מתקין אופליין</button>
     <section hidden dir="rtl">
       <header><h2>מתקין אופליין</h2><button id="close" aria-label="סגור">×</button></header>
-      <small>Microsoft Store Offline · 0.5.28 · Windows</small>
+      <small>Microsoft Store Offline · 0.5.29 · Windows</small>
       <p>יצירת קובץ EXE אחד עם החבילות הנדרשות. התאימות והרישוי תלויים באפליקציה.</p>
       <div class="step"><div class="stepTitle"><span class="num">1</span> איתור האפליקציה</div>
         <button id="check" class="wide">אתר חבילות בחנות</button>
