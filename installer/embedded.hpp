@@ -65,7 +65,8 @@ struct TempStage {
         if(!path.empty()&&!RemoveDirectoryW(path.c_str()))std::wcerr<<L"Warning: could not remove staging directory "<<path<<L"\n";
     }
     TempStage(const TempStage&)=delete;TempStage& operator=(const TempStage&)=delete;
-    std::wstring write(msozip::Reader& reader,const msozip::Entry& entry,const std::wstring& expected){
+    template<class Notify>
+    std::wstring write(msozip::Reader& reader,const msozip::Entry& entry,const std::wstring& expected,Notify notify){
         require(msozip::safeName(entry.name)&&entry.name!="manifest.json","Unsafe stage name");
         const std::wstring file=path+L"\\"+std::wstring(entry.name.begin(),entry.name.end());
         // Record the intended name before opening; remove it from our cleanup list if CREATE_NEW fails.
@@ -81,6 +82,7 @@ struct TempStage {
             hash.add(const_cast<unsigned char*>(b.data()),static_cast<ULONG>(b.size()));
             check_bool(WriteFile(h.h,b.data(),static_cast<DWORD>(b.size()),&written,nullptr));
             require(written==b.size(),"Short staging write");
+            notify(b.size());
         });
         require(hash.finish()==expected,"Embedded SHA-256 mismatch");
         check_bool(FlushFileBuffers(h.h));return file;
@@ -98,6 +100,14 @@ static bool hasOverlay(const std::wstring& path){
     return bool(in)&&std::string(magic,8)=="MSOZIP01";
 }
 static int embedded(const std::wstring& path,bool install){
+    DeploymentWindow verification(install&&graphical,L"Checking installer packages",L"Extracting and checking",L"Verifying package contents before installation. Please wait.");
+    if(verification.active()&&detachPrivateConsole){
+        std::wcout.flush();std::wcerr.flush();
+        // Only detach a console owned solely by this process. Never hide
+        // or detach a shared PowerShell/terminal session.
+        if(ownInteractiveConsole())FreeConsole();
+    }
+    verification.update(0);
     msozip::Reader reader{std::filesystem::path(path)};
     auto plan=msomanifest::plan(reader);
     TempStage stage;
@@ -108,10 +118,16 @@ static int embedded(const std::wstring& path,bool install){
     std::vector<Uri> uris;
     std::vector<Identity> identities;
     std::set<std::wstring> names;
+    msozip::U extracted=0;
+    unsigned lastPct=101;
     for(const auto& item:plan){
         const auto it=std::find_if(reader.entries.begin(),reader.entries.end(),[&](const auto& e){return e.name==item.file;});
         const std::wstring expected(item.sha256.begin(),item.sha256.end()),name(item.identity.begin(),item.identity.end());
-        const auto staged=stage.write(reader,*it,expected);
+        const auto staged=stage.write(reader,*it,expected,[&](size_t bytes){
+            extracted=msozip::add(extracted,bytes);
+            const auto pct=total?static_cast<unsigned>(static_cast<long double>(extracted)*99/total):0;
+            if(verification.active()&&pct!=lastPct){lastPct=pct;verification.update(pct);}
+        });
         auto file=std::make_unique<LocalFile>(staged);
         require(sha256(file->h)==expected,"Staged SHA-256 mismatch");
         auto id=identity(*file);
@@ -120,6 +136,7 @@ static int embedded(const std::wstring& path,bool install){
         std::wcout<<L"Checked "<<id.full<<L"\nPublisher: "<<id.publisher<<L"\n";
         uris.push_back(deploymentUri(file->path));identities.push_back(id);files.push_back(std::move(file));
     }
+    verification.update(100);verification.close();
     if(!install){std::wcout<<L"EMBEDDED_PREFLIGHT_PASS (hash/identity only; not trust)\n";return 0;}
     if(graphical){
         if(!confirmGui(identities)){std::wcout<<L"Installation cancelled.\n";return 4;}
