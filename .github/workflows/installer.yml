@@ -121,11 +121,13 @@ jobs:
           node tests/verify_stubs.cjs dist/Microsoft-Store-Offline.user.js "x64=$x64" "x86=$x86" "arm64=$arm"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package verified release candidates (no publishing)
+        if: github.ref == 'refs/heads/main'
         shell: pwsh
         run: |
           python tools/package_candidate.py --source userscript/Microsoft-Store-Offline.user.js --x64 x64-artifact/dist/Microsoft-Store-Offline.user.js --multi dist/Microsoft-Store-Offline.user.js --guide docs/START-HERE.md --commit "$env:GITHUB_SHA" --run-id "$env:GITHUB_RUN_ID" --out candidate
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main'
         with:
           name: release-candidate-bundles
           path: candidate/
