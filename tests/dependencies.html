@@ -34,6 +34,17 @@
   let err='';try{await f.inspectPackage(source(fixture),'msixbundle','x64');}catch(e){err=e.message;}
   assert(err.includes(message),'compressed inner package must reject '+message+': '+err);
  }
+ const hostXml=xml.replace('<Package xmlns=', '<Package xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10" xmlns=').replace('</Dependencies>','<uap10:HostRuntimeDependency Name="Example.Host" Publisher="CN=Example" MinVersion="2.0.0.0"/></Dependencies>');
+ const host=f.parseAppManifest(hostXml);
+ assert(host.hostRequirements.length===1&&host.hostRequirements[0].name==='Example.Host'&&host.requirements.length===1,'host dependency separate from framework');
+ assert(f.unsupportedDependencyMessage(host).includes('Example.Host >= 2.0.0.0'),'host-specific diagnostic');
+ let hostRejected=false;try{await f.lazyDependencyPlan({manifest:host},[],'x64','10.0.26100.0',()=>{});}catch(e){hostRejected=e.message.includes('separate host application');}
+ assert(hostRejected,'host is not treated as an installable framework');
+ const impostor=xml.replace('<Package xmlns=','<Package xmlns:fake="urn:fake" xmlns=').replace('<PackageDependency ','<fake:PackageDependency ');
+ assert(f.parseAppManifest(impostor).unsupported.includes('PackageDependency'),'unknown dependency namespace rejected');
+ const optional=xml.replace('<Package xmlns=','<Package xmlns:uap6="http://schemas.microsoft.com/appx/manifest/uap/windows10/6" xmlns:fake="urn:fake" xmlns=');
+ assert(f.parseAppManifest(optional.replace('<PackageDependency ','<PackageDependency uap6:Optional="true" ')).requirements[0].optional,'official optional attribute');
+ assert(!f.parseAppManifest(optional.replace('<PackageDependency ','<PackageDependency fake:Optional="true" ')).requirements[0].optional,'untrusted optional attribute cannot suppress dependency');
  document.body.textContent='DEPENDENCY_FIXTURES_PASS';
 })().catch(e=>{document.body.textContent='DEPENDENCY_FIXTURES_FAIL '+e.message;});
 </script>
