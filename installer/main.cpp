@@ -510,7 +510,8 @@ static int run(int argc,wchar_t** argv){
         identities.push_back(id);
         files.push_back(std::move(file));
     }
-    if(mode==L"--check"){std::wcout<<L"PREFLIGHT_PASS (hash and identity only; Windows trust not yet checked)\n";return 0;}
+    require(validDeploymentRoles(identities),"Invalid deployment roles: main must be an application and dependencies must be standalone frameworks");
+    if(mode==L"--check"){std::wcout<<L"PREFLIGHT_PASS (hash, identity and roles only; Windows trust not yet checked)\n";return 0;}
     return deploy(uris,identities);
 }
 static bool validStdHandle(HANDLE h){
