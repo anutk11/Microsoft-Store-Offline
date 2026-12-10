@@ -34,6 +34,7 @@ with tempfile.TemporaryDirectory() as d:
     package=root/'fixture.msix'
     subprocess.run([makeappx,'pack','/d',str(source),'/p',str(package),'/nv','/o'],check=True)
     inspected=run(['--inspect',package],0,'PackageFullName:')
+    assert 'Role: Framework' in inspected,inspected
     identity=next(line.split(': ',1)[1].strip() for line in inspected.splitlines() if line.startswith('PackageFullName:'))
     data=package.read_bytes()
     item={'file':'main.msix','sha256':hashlib.sha256(data).hexdigest(),'identity':identity}
@@ -68,4 +69,10 @@ with tempfile.TemporaryDirectory() as d:
     assert p.returncode==4 and 'Installation cancelled' in p.stdout,(p.returncode,p.stdout,p.stderr)
     assert not list(temp.iterdir())
     print('PASS self-overlay consent cancellation')
+    # The synthetic fixture is a framework, not an application. Even with
+    # consent it must be rejected before PackageManager is invoked.
+    p=subprocess.run([str(own)],input='INSTALL\n',capture_output=True,text=True,errors='replace',env=env)
+    assert p.returncode==2 and 'Invalid deployment roles' in p.stderr,(p.returncode,p.stdout,p.stderr)
+    assert 'Submitting ' not in p.stdout and not list(temp.iterdir())
+    print('PASS framework as main rejected before deployment')
 print('EMBEDDED_FIXTURES_PASS')
