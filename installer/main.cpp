@@ -467,7 +467,9 @@ static void showOutcome(int code,uint32_t hr,const std::wstring& detail){
 static void selfTest(){
     const bool originalLanguage=hebrewUi;
     hebrewUi=false;require(friendlyError(0x80073D02u).find(L"Close the applications")!=std::wstring::npos,"English error translation");
+    require(friendlyError(0x80073D06u).find(L"newer version")!=std::wstring::npos,"English newer-version translation");
     hebrewUi=true;require(friendlyError(0x80073D02u).find(L"יש לסגור")!=std::wstring::npos,"Hebrew error translation");
+    require(friendlyError(0x80073D06u).find(L"גרסה חדשה יותר")!=std::wstring::npos,"Hebrew newer-version translation");
     hebrewUi=originalLanguage;
     const Identity app{L"App",L"CN=Test",false,false},framework{L"Framework",L"CN=Test",true,false},resourceIdentity{L"Resource",L"CN=Test",false,true};
     require(validDeploymentRoles({app})&&validDeploymentRoles({app,framework})&&!validDeploymentRoles({framework})&&!validDeploymentRoles({app,app})&&!validDeploymentRoles({app,resourceIdentity})&&!validDeploymentRoles({}),"deployment role validation");
