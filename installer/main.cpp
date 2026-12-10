@@ -380,6 +380,7 @@ static constexpr wchar_t installerTitle[]=L"Microsoft Store Offline";
 static std::wstring friendlyError(uint32_t code){
     switch(code){
     case 0x80073D02u:return tr(L"Close the applications using these packages normally, then retry. No processes were forcibly closed.",L"יש לסגור את האפליקציות המשתמשות בחבילות ולנסות שוב. לא בוצעה סגירה כפויה.");
+    case 0x80073D06u:return tr(L"A newer version is already installed. Keep the newer version; no downgrade or removal was attempted.",L"כבר מותקנת גרסה חדשה יותר. מומלץ להשאיר אותה; לא בוצע ניסיון להסרה או לשנמוך.");
     case 0x80073CF3u:return tr(L"Windows reported a dependency, conflict, or compatibility problem. Check the package versions and target architecture.",L"Windows דיווח על בעיית תלות, התנגשות או תאימות. יש לבדוק את גרסאות החבילות ואת ארכיטקטורת היעד.");
     case 0x80070070u:return tr(L"Free some disk space and try again.",L"יש לפנות מקום בדיסק ולנסות שוב.");
     case 0x80070005u:return tr(L"Windows denied access. Check the package source and system policy. Do not disable security protections.",L"Windows דחה את הגישה. יש לבדוק את מקור החבילה ואת מדיניות המערכת. אין לבטל הגנות אבטחה.");
