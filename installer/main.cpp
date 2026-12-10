@@ -5,6 +5,7 @@
 #include <io.h>
 #include <fcntl.h>
 #include <cstdio>
+#include <functional>
 #include <atomic>
 #include <bcrypt.h>
 #include <shlwapi.h>
@@ -122,13 +123,13 @@ struct HashContext {
         return out;
     }
 };
-static std::wstring sha256(HANDLE h) {
+static std::wstring sha256(HANDLE h,const std::function<void()>& pump={}) {
     LARGE_INTEGER zero{};
     check_bool(SetFilePointerEx(h,zero,nullptr,FILE_BEGIN));
     HashContext hash;
     std::vector<unsigned char> buf(1024*1024);
     DWORD n=0;
-    for(;;){check_bool(ReadFile(h,buf.data(),static_cast<DWORD>(buf.size()),&n,nullptr));if(!n)break;hash.add(buf.data(),n);}
+    for(;;){check_bool(ReadFile(h,buf.data(),static_cast<DWORD>(buf.size()),&n,nullptr));if(!n)break;hash.add(buf.data(),n);if(pump)pump();}
     return hash.finish();
 }
 static std::wstring takeString(LPWSTR p){
@@ -306,14 +307,18 @@ public:
     ~DeploymentWindow(){close();}
     bool active()const{return window!=nullptr;}
     void close(){if(window){DestroyWindow(window);window=nullptr;bar=nullptr;status=nullptr;}if(scaledFont){DeleteObject(scaledFont);scaledFont=nullptr;}}
+    void pump(){
+        if(!window)return;
+        MSG msg{};
+        while(PeekMessageW(&msg,window,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}
+    }
     void update(unsigned value){
         if(!window)return;
         const auto pct=boundedProgress(value);
         const auto text=phaseName+L": "+std::to_wstring(pct)+L"%";
         SetWindowTextW(status,text.c_str());
         SendMessageW(bar,PBM_SETPOS,pct,0);
-        MSG msg{};
-        while(PeekMessageW(&msg,window,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}
+        pump();
     }
 };
 static bool validDeploymentRoles(const std::vector<Identity>& identities){
@@ -430,6 +435,10 @@ static void showOutcome(int code,uint32_t hr,const std::wstring& detail){
 }
 #include "embedded.hpp"
 static void selfTest(){
+    const bool originalLanguage=hebrewUi;
+    hebrewUi=false;require(friendlyError(0x80073D02u).find(L"Close the applications")!=std::wstring::npos,"English error translation");
+    hebrewUi=true;require(friendlyError(0x80073D02u).find(L"יש לסגור")!=std::wstring::npos,"Hebrew error translation");
+    hebrewUi=originalLanguage;
     const Identity app{L"App",L"CN=Test",false,false},framework{L"Framework",L"CN=Test",true,false},resourceIdentity{L"Resource",L"CN=Test",false,true};
     require(validDeploymentRoles({app})&&validDeploymentRoles({app,framework})&&!validDeploymentRoles({framework})&&!validDeploymentRoles({app,app})&&!validDeploymentRoles({app,resourceIdentity})&&!validDeploymentRoles({}),"deployment role validation");
     require(boundedProgress(0)==0&&boundedProgress(62)==62&&boundedProgress(100)==100&&boundedProgress(999)==100,"progress bounds");
