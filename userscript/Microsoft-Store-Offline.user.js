@@ -2225,6 +2225,42 @@
     [
       "ללא תלות ברישוי Microsoft Store (ClipSVC). אופליין מלא אפשרי אם המתקין עצמאי ולא Web Bootstrapper; קישור זה לא נארז או אומת כאן.",
       "No Microsoft Store licensing dependency (ClipSVC) for installation. Full offline use depends on a standalone installer rather than a web bootstrapper; this link is not packaged or verified here."
+    ],
+    [
+      "יצירת מתקין עצמאי לאפליקציות נתמכות מחנות Microsoft",
+      "Create a standalone installer for supported Microsoft Store apps"
+    ],
+    [
+      "קישור לדף האפליקציה או מזהה מוצר",
+      "App page URL or product ID"
+    ],
+    [
+      "פתח אפליקציה",
+      "Open app"
+    ],
+    [
+      "אפשר גם לפתוח דף אפליקציה בחנות וללחוץ על סמל התוסף. אין צורך ב־Tampermonkey.",
+      "You can also open a Store app page and click the extension icon. Tampermonkey is not required."
+    ],
+    [
+      "פתיחת Microsoft Store",
+      "Open Microsoft Store"
+    ],
+    [
+      "איך זה עובד?",
+      "How does it work?"
+    ],
+    [
+      "בחרו אפליקציה, אתרו חבילות, בדקו תלויות ושמרו מתקין EXE אחד. אין שרת צד שלישי ואין איסוף היסטוריית גלישה. Windows בודק חתימות, רישוי ותאימות; לא כל אפליקציה נתמכת.",
+      "Select an app, find packages, check dependencies and save one EXE. No third-party server or browsing-history collection. Windows enforces signatures, licensing and compatibility; not every app is supported."
+    ],
+    [
+      "פרויקט עצמאי, ללא קשר רשמי ל־Microsoft. גרסת מועמדת לבדיקות.",
+      "Independent project, not affiliated with Microsoft. Release candidate for testing."
+    ],
+    [
+      "יש להזין קישור תקין מחנות Microsoft או מזהה מוצר.",
+      "Enter a valid Microsoft Store link or product ID."
     ]
   ];
 
@@ -2258,18 +2294,25 @@
   if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,fe3Date,safeInspectReason,encryptedVisibility,renderEncryptedNotice,renderOfflineNotice,officialCompatibility,marketLanguages,safeDisplayName,catalogTitle,namedPlan,installerFileName,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,parseWingetYaml,wingetMatch,wingetInstallerRows,wingetCandidateIds,wingetEndpoint,lookupWinget,wingetHashCommand,catalogPublisher,uiText,uiLanguage,uiDiagnostic,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
+    const lang=uiLanguage(document.defaultView?.navigator?.language,uiPreference||wingetStorage.get('ui-language-v1'));
+    const t=value=>uiText(value,lang);
+    if(typeof globalThis.StorePackLocalizeShell==='function')globalThis.StorePackLocalizeShell(lang,t,chosen=>{
+      if(id||!['he','en'].includes(chosen))return;
+      uiPreference=chosen;wingetStorage.set('ui-language-v1',chosen);refresh(url);
+    });
     let host=document.getElementById(ID);
     if(!id){host?.remove();current=null;return;}
     if(host&&current===id)return;
     host?.remove();current=id;
     host=document.createElement('div');host.id=ID;
     host.style.cssText='position:fixed!important;bottom:24px!important;left:24px!important;z-index:2147483647!important;display:block!important';
-    const lang=uiLanguage(document.defaultView?.navigator?.language,uiPreference||wingetStorage.get('ui-language-v1'));
-    const t=value=>uiText(value,lang);
+
     host.dir=lang==='he'?'rtl':'ltr';host.lang=lang;
     const shadow=host.attachShadow({mode:'open'});
     shadow.innerHTML=`<style>
-      :host{font:14px "Segoe UI",Arial,sans-serif;direction:inherit}
+      :host{font:14px "Segoe UI",Arial,sans-serif;}
+      :host([dir="rtl"]){direction:rtl}
+      :host([dir="ltr"]){direction:ltr}
       *{box-sizing:border-box}
       button,select,input{font:inherit;border-radius:8px;border:1px solid #b7c8db;padding:9px}
       button{background:#1463ad;color:white;cursor:pointer;border-color:#1463ad;font-weight:600}
