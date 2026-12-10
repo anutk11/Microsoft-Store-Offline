@@ -55,3 +55,30 @@ Live Calculator overlay run 48422634628 succeeded: six original packages, 40,123
 
 ## 0.5.8 real-browser feedback
 0.5.7 catalog, native build and Windows real overlay tests passed. User screenshot showed UI.Xaml as main and Range body length mismatch. Added cross-realm ArrayBuffer regression test, strict intrinsic brand/length validation and ranked product-bound main options. Collapsed advanced logs and preserved full dependency pool. Need actual Tampermonkey retest; Linux TLS remains unresolved.
+
+## Current plan — 2026-12-10 (supersedes the original gates above)
+
+Status convention: [x] means the implementation has passed its stated gate; an implemented but untested feature remains [ ] with a note.
+
+### A — correctness, supported offers, transport and packaging
+- [x] x64 native build; user-reported Calculator deployment on 0.5.15 with preinstalled frameworks.
+- [x] Live Windows archive/preflight for Calculator, Paint (831 MB) and Media Player on 0.5.20.
+- [x] Target architecture/OS/locale in FE3 requests and bounded chunk retries: 0.5.23 catalog/native CI passed; live nondefault profiles still need validation.
+- [ ] Expose original Win32 links and encrypted package status (0.5.24 implemented; test pending). No executable wrapping or licensing bypass; links from catalog are not independent verification.
+- [ ] HTTPS-first transport negotiation; offer explicit informed consent for exact original HTTP FE3 URLs if HTTPS transport unavailable. Never silently downgrade, weaken TLS, or retry integrity failures using HTTP. Full FE3 SHA-256 and inspected-range replay remain mandatory.
+- [x] Separate x86 and ARM64 cross-builds passed (run 48446858940); x86 self-test on x64 passed. ARM64 execution not tested.
+- [ ] Deflate-raw compressed, lazily decoded native stubs with uncompressed length, SHA-256, and PE machine verification. Measure two/three-stub footprint; retain native builds for all three targets until cross-architecture runtime/deployment tests justify a reduction. Preserve single-userscript distribution.
+- [ ] Introduce a bounded, backpressure-aware download source with validated range-stream responses. The committed offset advances only after each accepted chunk is processed by hash/CRC/replay and written successfully. Reconnect from that offset, not zero; abort the archive on failed sink writes or integrity mismatch. Keep current bounded ArrayBuffer range implementation as fallback. Do not append a 200 response to a partial file.
+- [ ] URL renewal using the same update ID/revision and authenticated digest, size and identity. Refuse changed identity/digest/length; no stale or arbitrary URL substitution. Bounded retry, cancellation and total budgets. Test stream fragmentation, interrupted streams, repeated timeouts, expired URLs, short/oversized responses, wrong Content-Range, sink failures and final SHA mismatch.
+- [ ] Dependency solver improvements; compressed inner bundle fallback with strict disk/memory/inflate limits and authenticated outer bytes; explicit classification of HostRuntimeDependency and other dependency types. Fail closed where unsupported.
+
+### B — product and compatibility
+- [ ] Versioned manifest schema with bounded display metadata: product display name, manifest publisher, readable version, architecture. Preserve canonical v1 reader compatibility and original package identity checks; display strings are untrusted labels, not publisher verification.
+- [ ] Native GUI subsystem with explicit console attachment for CLI; preserve redirected stdout/stderr, exit codes, no interactive dialogs for automation. No automatic silent deployment without explicit install request. HiDPI, Hebrew/English, icons, version resources, friendly errors; test real GUI.
+- [ ] One-action guided planning, then save picker in a fresh user gesture. Never remove install consent or HTTP consent.
+- [ ] Fixed E2E acceptance matrix: simple app; many frameworks; language/resource selection; >300 MB; original Win32 link; encrypted package exclusion; packages-in-use; Hebrew user/staging path. Cases overlap; these are eight scenarios, not eight confirmed apps. Real desktop VM offline tests with absent dependencies, app launch and failure/rollback observations. Windows Sandbox only where available; Windows Home can use a disposable VM. Keep OS protections unchanged.
+
+### C — distribution
+- [ ] Separate MV3 Chrome/Edge extension sharing the core (subject to browser API, extension-store policy and file writing limitations); userscript remains primary standalone output.
+- [ ] Optional signed-engine plus separate payload distribution. Signing a stub before appending an overlay is not a valid signature strategy for arbitrary generated EXEs; single-EXE browser export remains unsigned. Signed engine does not authenticate external payload automatically; define verification separately. No guarantee of SmartScreen reputation.
+- [ ] Final security review, clean-machine acceptance and release gate. No claim of general offline compatibility, no bypass of Windows licensing/policy.
