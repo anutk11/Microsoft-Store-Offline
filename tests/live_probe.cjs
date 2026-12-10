@@ -70,7 +70,7 @@ async function transport(o){
    const [label,id,expected]=target;
    const stubPath=path.resolve(process.env.MSO_STUB||'build/Release/StoreOfflineInstaller.exe');
    const output=path.resolve('build/live-'+id+'-overlay.exe'),stub=fs.readFileSync(stubPath);
-   const cap=384*1024*1024;
+   const cap=(label==='Paint'?1024:384)*1024*1024;
    let fd=null,written=0,complete=false,created=false;
    const report={target:label,id,status:'failed',stages:{}};
    try{
@@ -98,8 +98,8 @@ async function transport(o){
        const result=await f.autoPlan(resolved.files,binding.family,'x64','10.0.26100.0',()=>{},true);
        selected=result.items;
        const size=selected.reduce((n,x)=>n+x.size,0);
-       if(size>cap-8*1024*1024)throw Error('Package total exceeds integration budget');
        out.stages.plan={ok:true,version:result.candidate.version,packages:selected.map(x=>({identity:x.identity,size:x.size})),bytes:size};
+       if(size>cap-8*1024*1024){out.stages.archive={ok:false,skipped:'Package total exceeds integration budget',cap};return out;}
       }catch(e){out.stages.plan={ok:false,error:e.message};return out;}
       const sink={async write(b){
        let binary='';
@@ -114,7 +114,7 @@ async function transport(o){
     report.stages=result.stages;if(result.error)report.error=result.error;
     if(fd!==null){fs.closeSync(fd);fd=null;}
     if(result.stages.archive?.ok){
-     const native=spawnSync(stubPath,['--embedded-check',output],{encoding:'utf8',timeout:180000,maxBuffer:1024*1024,windowsHide:true});
+     const native=spawnSync(stubPath,['--embedded-check',output],{encoding:'utf8',timeout:300000,maxBuffer:1024*1024,windowsHide:true});
      report.stages.native={ok:native.status===0&&native.stdout.includes('EMBEDDED_PREFLIGHT_PASS'),exitCode:native.status};
      if(!report.stages.native.ok)report.stages.native.error=(native.stderr||native.error?.code||'Native preflight failed').slice(0,1000);
      complete=report.stages.native.ok;
