@@ -877,13 +877,111 @@
   function renewalError(error){
     return /^Server did not honor HTTP Range \(status (?:401|403|404|410)\)$/.test(String(error?.message||''));
   }
+  function streamHeaders(response,start,total,url){
+    const status=response.status;
+    need(status===206||(start===0&&status===200),'Server did not honor HTTP Range'+(Number.isInteger(status)&&status>=100&&status<=599?' (status '+status+')':''));
+    const original=originalHttpCdn(url);
+    need(original?originalHttpCdn(response.finalUrl)===original:!!safeCdn(response.finalUrl),'Unexpected stream response host or redirect');
+    const h=new Map();
+    for(const line of String(response.responseHeaders||'').split(/\r?\n/)){
+      const p=line.indexOf(':');if(p<0)continue;
+      const k=line.slice(0,p).trim().toLowerCase();
+      if(['content-range','content-length','content-encoding'].includes(k)){need(!h.has(k),'Duplicate stream header');h.set(k,line.slice(p+1).trim());}
+    }
+    need(!h.has('content-encoding')||h.get('content-encoding').toLowerCase()==='identity','Encoded stream response');
+    const len=h.get('content-length');
+    if(len!==undefined)need(/^\d+$/.test(len)&&Number(len)===total-start,'Stream Content-Length mismatch');
+    if(status===206){
+      const m=h.get('content-range')?.match(/^bytes (\d+)-(\d+)\/(\d+)$/i);
+      need(m&&Number(m[1])===start&&Number(m[2])===total-1&&Number(m[3])===total,'Stream Content-Range mismatch');
+    }else need(len!==undefined&&!h.has('content-range'),'Stream Content-Length required for HTTP 200');
+  }
+  function openRangeStream(item,start,cancelled,request=GM_xmlhttpRequest,idleMs=30000){
+    const url=payloadUrl(item,item.allowHttp===true);
+    need(url&&start>=0&&start<item.size,'Invalid stream target');
+    return new Promise((resolve,reject)=>{
+      let reader=null,handle=null,closed=false,opened=false,failure=null,abortPending=false;
+      let connectTimer,poll;
+      const abort=()=>{abortPending=true;try{handle?.abort();}catch{}};
+      const close=(abortRequest=true)=>{
+        if(closed)return;closed=true;clearTimeout(connectTimer);clearInterval(poll);
+        if(abortRequest){if(reader){try{Promise.resolve(reader.cancel()).catch(()=>{});}catch{}}abort();}
+      };
+      const fail=e=>{if(closed)return;failure=e;close();if(!opened)reject(e);};
+      connectTimer=setTimeout(()=>fail(Error('Stream initialization unavailable')),25000);
+      poll=setInterval(()=>{if(cancelled())fail(Error('Download cancelled'));},200);
+      const startStream=r=>{
+        if(closed||opened)return;
+        try{
+          if(!r?.response||typeof r.response.getReader!=='function'||!r.status||!r.finalUrl||!r.responseHeaders)throw Error('Stream initialization unavailable');
+          streamHeaders(r,start,item.size,url);
+          reader=r.response.getReader();opened=true;clearTimeout(connectTimer);
+          resolve({
+            async read(){
+              if(failure)throw failure;
+              let timer;
+              try{
+                const result=await Promise.race([reader.read(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Stream idle timeout')),idleMs);})]);
+                if(failure)throw failure;
+                return result;
+              }catch(e){
+                if(failure)throw failure;
+                const error=e?.message==='Stream idle timeout'?e:Error('Stream interrupted');
+                fail(error);throw error;
+              }finally{clearTimeout(timer);}
+            },
+            close
+          });
+        }catch(e){fail(e);}
+      };
+      try{
+        handle=request({method:'GET',url,anonymous:true,redirect:'error',responseType:'stream',timeout:20000,headers:{Range:'bytes='+start+'-','Accept-Encoding':'identity'},
+          onloadstart:startStream,
+          onreadystatechange:r=>{if(!opened&&r.readyState===2&&r.status>0&&r.status!==206&&!(start===0&&r.status===200))fail(Error('Server did not honor HTTP Range (status '+r.status+')'));},
+          onload:()=>{if(!opened)fail(Error('Stream initialization unavailable'));},
+          onerror:r=>fail(Error('Stream network error ('+rangeNetworkDetail(r,url)+')')),
+          ontimeout:()=>fail(Error('Stream idle timeout')),
+          onabort:()=>{if(!closed)fail(Error('Stream interrupted'));}});
+      }catch(e){fail(Error('Stream initialization unavailable'));}
+      if(abortPending)abort();
+    });
+  }
+  async function* coalescedStream(session,remaining,cancelled,capacity=1024*1024){
+    need(Number.isSafeInteger(remaining)&&remaining>0&&Number.isInteger(capacity)&&capacity>0&&capacity<=zipLimit,'Invalid stream size');
+    let buffer=new Uint8Array(Math.min(capacity,remaining)),used=0,received=0,complete=false;
+    try{
+      for(;;){
+        need(!cancelled(),'Download cancelled');
+        const result=await session.read();
+        need(!cancelled(),'Download cancelled');
+        if(result.done){need(received===remaining,'Stream ended early');break;}
+        const b=result.value;
+        need(ArrayBuffer.isView(b)&&Object.prototype.toString.call(b)==='[object Uint8Array]'&&b.byteLength>0,'Invalid stream chunk');
+        need(b.byteLength<=remaining-received,'Download size mismatch');
+        received+=b.byteLength;
+        for(let p=0;p<b.byteLength;){
+          const n=Math.min(buffer.length-used,b.byteLength-p);
+          buffer.set(b.subarray(p,p+n),used);used+=n;p+=n;
+          if(used===buffer.length){
+            yield buffer;
+            used=0;buffer=new Uint8Array(Math.min(capacity,Math.max(1,remaining-received+b.byteLength-p)));
+          }
+        }
+      }
+      if(used)yield buffer.subarray(0,used);
+      complete=true;
+    }finally{session.close(!complete);}
+  }
+  function transientStreamError(e){
+    return ['Stream idle timeout','Stream interrupted','Stream ended early'].includes(e?.message)||/^Stream network error \([^)]*(?:ERR_CONNECTION_RESET|ERR_CONNECTION_CLOSED|ERR_NETWORK_CHANGED|ERR_TIMED_OUT|ECONNRESET|ETIMEDOUT)\b/.test(String(e?.message||''))||transientRangeError(e);
+  }
   async function* downloadChunks(item,notify,cancelled,options={}){
     // Each successful read is yielded once. The async generator is resumed
     // only when its consumer has finished processing/writing that chunk.
     // A failed write terminates the archive; it is never retried here.
     const budget={requests:6*Math.ceil(item.size/zipLimit)+4,bytes:6*item.size+4*zipLimit};
     const makeSource=options.makeSource||rangeSource,renew=options.renew||renewPayload;
-    let current=item,source=null,renewals=0;
+    let current=item,source=null,renewals=0,useStream=options.stream===true,reconnects=0,consecutive=0;
     async function refresh(){
       need(!cancelled(),'Download cancelled');
       need(renewable(current)&&renewals<2,'Package URL renewal unavailable or limit reached');
@@ -896,6 +994,27 @@
       need(!cancelled(),'Download cancelled');
       const n=Math.min(zipLimit,item.size-p);
       if(renewable(current)&&urlExpired(payloadUrl(current,current.allowHttp===true),Date.now(),p===0?120000:30000))await refresh();
+      if(useStream){
+        const before=p;
+        try{
+          const session=await (options.openStream||openRangeStream)(current,p,cancelled);
+          for await(const chunk of coalescedStream(session,item.size-p,cancelled)){
+            yield chunk;
+            p+=chunk.length;notify(p,item.size);
+          }
+          need(p===item.size,'Stream size mismatch');return;
+        }catch(e){
+          if(cancelled())throw Error('Download cancelled');
+          if(e?.message==='Stream initialization unavailable'&&p===before){useStream=false;continue;}
+          if(p===item.size)throw e;
+          if(renewalError(e)&&renewable(current)){await refresh();continue;}
+          if(!transientStreamError(e))throw e;
+          consecutive=p>before?1:consecutive+1;
+          if(++reconnects>12||consecutive>3)throw e;
+          await (options.wait|| (ms=>new Promise(resolve=>setTimeout(resolve,ms))))(500*2**(consecutive-1));
+          continue;
+        }
+      }
       if(!source)source=makeSource(current,budget,current.allowHttp===true);
       let b;
       try{b=await readWithRetry(()=>source.read(p,n),cancelled,options.wait);}
@@ -954,7 +1073,7 @@
   }
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     let host=document.getElementById(ID);
@@ -1024,7 +1143,7 @@
             
             
             <div class="actions"><button id="plan" class="secondary">בדוק תלויות</button><button id="probe" class="secondary">בדיקת חיבור</button></div>
-            <pre id="probeResult"></pre><pre id="planResult"></pre>
+            <label><input type="checkbox" id="useStream"> הורדה בזרם רציף (ניסיוני; מעבר למקטעים אם אינו נתמך)</label><pre id="probeResult"></pre><pre id="planResult"></pre>
           </details>
         </div>
         <div class="step"><div class="stepTitle"><span class="num">3</span> שמירת המתקין</div>
@@ -1084,7 +1203,7 @@
     cancel.onclick=()=>{cancelled=true;downloadStatus.textContent='Cancelling after current request…';};
     save.onclick=async()=>{
       if(!ready||busy)return;busy=true;
-      const selected=ready;
+      const selected=ready,useStream=shadow.querySelector('#useStream').checked;
       const controls=[...shadow.querySelectorAll('select,input')];const previous=controls.map(el=>el.disabled);controls.forEach(el=>el.disabled=true);
       progressPanel.hidden=false;progressBar.value=0;progressText.textContent='';
       const started=performance.now();
@@ -1098,7 +1217,7 @@
         const handle=await savePicker(pageWindow,{suggestedName:fileName,types:[{description:'Windows installer',accept:{'application/octet-stream':['.exe']}}]});
         stub=nativeStub();
         sink=await handle.createWritable();
-        await buildArchive(sink,stub,selected,downloadChunks,(msg,progress)=>{
+        await buildArchive(sink,stub,selected,(item,notify,cancelled)=>downloadChunks(item,notify,cancelled,{stream:useStream}),(msg,progress)=>{
           downloadStatus.textContent=msg;
           if(!progress)return;
           const pct=progress.total?Math.min(100,Math.floor(progress.received/progress.total*100)):0;
