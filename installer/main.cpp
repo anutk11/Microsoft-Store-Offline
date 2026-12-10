@@ -248,6 +248,8 @@ static bool existingFramework(const PackageManager& manager,const Identity& iden
 // The deployment callback only updates an atomic percentage. All HWND
 // operations remain on the owning thread; no GUI calls from WinRT workers.
 static bool graphical=false;
+static bool hebrewUi=false;
+static const wchar_t* tr(const wchar_t* en,const wchar_t* he){return hebrewUi?he:en;}
 static std::wstring deploymentDiagnostic;
 static unsigned boundedProgress(unsigned value){return value>100?100:value;}
 class DeploymentWindow {
@@ -259,8 +261,10 @@ class DeploymentWindow {
         return DefWindowProcW(hwnd,msg,w,l);
     }
 public:
-    explicit DeploymentWindow(bool enabled,const wchar_t* heading=L"Installing application",const wchar_t* phase=L"Windows deployment",const wchar_t* explanation=L"Please keep this window open. Windows is applying the package."):phaseName(phase){
+    explicit DeploymentWindow(bool enabled,const wchar_t* heading=nullptr,const wchar_t* phase=nullptr,const wchar_t* explanation=nullptr):phaseName(phase?phase:tr(L"Windows deployment",L"התקנת Windows")){
         if(!enabled)return;
+        if(!heading)heading=tr(L"Installing application",L"מתקין את האפליקציה");
+        if(!explanation)explanation=tr(L"Please keep this window open. Windows is applying the package.",L"נא להשאיר את החלון פתוח. Windows מתקין את החבילה.");
         INITCOMMONCONTROLSEX init{sizeof(init),ICC_PROGRESS_CLASS};
         if(!InitCommonControlsEx(&init))return;
         const auto instance=GetModuleHandleW(nullptr);
@@ -283,14 +287,15 @@ public:
         if(auto menu=GetSystemMenu(window,FALSE))EnableMenuItem(menu,SC_CLOSE,MF_BYCOMMAND|MF_GRAYED);
         scaledFont=CreateFontW(-MulDiv(10,static_cast<int>(dpi?dpi:96),72),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI");
         const auto font=scaledFont?reinterpret_cast<HGDIOBJ>(scaledFont):GetStockObject(DEFAULT_GUI_FONT);
-        auto label=CreateWindowExW(0,L"STATIC",heading,WS_CHILD|WS_VISIBLE,
+        const DWORD align=hebrewUi?SS_RIGHT:SS_LEFT;
+        auto label=CreateWindowExW(0,L"STATIC",heading,WS_CHILD|WS_VISIBLE|align,
             scale(24),scale(24),scale(452),scale(28),window,nullptr,instance,nullptr);
-        status=CreateWindowExW(0,L"STATIC",L"Preparing...",WS_CHILD|WS_VISIBLE,
+        status=CreateWindowExW(0,L"STATIC",tr(L"Preparing...",L"מכין..."),WS_CHILD|WS_VISIBLE|align,
             scale(24),scale(60),scale(452),scale(28),window,nullptr,instance,nullptr);
         bar=CreateWindowExW(0,PROGRESS_CLASSW,L"",WS_CHILD|WS_VISIBLE|PBS_SMOOTH,
             scale(24),scale(95),scale(452),scale(22),window,nullptr,instance,nullptr);
         auto note=CreateWindowExW(0,L"STATIC",explanation,
-            WS_CHILD|WS_VISIBLE,scale(24),scale(132),scale(452),scale(65),window,nullptr,instance,nullptr);
+            WS_CHILD|WS_VISIBLE|align,scale(24),scale(132),scale(452),scale(65),window,nullptr,instance,nullptr);
         if(!label||!status||!bar||!note){DestroyWindow(window);window=nullptr;return;}
         for(auto child:{label,status,note})SendMessageW(child,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
         SendMessageW(bar,PBM_SETRANGE32,0,100);
@@ -367,14 +372,61 @@ static int deploy(const std::vector<Uri>& uris,const std::vector<Identity>& iden
     return 0;
 }
 static constexpr wchar_t installerTitle[]=L"Microsoft Store Offline";
+static std::wstring friendlyError(uint32_t code){
+    switch(code){
+    case 0x80073D02u:return tr(L"Close the applications using these packages normally, then retry. No processes were forcibly closed.",L"יש לסגור את האפליקציות המשתמשות בחבילות ולנסות שוב. לא בוצעה סגירה כפויה.");
+    case 0x80073CF3u:return tr(L"Windows reported a dependency, conflict, or compatibility problem. Check the package versions and target architecture.",L"Windows דיווח על בעיית תלות, התנגשות או תאימות. יש לבדוק את גרסאות החבילות ואת ארכיטקטורת היעד.");
+    case 0x80070070u:return tr(L"Free some disk space and try again.",L"יש לפנות מקום בדיסק ולנסות שוב.");
+    case 0x80070005u:return tr(L"Windows denied access. Check the package source and system policy. Do not disable security protections.",L"Windows דחה את הגישה. יש לבדוק את מקור החבילה ואת מדיניות המערכת. אין לבטל הגנות אבטחה.");
+    default:return tr(L"See the technical details. Windows trust and policy checks have not been bypassed.",L"יש לעיין בפרטים הטכניים. בדיקות האמון והמדיניות של Windows לא נעקפו.");
+    }
+}
+static HRESULT showTask(const wchar_t* heading,const std::wstring& body,const std::wstring& details,bool consent,bool error,int& result){
+    TASKDIALOG_BUTTON buttons[]={{IDYES,tr(L"Install",L"התקנה")},{IDCANCEL,tr(L"Cancel",L"ביטול")},{IDOK,tr(L"Close",L"סגירה")}};
+    TASKDIALOGCONFIG config{};
+    config.cbSize=sizeof(config);
+    config.hInstance=GetModuleHandleW(nullptr);
+    config.dwFlags=static_cast<TASKDIALOG_FLAGS>(TDF_ALLOW_DIALOG_CANCELLATION|TDF_SIZE_TO_CONTENT|(hebrewUi?TDF_RTL_LAYOUT:0));
+    config.pszWindowTitle=installerTitle;
+    config.pszMainIcon=error?TD_ERROR_ICON:MAKEINTRESOURCEW(1);
+    config.pszMainInstruction=heading;
+    config.pszContent=body.c_str();
+    config.cButtons=consent?2u:1u;config.pButtons=consent?buttons:buttons+2;
+    config.nDefaultButton=consent?IDCANCEL:IDOK;
+    if(!details.empty()){
+        config.pszExpandedInformation=details.c_str();
+        config.pszExpandedControlText=tr(L"Show technical details",L"הצגת פרטים טכניים");
+        config.pszCollapsedControlText=tr(L"Hide technical details",L"הסתרת פרטים טכניים");
+    }
+    return TaskDialogIndirect(&config,&result,nullptr,nullptr);
+}
 static bool confirmGui(const std::vector<Identity>& ids,const std::wstring& label={}){
     require(!ids.empty(),"No main package");
-    std::wstring message=L"Install this application for the current Windows user?\n\n";
-    if(!label.empty())message+=L"Display name (untrusted label): "+label+L"\n";
-    message+=ids.front().full+
-        L"\nPublisher (manifest): "+ids.front().publisher+L"\n\nIncluded dependencies: "+std::to_wstring(ids.size()-1)+
-        L"\nExisting compatible frameworks are reused.\n\nThe outer installer is unsigned. Manifest metadata is not proof of trust. Windows checks package signatures, licensing and policy. Continue only if you trust the source.";
-    return MessageBoxW(GetConsoleWindow(),message.c_str(),installerTitle,MB_ICONQUESTION|MB_YESNO|MB_DEFBUTTON2)==IDYES;
+    std::wstring body;
+    if(!label.empty())body=std::wstring(tr(L"Display name (untrusted label): ",L"שם תצוגה (לא מאומת כאמין): "))+label+L"\n\n";
+    body+=std::wstring(tr(L"Package: ",L"חבילה: "))+ids.front().full+L"\n"+
+        tr(L"Publisher (manifest): ",L"מפרסם (מניפסט): ")+ids.front().publisher+L"\n\n"+
+        tr(L"Included dependencies: ",L"תלויות כלולות: ")+std::to_wstring(ids.size()-1)+L"\n\n"+
+        tr(L"The outer installer is unsigned. Windows checks package signatures, licensing and policy. Continue only if you trust the source.",
+           L"המתקין החיצוני אינו חתום. Windows בודק את חתימות החבילות, הרישוי והמדיניות. יש להמשיך רק אם מקור הקובץ אמין בעיניך.");
+    std::wstring details;
+    for(const auto& id:ids){if(details.size()+id.full.size()+2>8192){details+=L"...";break;}details+=id.full+L"\n";}
+    int result=IDCANCEL;
+    const auto heading=tr(L"Install for the current Windows user?",L"התקנה עבור משתמש Windows הנוכחי?");
+    if(SUCCEEDED(showTask(heading,body,details,true,false,result)))return result==IDYES;
+    return MessageBoxW(nullptr,body.c_str(),heading,MB_ICONQUESTION|MB_YESNO|MB_DEFBUTTON2|(hebrewUi?(MB_RTLREADING|MB_RIGHT):0))==IDYES;
+}
+static void showOutcome(int code,uint32_t hr,const std::wstring& detail){
+    const bool error=code!=0;
+    const auto heading=error?tr(L"Installation did not complete",L"ההתקנה לא הושלמה"):tr(L"Installation completed",L"ההתקנה הושלמה");
+    const std::wstring body=error?friendlyError(hr):tr(L"Open the application from the Start menu.",L"ניתן לפתוח את האפליקציה מתפריט ההתחלה.");
+    auto diagnostic=detail+L"\n"+deploymentDiagnostic;
+    if(diagnostic.size()>8192)diagnostic.resize(8192);
+    int result=IDOK;
+    if(FAILED(showTask(heading,body,error?diagnostic:std::wstring{},false,error,result))){
+        auto message=body+(error?L"\n\n"+diagnostic:std::wstring{});
+        MessageBoxW(nullptr,message.c_str(),heading,MB_OK|(error?MB_ICONERROR:MB_ICONINFORMATION)|(hebrewUi?(MB_RTLREADING|MB_RIGHT):0));
+    }
 }
 #include "embedded.hpp"
 static void selfTest(){
@@ -401,13 +453,13 @@ static void selfTest(){
 }
 static void usage(){
     std::wcout<<L"StoreOfflineInstaller (local POC)\n"
-       L"  --gui (embedded installer; graphical consent)\n  --cli (embedded installer; terminal consent)\n  --self-test\n  --embedded-check <archive or EXE path>\n  --archive-check <archive or EXE path>\n  --inspect <absolute package path>\n"
+       L"  --gui|--gui-he|--gui-en (embedded installer; graphical consent)\n  --cli (embedded installer; terminal consent)\n  --self-test\n  --embedded-check <archive or EXE path>\n  --archive-check <archive or EXE path>\n  --inspect <absolute package path>\n"
        L"  --check|--install <path> <sha256> <package full name> [dependency path/hash/full name ...]\n"
        L"Use independently trusted digests and expected identities. --inspect alone is not trust verification.\n"
        L"Installation is per current user; no policy or license changes. Windows enforces trust.\n";
 }
 static int run(int argc,wchar_t** argv){
-    if(argc==1||(argc==2&&(std::wstring(argv[1])==L"--gui"||std::wstring(argv[1])==L"--cli"))){const auto path=selfPath();if(hasOverlay(path))return embedded(path,true);if(graphical)MessageBoxW(nullptr,L"This is the installer engine without an embedded package.",installerTitle,MB_OK|MB_ICONINFORMATION);graphical=false;usage();return 0;}
+    if(argc==1||(argc==2&&(std::wstring(argv[1])==L"--gui"||std::wstring(argv[1])==L"--gui-he"||std::wstring(argv[1])==L"--gui-en"||std::wstring(argv[1])==L"--cli"))){const auto path=selfPath();if(hasOverlay(path))return embedded(path,true);if(graphical)MessageBoxW(nullptr,L"This is the installer engine without an embedded package.",installerTitle,MB_OK|MB_ICONINFORMATION);graphical=false;usage();return 0;}
     if(argc==2&&std::wstring(argv[1])==L"--help"){usage();return 0;}
     if(argc==2&&std::wstring(argv[1])==L"--self-test"){selfTest();return 0;}
     const std::wstring mode=argv[1];
@@ -502,21 +554,17 @@ static bool initializeCli(bool tryParent){
     return attached||redirected;
 }
 static int installerMain(int argc,wchar_t** argv){
-    const bool explicitGui=argc==2&&std::wstring(argv[1])==L"--gui";
+    const auto mode=argc==2?std::wstring(argv[1]):std::wstring{};
+    const bool explicitGui=mode==L"--gui"||mode==L"--gui-he"||mode==L"--gui-en";
+    hebrewUi=mode==L"--gui-he"||(mode!=L"--gui-en"&&PRIMARYLANGID(GetUserDefaultUILanguage())==LANG_HEBREW);
     const bool cli=explicitGui?false:initializeCli(true);
     graphical=explicitGui||(argc==1&&!cli);
-    int code=0;
+    int code=0;uint32_t hr=0;
     std::wstring detail;
     try{init_apartment(apartment_type::multi_threaded);code=run(argc,argv);}
-    catch(hresult_error const& e){std::wcerr<<L"Windows error 0x"<<std::hex<<static_cast<uint32_t>(e.code().value)<<L": "<<e.message().c_str()<<L"\n";code=3; wchar_t hex[16]{};swprintf_s(hex,L"0x%08X",static_cast<unsigned>(e.code().value));detail=std::wstring(hex)+L": "+e.message().c_str();}
+    catch(hresult_error const& e){std::wcerr<<L"Windows error 0x"<<std::hex<<static_cast<uint32_t>(e.code().value)<<L": "<<e.message().c_str()<<L"\n";code=3;hr=static_cast<uint32_t>(e.code().value); wchar_t hex[16]{};swprintf_s(hex,L"0x%08X",static_cast<unsigned>(e.code().value));detail=std::wstring(hex)+L": "+e.message().c_str();}
     catch(std::exception const& e){std::cerr<<e.what()<<"\n";code=2;detail=to_hstring(e.what()).c_str();}
-    if(graphical){
-        if(code==0)MessageBoxW(GetConsoleWindow(),L"Installation finished successfully.\n\nOpen the application from the Start menu.",installerTitle,MB_OK|MB_ICONINFORMATION);
-        else if(code!=4){
-            const auto msg=L"Installation did not complete.\n\n"+detail+L"\n"+deploymentDiagnostic+L"\n\nFor console diagnostics, run the installer from an existing PowerShell window. No Windows security settings were changed.";
-            MessageBoxW(GetConsoleWindow(),msg.c_str(),installerTitle,MB_OK|MB_ICONERROR);
-        }
-    }
+    if(graphical&&code!=4)showOutcome(code,hr,detail);
     return code;
 }
 
