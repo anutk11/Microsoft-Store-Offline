@@ -113,3 +113,24 @@ test('full-family ranking excludes same-name packages of a different publisher',
  assert.deepEqual(f.mainChoices(rows,'example.app_8wekyb3d8bbwe','x64'),[1]);
  assert.deepEqual(f.mainChoices(rows,'Example.App','x64'),[0,1]);
 });
+
+test('FE3 target profile uses explicit architecture, Windows version and locale',()=>{
+ const cat='12345678-1234-1234-1234-123456789abc',uuid=cat,now='2026-12-09T20:00:00Z',cookie={data:'cookie',expires:'2026-12-09T21:00:00Z'};
+ assert.match(f.deviceAttributes('IL','arm64','10.0.26100.0'),/OSArchitecture=ARM64;OSVersion=10\.0\.26100\.0;/);
+ assert.match(f.deviceAttributes('IL','arm64','10.0.26100.0'),/InstallLanguage=he-IL;OSUILocale=he-IL;/);
+ assert.match(f.deviceAttributes('US','x86','10.0.19045.0'),/OSArchitecture=x86;OSVersion=10\.0\.19045\.0;/);
+ assert.doesNotMatch(f.syncEnvelope(cat,cookie,'IL',uuid,now,'arm64','10.0.26100.0'),/en-IL/);
+ assert.match(f.infoEnvelope({updateId:cat,revision:'1'},cookie,'IL',uuid,now,'arm64','10.0.26100.0'),/OSArchitecture=ARM64/);
+ assert.throws(()=>f.targetProfile('IL','invalid','10.0.26100.0'));
+ assert.throws(()=>f.targetProfile('IL','x64','10.0.99999.0'));
+ assert.equal(new URL(f.endpoints('9WZDNCRFHVN5','IL').edgeCatalog).searchParams.get('locale'),'he-il');
+});
+test('bounded retry only for transient failures, never integrity or permission failures',async()=>{
+ let count=0;const delays=[];
+ const got=await f.readWithRetry(async()=>{if(++count<4)throw Error('Range timeout');return 'ok';},()=>false,async ms=>delays.push(ms));
+ assert.equal(got,'ok');assert.equal(count,4);assert.deepEqual(delays,[500,1000,2000]);
+ count=0;await assert.rejects(f.readWithRetry(async()=>{count++;throw Error('Content-Range mismatch');},()=>false,async()=>{}),/Content-Range/);assert.equal(count,1);
+ count=0;await assert.rejects(f.readWithRetry(async()=>{count++;throw Error('Range network error (https://example; permission denied)');},()=>false,async()=>{}),/permission denied/);assert.equal(count,1);
+ count=0;await assert.rejects(f.readWithRetry(async()=>{count++;throw Error('Range timeout');},()=>false,async()=>{}),/Range timeout/);assert.equal(count,4);
+ let cancelled=false;await assert.rejects(f.readWithRetry(async()=>{throw Error('Range timeout');},()=>cancelled,async()=>{cancelled=true;}),/Download cancelled/);
+});
