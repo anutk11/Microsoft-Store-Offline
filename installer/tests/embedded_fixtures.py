@@ -94,6 +94,10 @@ with tempfile.TemporaryDirectory() as d:
     assert p.returncode==4 and 'Installation cancelled' in p.stdout,(p.returncode,p.stdout,p.stderr)
     assert not list(temp.iterdir())
     print('PASS self-overlay consent cancellation')
+    p=subprocess.run([str(own),'--cli-all-resources'],input='NO\n',capture_output=True,text=True,errors='replace',env=env,timeout=30)
+    assert p.returncode==2 and 'All-resource deployment requires a bundle' in p.stderr,(p.returncode,p.stdout,p.stderr)
+    assert 'Submitting ' not in p.stdout and 'Type INSTALL' not in p.stdout and not list(temp.iterdir())
+    print('PASS resource option rejects standalone package before consent')
     # Framework-as-main must now fail even in non-deploying preflight.
     framework_item=dict(item,sha256=hashlib.sha256(framework_data).hexdigest(),identity=framework_identity)
     framework_meta=metadata({'version':1,'files':[framework_item]})
