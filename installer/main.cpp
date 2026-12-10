@@ -398,10 +398,11 @@ static const wchar_t* signatureName(std::optional<PackageSignatureKind> kind) no
     default:return L"Unknown";
     }
 }
-static constexpr wchar_t storeLicenseCli[]=L"Note: First launch on machines without a cached/OEM Store license may require brief online reactive licensing (ClipSVC).";
+static constexpr wchar_t storeLicenseCli[]=L"Note: First launch of this Store-signed app on machines without a cached/OEM Store license may require brief online reactive licensing (ClipSVC).";
+static constexpr wchar_t storeLicenseCliHe[]=L"\u05d4\u05e2\u05e8\u05d4: \u05d4\u05e4\u05e2\u05dc\u05d4 \u05e8\u05d0\u05e9\u05d5\u05e0\u05d4 \u05e9\u05dc \u05d0\u05e4\u05dc\u05d9\u05e7\u05e6\u05d9\u05d9\u05ea Store \u05d7\u05ea\u05d5\u05de\u05d4 \u05e2\u05e9\u05d5\u05d9\u05d4 \u05dc\u05d3\u05e8\u05d5\u05e9 \u05d7\u05d9\u05d1\u05d5\u05e8 \u05dc\u05e8\u05e9\u05ea \u05dc\u05d1\u05d3\u05d9\u05e7\u05ea \u05e8\u05d9\u05e9\u05d5\u05d9\u05df \u05d1\u05d4\u05d9\u05e2\u05d3\u05e8 \u05e8\u05d9\u05e9\u05d5\u05d9\u05df \u05de\u05e7\u05d5\u05de\u05d9/OEM (ClipSVC).";
 static const wchar_t* storeLicenseGui(){
-    return tr(L"If this application does not open on a fully disconnected computer without a local Store license, its first launch may require a brief online Windows license check (no Microsoft account needed in the tested scenario).",
-        L"אם האפליקציה לא נפתחת במחשב מנותק לחלוטין ללא רישיון Store מקומי, ייתכן שנדרש חיבור קצר וחד-פעמי לרשת בהפעלה הראשונה לאימות רישיון Windows (ללא חשבון מיקרוסופט בתרחיש שנבדק).");
+    return tr(L"Installation succeeded. First launch of this Store-signed application may require a brief online Windows license check if there is no cached/OEM entitlement.",
+        L"ההתקנה הצליחה. הפעלה ראשונה של אפליקציה חתומת Store עשויה לדרוש חיבור קצר לרשת לבדיקת רישיון Windows, אם אין רישיון מקומי או OEM.");
 }
 static int deploy(const std::vector<Uri>& uris,const std::vector<Identity>& identities,bool bundle=false,bool allResources=false){
     require(!uris.empty()&&uris.size()==identities.size(),"Deployment identity count mismatch");
@@ -457,7 +458,7 @@ static int deploy(const std::vector<Uri>& uris,const std::vector<Identity>& iden
     installedSignature=queryMainSignature(manager,identities.front(),bundle);
     try{
         std::wcout<<L"SignatureKind="<<signatureName(installedSignature)<<L"\n";
-        if(installedSignature==PackageSignatureKind::Store)std::wcout<<storeLicenseCli<<L"\n";
+        if(installedSignature==PackageSignatureKind::Store)std::wcout<<storeLicenseCli<<L"\n"<<storeLicenseCliHe<<L"\n";
     }catch(...){} // Diagnostic output must not change the success result.
     return 0;
 }
