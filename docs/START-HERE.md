@@ -6,7 +6,7 @@ This package contains one standalone Tampermonkey userscript for compatible Micr
 
 1. Extract this ZIP. Check the SHA-256 of Microsoft-Store-Offline.user.js against SHA256SUMS.txt, using `Get-FileHash -Algorithm SHA256 -LiteralPath .\Microsoft-Store-Offline.user.js` in PowerShell. Compare the ZIP itself to the separately downloaded SHA256SUMS.txt from the same CI artifact. Hashes are integrity checks, not a publisher signature.
 2. Install Tampermonkey in Chrome or Edge from its official distribution. Import the included .user.js file into Tampermonkey. Do not import the raw repository source, which lacks the native engines.
-3. Open a product page at https://apps.microsoft.com/. Use the Microsoft Store Offline panel. Choose the target Windows version, market and architecture, then discover packages and resolve dependencies.
+3. Open a product page at https://apps.microsoft.com/. Use the Microsoft Store Offline panel. The script selects the current Windows architecture using local browser hints when available. Verify the displayed target; use advanced settings to override it for another computer. Select the target Windows version and market, then discover packages and resolve dependencies. Browser hints can be incomplete or affected by emulation; the default is x64 when uncertain.
 4. Keep HTTPS as the default. If necessary, you may explicitly allow the original Microsoft HTTP payload URL with authenticated SHA-256 metadata. HTTP is not confidential or authenticated transport. Metadata requests still use verified TLS.
 5. When the package plan is ready, choose where to save the EXE. Wait for the completion message. The default Range downloader is recommended for initial acceptance; streaming is optional and still needs real Tampermonkey field tests.
 6. Transfer the generated EXE to the intended Windows computer. Only execute a file whose source you trust. The installer shows package details and requests consent; Windows still checks package trust, licensing and policy. Do not disable Defender, SmartScreen, certificate verification or system policy.
@@ -21,7 +21,7 @@ Real Windows CI has preflighted Store archives for Calculator, Paint and Media P
 
 - חלצו את ה-ZIP ובדקו את SHA-256 של הסקריפט מול הקובץ המצורף. אין זו חתימה דיגיטלית.
 - התקינו Tampermonkey ב-Chrome או Edge וייבאו את הקובץ Microsoft-Store-Offline.user.js מתוך החבילה.
-- פתחו דף אפליקציה בחנות Microsoft, בחרו גרסת Windows וארכיטקטורה של מחשב היעד, ואתרו את החבילות והתלויות.
+- פתחו דף אפליקציה בחנות Microsoft, ודאו שארכיטקטורת היעד שמוצגת מתאימה למחשב שבו תתקינו. ברירת המחדל נבחרת אוטומטית; אם הזיהוי חסר או שמדובר במחשב אחר, ניתן לשנות בהגדרות. בחרו גרסת Windows ואתרו את החבילות והתלויות.
 - אפשרו HTTP מקורי רק אם אתם מסכימים במפורש לכך. אימות הגיבוב והמטא-דאטה נותר חובה.
 - שמרו את המתקין והעבירו אותו למחשב היעד. הפעילו רק קובץ ממקור שאתם סומכים עליו. אין לכבות הגנות אבטחה.
 - זו גרסת מועמדת להפצה, לא גרסה יציבה. לא כל אפליקציה תעבוד ללא אינטרנט.
