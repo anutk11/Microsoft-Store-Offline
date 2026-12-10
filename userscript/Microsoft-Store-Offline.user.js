@@ -1597,12 +1597,12 @@
           const elapsed=Math.max(1,(performance.now()-started)/1000);
           const mib=n=>(n/1048576).toFixed(1);
           progressBar.value=pct;
-          progressText.textContent=pct+'% · '+mib(progress.received)+' / '+mib(progress.total)+' MiB · '+mib(progress.received/elapsed)+' MiB/s average';
+          progressText.textContent=pct+'% · '+mib(progress.received)+' / '+mib(progress.total)+' MiB · '+mib(progress.received/elapsed)+' MiB/s בממוצע';
         },stopped);
         need(!stopped(),'Download cancelled');
         cancel.disabled=true;downloadStatus.textContent='מסיים שמירה…';
-        await sink.close();sink=null;progressBar.value=100;downloadStatus.textContent='EXE saved. Offline compatibility and license not proven; Windows enforces trust.';
-      }catch(e){if(sink)await sink.abort().catch(()=>{});downloadStatus.textContent=e.name==='AbortError'?'Save cancelled. No installer was saved.':'Not saved: '+(e.name?e.name+': ':'')+e.message;}
+        await sink.close();sink=null;progressBar.value=100;downloadStatus.textContent='קובץ ההתקנה נשמר. Windows יבדוק את החתימות, הרישוי והתאימות.';
+      }catch(e){if(sink)await sink.abort().catch(()=>{});downloadStatus.textContent=e.name==='AbortError'?'השמירה בוטלה. לא נשמר מתקין חדש.':'השמירה נכשלה: '+(e.name?e.name+': ':'')+e.message;}
       finally{document.defaultView.removeEventListener('beforeunload',leave);controls.forEach((el,i)=>el.disabled=previous[i]);busy=false;cancel.disabled=true;check.disabled=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;save.disabled=ready!==selected;}
     };
     planButton.onclick=async()=>{
@@ -1614,7 +1614,7 @@
         if(family)need(matchesFamily(plan.main.file.identifier,family)&&plan.main.manifest.name.toLowerCase()===family.split('_')[0].toLowerCase(),'Main package identity mismatch');
         need(revision===attempt&&host.isConnected&&productId(location.href)===id&&selection.index===Number(planSelect.value)&&selection.arch===shadow.querySelector('#arch').value&&selection.os===shadow.querySelector('#os').value&&selection.http===shadow.querySelector('#allowHttp').checked,'Selection changed during inspection; repeat the check');
         planResult.textContent=JSON.stringify(plan,null,2);
-        try{need(stubAvailable(selection.arch),'Native installer for this target is not included in this build');need(!plan.warnings.length,'Uninspected candidates; review before packaging');ready=packagePlan(namedPlan(plan,productTitle,family));save.disabled=false;showReady(plan);downloadStatus.textContent='Ready to save experimental EXE; Windows licensing/compatibility not verified.';}catch(e){downloadStatus.textContent='EXE unavailable: '+e.message;}
+        try{need(stubAvailable(selection.arch),'Native installer for this target is not included in this build');need(!plan.warnings.length,'Uninspected candidates; review before packaging');ready=packagePlan(namedPlan(plan,productTitle,family));save.disabled=false;showReady(plan);downloadStatus.textContent='המתקין מוכן ליצירה. התאימות והרישוי ייבדקו ב-Windows.';}catch(e){downloadStatus.textContent='לא ניתן ליצור מתקין: '+e.message;}
       }catch(e){planNotice('בדיקת התלויות נכשלה: '+e.message);advanced.open=true;}
       finally{busy=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;check.disabled=false;}
     };
@@ -1630,7 +1630,7 @@
         planSelect.value=String(result.candidate.index);
         ready=packagePlan(namedPlan(result.plan,productTitle,family));save.disabled=false;showReady(result.plan);
         planResult.textContent=JSON.stringify({version:result.candidate.version,packages:ready.map(x=>({identity:x.identity,size:x.size})),totalBytes:ready.reduce((a,x)=>a+x.size,0),offlineStatus:'unverified'},null,2);
-        downloadStatus.textContent='Ready to save experimental EXE; offline installation not yet proven.';
+        downloadStatus.textContent='המתקין מוכן ליצירה. התקנה ללא אינטרנט טרם אומתה.';
       }catch(e){planNotice('בחירה אוטומטית נכשלה: '+e.message);advanced.open=true;}
       finally{busy=false;auto.disabled=false;planButton.disabled=!planSelect.options.length;check.disabled=false;}
     };
