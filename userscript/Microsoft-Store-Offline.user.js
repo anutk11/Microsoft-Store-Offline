@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Store Offline
 // @namespace    ms-store-offline
-// @version      0.5.40
+// @version      0.5.41
 // @description  Experimental offline installer builder; offline compatibility not guaranteed.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -166,6 +166,33 @@
     throw Error(errors.join('; '));
   }
   const BASELINE=[1,2,3,10,11,17,19,2359974,2359977,5143990,5169043,5169044,5169047,8788830,8806526,9125350,9154769,10809856,23110993,23110994,23110995,23110996,23110999,23111000,23111001,23111002,23111003,23111004,24513870,28880263,30077688,30486944,59830006,59830007,59830008,60484010,62450018,62450019,62450020,98959022,98959023,98959024,98959025,98959026,105939029,105995585,106017178,107825194,117765322,129905029,130040030,130040031,130040032,130040033,133399034,138372035,138372036,139536037,139536038,139536039,139536040,142045136,158941041,158941042,158941043,158941044,159776047,160733048,160733049,160733050,160733051,160733055,160733056,161870057,161870058,161870059];
+  // Local browser hints only; no extra network requests or fingerprint storage.
+  function architectureHint(platform,hints={},ua=''){
+    if(platform&&platform.toLowerCase()!=='windows' || !platform&&!/\bWindows NT\b/i.test(ua))return {arch:'x64',source:'default'};
+    const a=String(hints.architecture||'').toLowerCase(),b=String(hints.bitness||'');
+    if((a==='arm'&&b==='64')||a==='arm64'||a==='aarch64')return {arch:'arm64',source:'hints'};
+    if(a==='x86'&&b==='64')return {arch:'x64',source:'hints'};
+    // WOW64 confirms 64-bit Windows, but does not distinguish emulated x86 on ARM.
+    if(a==='x86'&&hints.wow64===true)return {arch:'x64',source:'estimated'};
+    if(a==='x86'&&b==='32'&&hints.wow64===false)return {arch:'x86',source:'hints'};
+    if(/\b(?:ARM64|AArch64)\b/i.test(ua))return {arch:'arm64',source:'estimated'};
+    if(/\b(?:Win64|WOW64|x64|AMD64)\b/i.test(ua))return {arch:'x64',source:'estimated'};
+    // Reduced UA strings can conceal actual CPU architecture. Never infer
+    // 32-bit Windows from an ambiguous user-agent string.
+    return {arch:'x64',source:'default'};
+  }
+  async function detectTargetArchitecture(nav,timeout=1000){
+    const data=nav?.userAgentData,ua=String(nav?.userAgent||''),platform=String(data?.platform||'');
+    let timer;
+    try{
+      if(typeof data?.getHighEntropyValues==='function'){
+        const hints=await Promise.race([data.getHighEntropyValues(['architecture','bitness','wow64']),new Promise(resolve=>{timer=setTimeout(()=>resolve({}),timeout);})]);
+        return architectureHint(platform,hints||{},ua);
+      }
+    }catch{}finally{clearTimeout(timer);}
+    return architectureHint(platform,{},ua);
+  }
+  let manualTargetArch=null;
   function targetProfile(market,arch='x64',os='10.0.22621.1'){
     need(/^(US|IL)$/.test(market),'Unsupported market');
     need(['x64','x86','arm64'].includes(arch),'Invalid target architecture');
@@ -1318,7 +1345,7 @@
   }
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,architectureHint,detectTargetArchitecture,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     let host=document.getElementById(ID);
@@ -1364,17 +1391,18 @@
     <button id="toggle">יצירת מתקין אופליין</button>
     <section hidden dir="rtl">
       <header><h2>מתקין אופליין</h2><button id="close" aria-label="סגור">×</button></header>
-      <small>Microsoft Store Offline · 0.5.40 · Windows</small>
+      <small>Microsoft Store Offline · 0.5.41 · Windows</small>
       <p>יצירת קובץ EXE אחד עם החבילות הנדרשות. התאימות והרישוי תלויים באפליקציה.</p>
       <div class="step"><div class="stepTitle"><span class="num">1</span> איתור האפליקציה</div>
-        <button id="check" class="wide">אתר חבילות בחנות</button>
+        <p id="targetSummary" class="status" role="status">מזהה את סוג מחשב היעד…</p>
+        <button id="check" class="wide" disabled>אתר חבילות בחנות</button>
         <p id="catalogStatus" class="status" role="status"></p>
         <div id="officialPanel" class="summary" hidden><strong>מתקינים מקוריים לפי נתוני החנות</strong><p>קישורים למתקיני Win32. לא נארזו או אומתו כאן; ייתכן שנדרש חיבור לרשת.</p><div id="officialLinks"></div></div>
         <p id="encryptedNotice" class="warning" hidden></p>
       </div>
       <details><summary>הגדרות ופרטי איתור</summary>
         <label class="field">שוק <select id="market"><option>US</option><option>IL</option></select></label>
-        <label class="field">ארכיטקטורה <select id="arch"><option>x64</option><option>x86</option><option>arm64</option></select></label>
+        <label class="field">ארכיטקטורת מחשב היעד (ניתן לשנות למחשב אחר) <select id="arch"><option>x64</option><option>x86</option><option>arm64</option></select></label>
         <label class="field">גרסת Windows <input id="os" value="10.0.22621.0"></label>
         <pre id="catalogRaw"></pre><div id="links"></div>
       </details>
@@ -1431,7 +1459,25 @@
       clearOffers();candidates=[];family=null;planSelect.replaceChildren();planPanel.hidden=true;
       catalogStatus.textContent='יעד Windows השתנה. יש לאתר חבילות מחדש.';
     };
-    shadow.querySelector('#arch').addEventListener('change',resetTarget);
+    const archSelect=shadow.querySelector('#arch'),targetSummary=shadow.querySelector('#targetSummary');
+    let archManual=false;
+    // Only developer builds may contain a single engine. Disable unavailable
+    // targets in those builds, but keep raw source usable for diagnostics.
+    if(EMBEDDED_STUB)for(const option of archSelect.options)option.disabled=!stubAvailable(option.value);
+    const available=arch=>!EMBEDDED_STUB||stubAvailable(arch);
+    const showTarget=(arch,source)=>{
+      const hint=source==='manual'?'בחירה ידנית':source==='hints'?'זוהה אוטומטית':source==='estimated'?'זיהוי משוער':'ברירת מחדל — נא לוודא התאמה';
+      targetSummary.textContent='מחשב היעד: '+arch.toUpperCase()+' · '+hint+'. אפשר לשנות בהגדרות.';
+    };
+    archSelect.addEventListener('change',()=>{
+      archManual=true;manualTargetArch=archSelect.value;resetTarget();showTarget(archSelect.value,'manual');if(!busy)check.disabled=false;
+    });
+    const applyTarget=result=>{
+      if(archManual||busy||!host.isConnected||current!==id)return;
+      const selected=available(result.arch)?result.arch:[...archSelect.options].find(o=>!o.disabled)?.value;
+      if(!selected){targetSummary.textContent='לא נמצא מנוע התקנה מתאים בבנייה זו.';return;}
+      archSelect.value=selected;showTarget(selected,selected===result.arch?result.source:'default');check.disabled=false;
+    };
     shadow.querySelector('#os').addEventListener('change',resetTarget);
     const probeButton=shadow.querySelector('#probe'),probeResult=shadow.querySelector('#probeResult');
     probeButton.onclick=async()=>{
@@ -1550,6 +1596,8 @@
       }catch(e){out.textContent=String(e);catalogStatus.textContent='איתור החבילות נכשל: '+e.message;}finally{busy=false;check.disabled=false;planButton.disabled=!planSelect.options.length;}
     };
     document.documentElement.append(host);
+    if(manualTargetArch&&available(manualTargetArch))applyTarget({arch:manualTargetArch,source:'manual'});
+    else void detectTargetArchitecture(document.defaultView?.navigator).then(applyTarget);
   }
   setInterval(refresh,700);refresh();
 })();
