@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Store Offline
 // @namespace    ms-store-offline
-// @version      0.5.36
+// @version      0.5.37
 // @description  Experimental offline installer builder; offline compatibility not guaranteed.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -407,31 +407,36 @@
     }
     return results;
   }
-  function rangeSource(file,budget,allowHttp=false){
+  function rangeSource(file,budget,allowHttp=false,cancelled=()=>false,request=GM_xmlhttpRequest){
     const url=payloadUrl(file,allowHttp),http=originalHttpCdn(url);
     need(file.kind==='msix'&&url&&Number.isSafeInteger(file.size)&&file.size>0,'Candidate has no usable payload URL or size');
     return {size:file.size,async read(offset,length){
+      need(!cancelled(),'Download cancelled');
       validSpan(file.size,offset,length);need(length>0&&length<=zipLimit,'Range too large');
       need(budget.requests>0&&budget.bytes>=length,'Metadata budget exhausted');
       budget.requests--;budget.bytes-=length;
       return new Promise((resolve,reject)=>{
-        let handle,stopped=false,abortPending=false;
-        const stop=msg=>{if(stopped)return;stopped=true;clearTimeout(timer);abortPending=true;reject(Error(msg));handle?.abort();};
-        const timer=setTimeout(()=>stop('Range timeout ('+rangeNetworkDetail(null,url)+')'),25000);
-        try{handle=GM_xmlhttpRequest({method:'GET',url,anonymous:true,redirect:'error',timeout:20000,responseType:'arraybuffer',headers:{Range:'bytes='+offset+'-'+(offset+length-1),'Accept-Encoding':'identity'},
+        let handle,stopped=false,abortPending=false,timer,poll;
+        const cleanup=()=>{clearTimeout(timer);clearInterval(poll);};
+        const abort=()=>{try{handle?.abort();}catch{}};
+        const stop=msg=>{if(stopped)return;stopped=true;cleanup();abortPending=true;reject(Error(msg));abort();};
+        timer=setTimeout(()=>stop('Range timeout ('+rangeNetworkDetail(null,url)+')'),25000);
+        poll=setInterval(()=>{if(cancelled())stop('Download cancelled');},50);
+        try{handle=request({method:'GET',url,anonymous:true,redirect:'error',timeout:20000,responseType:'arraybuffer',headers:{Range:'bytes='+offset+'-'+(offset+length-1),'Accept-Encoding':'identity'},
           onreadystatechange:r=>{if(r.readyState===2&&r.status>0&&r.status!==206)stop('Server did not honor HTTP Range (status '+r.status+')');},
           onprogress:r=>{if(r.loaded>length)stop('Oversized range response');},
           onload:r=>{
             if(stopped)return;
+            if(cancelled()){stop('Download cancelled');return;}
             try{
               // Extension response wrappers need not enumerate their properties.
               const reply={status:r.status,finalUrl:r.finalUrl||(!http?url:null),responseHeaders:r.responseHeaders,response:r.response};
               const bytes=rangeReply(reply,offset,offset+length-1,file.size,http);
-              stopped=true;clearTimeout(timer);resolve(bytes);
-            }catch(e){stopped=true;clearTimeout(timer);reject(e);}
+              stopped=true;cleanup();resolve(bytes);
+            }catch(e){stopped=true;cleanup();reject(e);}
           },
           onerror:r=>stop('Range network error ('+rangeNetworkDetail(r,url)+')'),ontimeout:()=>stop('Range timeout'),onabort:()=>stop('Range aborted')});}catch(e){stop('Range request failed ('+rangeNetworkDetail(e,url)+')');}
-        if(abortPending)handle?.abort();
+        if(abortPending)abort();
       });
     }};
   }
@@ -1205,7 +1210,7 @@
           continue;
         }
       }
-      if(!source){source=makeSource(current,budget,current.allowHttp===true);report('Range chunks',p);}
+      if(!source){source=makeSource(current,budget,current.allowHttp===true,cancelled);report('Range chunks',p);}
       let b;
       try{b=await readWithRetry(()=>source.read(p,n),cancelled,options.wait);}
       catch(e){
@@ -1345,7 +1350,7 @@
     <button id="toggle">יצירת מתקין אופליין</button>
     <section hidden dir="rtl">
       <header><h2>מתקין אופליין</h2><button id="close" aria-label="סגור">×</button></header>
-      <small>Microsoft Store Offline · 0.5.36 · Windows</small>
+      <small>Microsoft Store Offline · 0.5.37 · Windows</small>
       <p>יצירת קובץ EXE אחד עם החבילות הנדרשות. התאימות והרישוי תלויים באפליקציה.</p>
       <div class="step"><div class="stepTitle"><span class="num">1</span> איתור האפליקציה</div>
         <button id="check" class="wide">אתר חבילות בחנות</button>
@@ -1426,7 +1431,7 @@
       }catch(e){probeResult.textContent=e.message;}
       finally{busy=false;probeButton.disabled=false;check.disabled=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;}
     };
-    cancel.onclick=()=>{cancelled=true;downloadStatus.textContent='Cancelling after current request…';};
+    cancel.onclick=()=>{cancelled=true;cancel.disabled=true;downloadStatus.textContent='מבטל את ההורדה…';};
     save.onclick=async()=>{
       if(!ready||busy)return;busy=true;
       const selected=ready,useStream=shadow.querySelector('#useStream').checked,targetArch=shadow.querySelector('#arch').value;
@@ -1436,13 +1441,17 @@
       let stub;
       save.disabled=true;check.disabled=true;planButton.disabled=true;auto.disabled=true;cancel.disabled=false;cancelled=false;
       let sink;
+      const stopped=()=>cancelled||ready!==selected||!host.isConnected||productId(location.href)!==id;
       try{
         const pageWindow=typeof unsafeWindow!=='undefined'?unsafeWindow:document.defaultView;
         const suggested=selected[0].identity.split('_');
         const fileName=suggested[0]+'-'+suggested[1]+'-'+targetArch+'.exe';
         const handle=await savePicker(pageWindow,{suggestedName:fileName,types:[{description:'Windows installer',accept:{'application/octet-stream':['.exe']}}]});
+        need(!stopped(),'Download cancelled');
         stub=await nativeStub(targetArch);
+        need(!stopped(),'Download cancelled');
         sink=await handle.createWritable();
+        need(!stopped(),'Download cancelled');
         await buildArchive(sink,stub,selected,(item,notify,cancelled)=>downloadChunks(item,notify,cancelled,{stream:useStream,onTransport:e=>{transportStatus.textContent=e.mode+' · offset '+e.offset+' bytes';}}),(msg,progress)=>{
           downloadStatus.textContent=msg;
           if(!progress)return;
@@ -1451,7 +1460,9 @@
           const mib=n=>(n/1048576).toFixed(1);
           progressBar.value=pct;
           progressText.textContent=pct+'% · '+mib(progress.received)+' / '+mib(progress.total)+' MiB · '+mib(progress.received/elapsed)+' MiB/s average';
-        },()=>cancelled||ready!==selected||!host.isConnected||productId(location.href)!==id);
+        },stopped);
+        need(!stopped(),'Download cancelled');
+        cancel.disabled=true;downloadStatus.textContent='מסיים שמירה…';
         await sink.close();sink=null;progressBar.value=100;downloadStatus.textContent='EXE saved. Offline compatibility and license not proven; Windows enforces trust.';
       }catch(e){if(sink)await sink.abort().catch(()=>{});downloadStatus.textContent=e.name==='AbortError'?'Save cancelled. No installer was saved.':'Not saved: '+(e.name?e.name+': ':'')+e.message;}
       finally{controls.forEach((el,i)=>el.disabled=previous[i]);busy=false;cancel.disabled=true;check.disabled=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;save.disabled=ready!==selected;}
