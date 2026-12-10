@@ -6,6 +6,8 @@ An independent project, not affiliated with or endorsed by Microsoft. A single T
 
 ## Download and use
 
+Prefer [GitHub Releases](https://github.com/anutk11/Microsoft-Store-Offline/releases) for tagged builds (public assets do not require a GitHub account). If no release has been published, use the CI artifacts below. Tags must match `VERSION`: `v0.5.48-rc1` publishes a prerelease, and `v0.5.48` publishes a regular release only when the maintainer intentionally creates that tag on main history. Verify the release `SHA256SUMS.txt` before use.
+
 Open the [Native installer workflow](https://github.com/anutk11/Microsoft-Store-Offline/actions/workflows/installer.yml), choose a successful run, and download the `release-candidate` artifact. It contains one universal ZIP supporting x64, x86 and ARM64. The browser estimates the current Windows architecture locally, shows the selected target, and permits manual override for another computer. Verify SHA-256 against the accompanying checksums, extract and import the included userscript into Tampermonkey on Chrome or Edge. The raw source userscript does not include native engines. See [START-HERE](docs/START-HERE.md) for instructions in English and Hebrew.
 
 The candidate ZIP contains the standalone script, quickstart, build-info.json and SHA256SUMS.txt. The external checksum covers the universal ZIP. Internal x64 artifacts remain for CI, not end-user distribution. Build metadata identifies the exact source commit, run and native engine hashes. These are CI artifacts, not signed releases or independent publisher authentication.

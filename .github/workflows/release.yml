@@ -1,0 +1,117 @@
+name: Release distributions
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Validate version and main ancestry
+        shell: bash
+        run: |
+          set -euo pipefail
+          v=$(cat VERSION)
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_NAME" != "v$v" ]]; then
+            [[ "$GITHUB_REF_NAME" == "v$v"-rc* && "${GITHUB_REF_NAME##*-rc}" =~ ^[1-9][0-9]*$ ]]
+          fi
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check userscript/Microsoft-Store-Offline.user.js
+      - run: node --test tests/*.test.cjs
+      - name: Chromium acceptance
+        run: |
+          python tools/build_extension.py --script userscript/Microsoft-Store-Offline.user.js --out extension-fixture --fixture
+          npm install --no-save --ignore-scripts playwright@1.56.1
+          npx playwright install chromium
+          node tests/extension_browser.cjs extension-fixture/StorePack-Offline
+  build:
+    needs: validate
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compile all native engines and verify
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          foreach ($entry in @(@('x64','x64'),@('x86','Win32'),@('arm64','ARM64'))) {
+            $arch=$entry[0]; $platform=$entry[1]
+            cmake -S installer -B "build-$arch" -A $platform -DMSO_BUILD_DIAGNOSTICS=ON
+            cmake --build "build-$arch" --config Release
+            ./installer/tests/resources.ps1 -Exe "build-$arch/Release/StoreOfflineInstaller.exe"
+            if ($arch -ne 'arm64') {
+              python installer/tests/cli_stdio.py "build-$arch/Release/StoreOfflineInstallerDiagnostics.exe" --diagnostics
+              python installer/tests/cli_stdio.py "build-$arch/Release/StoreOfflineInstaller.exe"
+            }
+          }
+          $x64='build-x64/Release/StoreOfflineInstaller.exe'
+          $x86='build-x86/Release/StoreOfflineInstaller.exe'
+          $arm='build-arm64/Release/StoreOfflineInstaller.exe'
+          python installer/tests/archive_fixtures.py $x64
+          $makeappx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$makeappx) { throw 'makeappx not found' }
+          python installer/tests/embedded_fixtures.py $x64 $makeappx.FullName
+          ./installer/tests/offline_harness.ps1 -Exe $x64
+          node tests/write_overlay.cjs $x64 build-x64/test-overlay.exe
+          python -c "import subprocess; p=subprocess.run(['build-x64/Release/StoreOfflineInstaller.exe','--archive-check','build-x64/test-overlay.exe'],capture_output=True,text=True,timeout=30); print(p.stdout,p.stderr); assert p.returncode==0 and 'ARCHIVE_CHECK_PASS' in p.stdout"
+          python tools/embed_stub.py userscript/Microsoft-Store-Offline.user.js $x64 dist/Microsoft-Store-Offline.user.js --x86 $x86 --arm64 $arm
+          node --check dist/Microsoft-Store-Offline.user.js
+          node tests/verify_stubs.cjs dist/Microsoft-Store-Offline.user.js "x64=$x64" "x86=$x86" "arm64=$arm"
+          python tools/build_extension.py --script dist/Microsoft-Store-Offline.user.js --out extension-dist
+          node tests/verify_extension.cjs extension-dist/StorePack-Offline dist/Microsoft-Store-Offline.user.js "x64=$x64" "x86=$x86" "arm64=$arm"
+          $env:STOREPACK_TEST_ENGINE='extension-dist/StorePack-Offline/engine.js'
+          node --test tests/protocol.test.cjs tests/winget.test.cjs
+          Remove-Item Env:STOREPACK_TEST_ENGINE
+          python tools/package_candidate.py --source userscript/Microsoft-Store-Offline.user.js --multi dist/Microsoft-Store-Offline.user.js --guide docs/START-HERE.md --commit "$env:GITHUB_SHA" --run-id "$env:GITHUB_RUN_ID" --out candidate
+          New-Item -ItemType Directory -Path release | Out-Null
+          Copy-Item candidate/*.zip release/
+          Copy-Item extension-dist/*.zip release/
+          Copy-Item dist/Microsoft-Store-Offline.user.js release/
+          Copy-Item LICENSE release/
+          python tools/release_checksums.py release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tagged-release
+          path: release/
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tagged-release
+          path: release
+      - name: Verify and publish tagged release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd release
+          sha256sum --strict --check SHA256SUMS.txt
+          args=()
+          if [[ "$GITHUB_REF_NAME" == *-rc* ]]; then args+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "StorePack Offline $GITHUB_REF_NAME" --notes "Verified CI distribution. Outer installer is unsigned; offline first launch is not guaranteed." "${args[@]}" -- *.zip *.user.js LICENSE SHA256SUMS.txt
