@@ -399,3 +399,7 @@ test('failed metadata in an abandoned newer transitive branch remains blocking',
  assert.equal(result.warnings[0].file,child.file.identifier);
  assert(!calls.includes(unrelated.file));
 });
+
+test('package plan refuses unresolved warnings independently of UI',()=>{
+ assert.throws(()=>f.packagePlan({status:'manifest-plan-unverified',warnings:[{error:'Unresolved alternate dependency branch'}]}),/Uninspected candidates/);
+});
