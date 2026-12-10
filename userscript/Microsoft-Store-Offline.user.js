@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Store Offline
 // @namespace    ms-store-offline
-// @version      0.5.42
+// @version      0.5.43
 // @description  Experimental offline installer builder; offline compatibility not guaranteed.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -152,16 +152,34 @@
     const [name,,,,publisher]=full.split('_');
     return expected.includes('_')?(name+'_'+publisher).toLowerCase()===expected.toLowerCase():name.toLowerCase()===expected.toLowerCase();
   }
+  function safeDisplayName(value){
+    const name=typeof value==='string'?value.trim():'';
+    return name&&!/^ms-resource:/i.test(name)&&name.length<=256&&enc.encode(name).length<=512&&!/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u.test(name)?name:'';
+  }
+  function catalogTitle(body,source){
+    const p=source==='DisplayCatalog'?body?.Product:body?.Payload;
+    return arr(p?.LocalizedProperties).map(x=>safeDisplayName(x?.ProductTitle)).find(Boolean)||safeDisplayName(p?.Title)||safeDisplayName(p?.ProductTitle);
+  }
+  function namedPlan(plan,catalog,expected){
+    // Catalog labels are untrusted display metadata, never an identity proof.
+    return expected&&matchesFamily(plan.main.file.identifier,expected)&&safeDisplayName(catalog)
+      ?{...plan,displayName:safeDisplayName(catalog)}:plan;
+  }
+  function installerFileName(item,arch){
+    const [identity,version]=item.identity.split('_');
+    const label=(safeDisplayName(item.displayName)||identity).replace(/[<>:"/\\|?*]/g,'-').replace(/^[. ]+|[. ]+$/g,'').slice(0,80).replace(/[. ]+$/g,'')||identity;
+    return label+'-'+version+'-'+arch+'.exe';
+  }
   async function discoverCatalog(id,market,fetchJSON=getJSON){
     const urls=endpoints(id,market),errors=[];
     try{
       const body=await fetchJSON(urls.catalog),categories=catalogCategories(body),packages=parseCatalog(body);
-      if(categories.length)return {source:'DisplayCatalog',categories,packages,errors,families:catalogFamilies(body,'DisplayCatalog')};
+      if(categories.length)return {source:'DisplayCatalog',categories,packages,errors,families:catalogFamilies(body,'DisplayCatalog'),title:catalogTitle(body,'DisplayCatalog')};
       errors.push('DisplayCatalog: no package category');
     }catch(e){errors.push('DisplayCatalog: '+e.message);}
     try{
       const body=await fetchJSON(urls.edgeCatalog),categories=edgeCategories(body);
-      return {source:'StoreEdge products',categories,packages:[],errors,families:catalogFamilies(body,'StoreEdge')};
+      return {source:'StoreEdge products',categories,packages:[],errors,families:catalogFamilies(body,'StoreEdge'),title:catalogTitle(body,'StoreEdge')};
     }catch(e){errors.push('StoreEdge products: '+e.message);}
     throw Error(errors.join('; '));
   }
@@ -886,16 +904,20 @@
     // HTTP is an explicitly authorized original transport, not a TLS bypass
     // for the authenticated metadata endpoints. Never downgrade on bad bytes,
     // redirect, permission denial, or HTTP response validation failures.
-    return /^Range network error \(https:\/\/[^;)]+(?:; status 0)?; (?:ERR_TLS_CERT_ALTNAME_INVALID|ERR_CERT_COMMON_NAME_INVALID|ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR|TLS error)\)$/.test(msg);
+    return /^Range network error \(https:\/\/[^;)]+(?:; status 0)?; (?:ERR_TLS_CERT_ALTNAME_INVALID|ERR_CERT_COMMON_NAME_INVALID|ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR|ERR_CONNECTION_REFUSED|ERR_SSL_PROTOCOL_ERROR|ERR_SSL_VERSION_OR_CIPHER_MISMATCH|TLS error)\)$/.test(msg);
   }
-  async function choosePayloadTransport(file,budget,consent,makeSource=rangeSource){
+  async function choosePayloadTransport(file,budget,consent,makeSource=rangeSource,hostCache=new Map()) {
     if(!consent||!originalHttpCdn(file.httpUrl)||!safeCdn(file.url)||!/^[a-f0-9]{64}$/.test(file.sha256||''))return false;
+    const host=new URL(file.url).hostname,originalHost=new URL(file.httpUrl).hostname;
+    // Cache only a refused TCP connection, not TLS, policy or per-URL failures.
+    if(host===originalHost&&(hostCache.get(host)||0)>Date.now())return true;
     try{
       const b=await makeSource(file,budget,false).read(0,4);
       need(b.length===4&&b[0]===80&&b[1]===75&&b[2]===3&&b[3]===4,'HTTPS probe is not a ZIP local header');
       return false;
     }catch(e){
       if(!eligibleHttpFallback(e))throw e;
+      if(host===originalHost&&/^Range network error \(https:\/\/[^;)]+(?:; status 0)?; ERR_CONNECTION_REFUSED\)$/.test(e.message))hostCache.set(host,Date.now()+15000);
       return true;
     }
   }
@@ -903,12 +925,12 @@
     need(Number.isInteger(mainIndex)&&files[mainIndex]?.kind==='msix','Select a main candidate');
     version(os);need(['x64','x86','arm64'].includes(arch),'Invalid architecture');
     const selected=files[mainIndex],pool=files.filter((f,i)=>i!==mainIndex&&f.kind==='msix'&&f.url);
-    const budget={requests:400,bytes:48*1024*1024};let count=0;
+    const budget={requests:400,bytes:48*1024*1024},hostCache=new Map();let count=0;
     async function inspect(file){
       need(count<40,'Too many matching manifest candidates');count++;
       notify('Inspecting '+count+' manifests…');
       const kind=file.name.split('.').pop().toLowerCase(),ranges=[];
-      const useHttp=inspectOverride?allowHttp:await choosePayloadTransport(file,budget,allowHttp);
+      const useHttp=inspectOverride?allowHttp:await choosePayloadTransport(file,budget,allowHttp,rangeSource,hostCache);
       const manifest=inspectOverride?await inspectOverride(file):await inspectPackage(recordedSource(rangeSource(file,budget,useHttp),ranges),kind,arch);
       const entry={file,manifest,ranges,allowHttp:useHttp};
       const unsupported=unsupportedDependencyMessage(manifest);
@@ -1029,7 +1051,7 @@
       need(Number.isSafeInteger(file.size)&&file.size>0,'Missing package size');
       need(!identities.has(identity.toLowerCase()),'Duplicate package identity');identities.add(identity.toLowerCase());
       need(!allowHttp||!originalHttpCdn(file.httpUrl)||ranges.length>0,'HTTP export requires recorded manifest ranges');
-      return {file:(i===0?'main':'dep-'+String(i).padStart(3,'0'))+'.'+ext,sha256:digest,identity,url:file.url,httpUrl:file.httpUrl,allowHttp,ranges,size:file.size,kind:'msix',updateId:file.updateId,revision:file.revision,digest:file.digest,origin:file.origin,...(i===0&&plan.targetArch?{targetArch:plan.targetArch,displayName:manifest.displayName||manifest.name}: {})};
+      return {file:(i===0?'main':'dep-'+String(i).padStart(3,'0'))+'.'+ext,sha256:digest,identity,url:file.url,httpUrl:file.httpUrl,allowHttp,ranges,size:file.size,kind:'msix',updateId:file.updateId,revision:file.revision,digest:file.digest,origin:file.origin,...(i===0&&plan.targetArch?{targetArch:plan.targetArch,displayName:safeDisplayName(plan.displayName)||safeDisplayName(manifest.displayName)||manifest.name}: {})};
     });
   }
   function transientNetworkDetail(msg,prefix){
@@ -1204,7 +1226,7 @@
         }catch(e){fail(e);}
       };
       try{
-        handle=request({method:'GET',url,anonymous:true,redirect:'error',responseType:'stream',timeout:20000,headers:{Range:'bytes='+start+'-','Accept-Encoding':'identity'},
+        handle=request({method:'GET',url,anonymous:true,redirect:'error',responseType:'stream',timeout:0,headers:{Range:'bytes='+start+'-','Accept-Encoding':'identity'},
           onloadstart:startStream,
           onreadystatechange:r=>{if(!opened&&r.readyState===2&&r.status>0&&r.status!==206&&!(start===0&&r.status===200))fail(Error('Server did not honor HTTP Range (status '+r.status+')'));},
           onload:()=>{if(!opened)fail(Error('Stream initialization unavailable'));},
@@ -1217,7 +1239,7 @@
   }
   async function* coalescedStream(session,remaining,cancelled,capacity=1024*1024){
     need(Number.isSafeInteger(remaining)&&remaining>0&&Number.isInteger(capacity)&&capacity>0&&capacity<=zipLimit,'Invalid stream size');
-    let buffer=new Uint8Array(Math.min(capacity,remaining)),used=0,received=0,complete=false;
+    let buffer=new Uint8Array(Math.min(capacity,remaining)),used=0,received=0,complete=false,emptySince=null,emptyCount=0;
     try{
       for(;;){
         need(!cancelled(),'Download cancelled');
@@ -1225,7 +1247,14 @@
         need(!cancelled(),'Download cancelled');
         if(result.done){need(received===remaining,'Stream ended early');break;}
         const b=result.value;
-        need(ArrayBuffer.isView(b)&&Object.prototype.toString.call(b)==='[object Uint8Array]'&&b.byteLength>0,'Invalid stream chunk');
+        need(ArrayBuffer.isView(b)&&Object.prototype.toString.call(b)==='[object Uint8Array]' ,'Invalid stream chunk');
+        if(b.byteLength===0){
+          if(emptySince===null)emptySince=Date.now();
+          need(Date.now()-emptySince<30000,'Stream idle timeout');
+          if(++emptyCount%32===0)await cancellableWait(1,cancelled);
+          continue;
+        }
+        emptySince=null;emptyCount=0;
         need(b.byteLength<=remaining-received,'Download size mismatch');
         received+=b.byteLength;
         for(let p=0;p<b.byteLength;){
@@ -1385,7 +1414,7 @@
   }
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,safeDisplayName,catalogTitle,namedPlan,installerFileName,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     let host=document.getElementById(ID);
@@ -1431,7 +1460,7 @@
     <button id="toggle">יצירת מתקין אופליין</button>
     <section hidden dir="rtl">
       <header><h2>מתקין אופליין</h2><button id="close" aria-label="סגור">×</button></header>
-      <small>Microsoft Store Offline · 0.5.42 · Windows</small>
+      <small>Microsoft Store Offline · 0.5.43 · Windows</small>
       <p>יצירת קובץ EXE אחד עם החבילות הנדרשות. התאימות והרישוי תלויים באפליקציה.</p>
       <div class="step"><div class="stepTitle"><span class="num">1</span> איתור האפליקציה</div>
         <p id="targetSummary" class="status" role="status">מזהה את סוג מחשב היעד…</p>
@@ -1476,7 +1505,7 @@
     const planPanel=shadow.querySelector('#planPanel'),planSelect=shadow.querySelector('#mainCandidate'),planButton=shadow.querySelector('#plan'),planResult=shadow.querySelector('#planResult');
     const save=shadow.querySelector('#save'),cancel=shadow.querySelector('#cancel'),downloadStatus=shadow.querySelector('#downloadStatus');
     const progressPanel=shadow.querySelector('#progressPanel'),progressBar=shadow.querySelector('#downloadProgress'),progressText=shadow.querySelector('#progressText'),transportStatus=shadow.querySelector('#transportStatus');
-    const auto=shadow.querySelector('#auto');let family=null;
+    const auto=shadow.querySelector('#auto');let family=null,productTitle='';
     let candidates=[],ready=null,cancelled=false,busy=false,revision=0;
     const invalidate=()=>{revision++;ready=null;save.disabled=true;planSummary.textContent='יש לבדוק את הגרסה והתלויות לפני יצירת EXE.';downloadStatus.textContent='';progressPanel.hidden=true;};
     const showReady=(plan)=>{planSummary.textContent='מוכן ליצירת מתקין · '+ready.length+' חבילות · '+(ready.reduce((a,x)=>a+x.size,0)/1048576).toFixed(1)+' MiB';
@@ -1549,11 +1578,12 @@
       let stub;
       save.disabled=true;check.disabled=true;planButton.disabled=true;auto.disabled=true;cancel.disabled=false;cancelled=false;
       let sink;
+      const leave=e=>{e.preventDefault();e.returnValue='';};
+      document.defaultView.addEventListener('beforeunload',leave);
       const stopped=()=>cancelled||ready!==selected||!host.isConnected||productId(location.href)!==id;
       try{
         const pageWindow=typeof unsafeWindow!=='undefined'?unsafeWindow:document.defaultView;
-        const suggested=selected[0].identity.split('_');
-        const fileName=suggested[0]+'-'+suggested[1]+'-'+targetArch+'.exe';
+        const fileName=installerFileName(selected[0],targetArch);
         const handle=await savePicker(pageWindow,{suggestedName:fileName,types:[{description:'Windows installer',accept:{'application/octet-stream':['.exe']}}]});
         need(!stopped(),'Download cancelled');
         stub=await nativeStub(targetArch);
@@ -1573,7 +1603,7 @@
         cancel.disabled=true;downloadStatus.textContent='מסיים שמירה…';
         await sink.close();sink=null;progressBar.value=100;downloadStatus.textContent='EXE saved. Offline compatibility and license not proven; Windows enforces trust.';
       }catch(e){if(sink)await sink.abort().catch(()=>{});downloadStatus.textContent=e.name==='AbortError'?'Save cancelled. No installer was saved.':'Not saved: '+(e.name?e.name+': ':'')+e.message;}
-      finally{controls.forEach((el,i)=>el.disabled=previous[i]);busy=false;cancel.disabled=true;check.disabled=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;save.disabled=ready!==selected;}
+      finally{document.defaultView.removeEventListener('beforeunload',leave);controls.forEach((el,i)=>el.disabled=previous[i]);busy=false;cancel.disabled=true;check.disabled=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;save.disabled=ready!==selected;}
     };
     planButton.onclick=async()=>{
       if(busy)return;busy=true;auto.disabled=true;invalidate();const attempt=revision;planButton.disabled=true;check.disabled=true;planNotice('קורא את נתוני החבילות…');
@@ -1584,7 +1614,7 @@
         if(family)need(matchesFamily(plan.main.file.identifier,family)&&plan.main.manifest.name.toLowerCase()===family.split('_')[0].toLowerCase(),'Main package identity mismatch');
         need(revision===attempt&&host.isConnected&&productId(location.href)===id&&selection.index===Number(planSelect.value)&&selection.arch===shadow.querySelector('#arch').value&&selection.os===shadow.querySelector('#os').value&&selection.http===shadow.querySelector('#allowHttp').checked,'Selection changed during inspection; repeat the check');
         planResult.textContent=JSON.stringify(plan,null,2);
-        try{need(stubAvailable(selection.arch),'Native installer for this target is not included in this build');need(!plan.warnings.length,'Uninspected candidates; review before packaging');ready=packagePlan(plan);save.disabled=false;showReady(plan);downloadStatus.textContent='Ready to save experimental EXE; Windows licensing/compatibility not verified.';}catch(e){downloadStatus.textContent='EXE unavailable: '+e.message;}
+        try{need(stubAvailable(selection.arch),'Native installer for this target is not included in this build');need(!plan.warnings.length,'Uninspected candidates; review before packaging');ready=packagePlan(namedPlan(plan,productTitle,family));save.disabled=false;showReady(plan);downloadStatus.textContent='Ready to save experimental EXE; Windows licensing/compatibility not verified.';}catch(e){downloadStatus.textContent='EXE unavailable: '+e.message;}
       }catch(e){planNotice('בדיקת התלויות נכשלה: '+e.message);advanced.open=true;}
       finally{busy=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;check.disabled=false;}
     };
@@ -1598,7 +1628,7 @@
         const result=await autoPlan(candidates,family,target.arch,target.os,planNotice,target.http);
         need(revision===attempt&&host.isConnected&&productId(location.href)===id&&arch.value===target.arch&&os.value===target.os&&http.checked===target.http&&planSelect.value===target.main&&market.value===target.market,'Selection changed; repeat the check');
         planSelect.value=String(result.candidate.index);
-        ready=result.items;save.disabled=false;showReady(result.plan);
+        ready=packagePlan(namedPlan(result.plan,productTitle,family));save.disabled=false;showReady(result.plan);
         planResult.textContent=JSON.stringify({version:result.candidate.version,packages:ready.map(x=>({identity:x.identity,size:x.size})),totalBytes:ready.reduce((a,x)=>a+x.size,0),offlineStatus:'unverified'},null,2);
         downloadStatus.textContent='Ready to save experimental EXE; offline installation not yet proven.';
       }catch(e){planNotice('בחירה אוטומטית נכשלה: '+e.message);advanced.open=true;}
@@ -1616,7 +1646,7 @@
         const value=x=>x.status==='fulfilled'?x.value:{error:String(x.reason)};
         out.textContent=JSON.stringify({productId:id,offlineStatus:'unverified',catalog:value(r[0]),installers:value(r[1]),fe3:value(r[2])},null,2);
         const binding=selectProductBinding(id,r[0].status==='fulfilled'?r[0].value.families||[]:[]);
-        family=binding.family;
+        family=binding.family;productTitle=family&&r[0].status==='fulfilled'?r[0].value.title||'':'';
         const offers=classifyOffers(r[1].status==='fulfilled'?r[1].value:[],r[2].status==='fulfilled'?r[2].value.files:[],family,target.arch);
         officialPanel.hidden=!offers.official.length;
         for(const item of offers.official){
