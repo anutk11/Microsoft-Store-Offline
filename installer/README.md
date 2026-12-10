@@ -34,3 +34,9 @@ Start-Process -FilePath .\GeneratedInstaller.exe -ArgumentList '--cli' -NoNewWin
 ```
 
 CLI mode never displays modal dialogs. Graphical mode still requires explicit confirmation. No silent installation mode has been added. Native smoke, redirected-file and pipe tests are required; Explorer launch and actual deployment UI require manual Windows validation.
+
+## Localized native dialogs (0.5.35)
+
+Explorer launch and `--gui` choose Hebrew or English according to the Windows user UI language. `--gui-he` and `--gui-en` explicitly select the display language. Native TaskDialog uses Common Controls v6, RTL in Hebrew, Cancel as the default consent button, and expandable technical details. If TaskDialog fails, MessageBox fallback still requires explicit consent; CLI never opens these dialogs. The displayed name is untrusted metadata; actual package full identity and manifest publisher remain visible. The result dialog includes localized guidance for packages-in-use, dependency/conflict errors, insufficient disk space and access denied, with original Windows diagnostics in the details area. No changes to signature checks, licensing or deployment policy.
+
+Manual acceptance still required: both languages, 100/150/200% system DPI, long identities, cancel/Escape/close from consent, correct default button, progress responsiveness on large packages, error details and actual Explorer launch. Test with a disposable VM and retain Windows security controls. CI covers builds, resources, CLI and non-interactive translation assertions, not visual layout.
