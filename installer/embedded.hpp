@@ -117,7 +117,7 @@ static int embedded(const std::wstring& path,bool install,bool cliAllResources=f
     msomanifest::Display display;
     auto plan=msomanifest::plan(reader,&display);
     const auto label=displayLabel(display);
-    if(display.version==2){
+    if(display.version>=2){
 #if defined(_M_ARM64)
         const char* target="arm64";
 #elif defined(_M_IX86)
@@ -156,7 +156,8 @@ static int embedded(const std::wstring& path,bool install,bool cliAllResources=f
     require(validDeploymentRoles(identities),"Invalid deployment roles: main must be an application and dependencies must be standalone frameworks");
     require(!cliAllResources||isBundle(files.front()->path),"All-resource deployment requires a bundle");
     verification.update(100);verification.close();
-    if(display.version==2)std::wcout<<L"Manifest v2 target: "<<std::wstring(display.target.begin(),display.target.end())<<L"\n";
+    if(display.version>=2)std::wcout<<L"Manifest v"<<display.version<<L" target: "<<std::wstring(display.target.begin(),display.target.end())<<L"\n";
+    if(display.mainKind=="store-msix")std::wcout<<L"MainKind=store-msix (metadata hint; not signature verification)\n";
     if(!install){std::wcout<<L"EMBEDDED_PREFLIGHT_PASS (hash/identity/roles only; not trust)\n";return 0;}
     if(graphical){
         const bool bundle=isBundle(files.front()->path);

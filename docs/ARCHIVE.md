@@ -10,3 +10,7 @@ Exact ASCII JSON without whitespace, escapes, extra keys or duplicate keys. Key 
 ## Canonical manifest v2 and preflight (0.5.38)
 
 Version 2 uses fixed key order `version`, `displayNameUtf8`, `target`, `files`. The display name is lowercase hex of bounded UTF-8 (512 bytes, at most 256 UTF-16 code units); controls and directional overrides are rejected. The target must match the native engine's architecture. The v1 reader remains supported. Both embedded and standalone package preflight now require application/bundle as main and standalone frameworks as dependencies, as independently read from the actual packages. A preflight pass is not signature verification, license validation, proof of dependency completeness, or a deployment test. CI uses synthetic unsigned application/framework fixtures for preflight and cancellation only, never deploying them.
+
+## Canonical manifest v3 (0.5.47)
+
+For FE3-sourced main MSIX/Appx packages, v3 retains all v2 fields and inserts the exact string key/value `"mainKind":"store-msix"` between `target` and `files`. Unknown kinds, extra or duplicate keys, and incorrect order are rejected; v1/v2 remain accepted. Target validation applies to v2 and v3. Unsigned metadata is a source hint only, not a signature or entitlement claim; post-install messaging uses actual Windows Package.SignatureKind. All identity, role, SHA-256 and archive checks remain mandatory.

@@ -97,3 +97,14 @@ test('v2 canonical metadata retains strict integrity fields and safe display lab
  for(const displayName of ['ms-resource:AppName','\u202eFake','\u0000test','a'.repeat(257),''])assert.equal(Buffer.from(archiveManifest([{...main,displayName}]).displayNameUtf8,'hex').toString(),'Example.App');
  assert.throws(()=>archiveManifest([{...main,targetArch:'invalid'}]),/Invalid installer target/);
 });
+
+test('v3 FE3 source hint preserves hashes and v1/v2 compatibility',()=>{
+ const {archiveManifest}=require('../userscript/Microsoft-Store-Offline.user.js');
+ const item={file:'main.msix',identity:'Example.App_1.0.0.0_x64__0000000000000',sha256:'a'.repeat(64)};
+ assert.equal(archiveManifest([item]).version,1);
+ const target={...item,targetArch:'x64',displayName:'Example'};
+ assert.equal(archiveManifest([target]).version,2);
+ const v3=archiveManifest([{...target,mainKind:'store-msix'}]);
+ assert.deepEqual(Object.keys(v3),['version','displayNameUtf8','target','mainKind','files']);
+ assert.equal(v3.version,3);assert.equal(v3.mainKind,'store-msix');assert.deepEqual(v3.files,[item]);
+});

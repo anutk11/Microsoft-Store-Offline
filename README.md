@@ -1,6 +1,6 @@
 # StorePack Offline
 
-**0.5.44 RC1 — release candidate, not a stable release.**
+**0.5.47 RC1 — release candidate, not a stable release.**
 
 An independent project, not affiliated with or endorsed by Microsoft. A single Tampermonkey userscript creates a standalone offline EXE for compatible Microsoft Store packages. It does not need a private server or a separately installed helper. Windows still enforces package trust, licensing and deployment policy.
 
@@ -22,6 +22,14 @@ The visible userscript name has changed to StorePack Offline. Disable the previo
 - ZIP64 single-file export with CRC-32, SHA-256, inspected-range replay, bounded retry, URL renewal and cancellation. Optional streaming needs field validation.
 - Native Windows GUI/CLI, Hebrew and English, explicit consent, bounded staging and package role/identity validation. No administrative elevation, policy changes or license bypass. The outer EXE is unsigned.
 - Original Win32 installer links are separate, sorted by target architecture and show catalog SHA-256 when provided; hashes are not locally verified. Seven market profiles are available (US, IL, GB, CA, AU, DE, FR). Encrypted packages are unsupported.
+
+## Limitations / Offline Behavior
+
+- **Win32 (StoreEdgeFD):** no dependency on Microsoft Store licensing (ClipSVC). Prefer a compatible standalone installer for air-gapped systems. Web bootstrappers, application activation, updates or external runtime downloads may still require internet; original links are not packaged or verified here.
+- **Updating or reinstalling a built-in Store app:** a valid cached/local or OEM entitlement can allow deployment and launch offline on ordinary Windows 10/11. This is not guaranteed for every machine or app.
+- **First installation of a Store-signed MSIX/Appx without a local entitlement (e.g. clean Sandbox or LTSC):** the verified local packages and included dependencies can deploy offline, subject to Windows trust and compatibility checks. First launch may require a brief online reactive licensing check by LicenseManager/ClipSVC. The user-reported disconnected Media Player test produced `0xD0000272` followed by `0x800704cf`. A Microsoft account is not required in the tested free-app scenario; other licensing requirements may differ. The installer does not bypass licensing, launch the app automatically or change security policy.
+
+After successful deployment the native installer reports the main package's read-only SignatureKind when available. Unknown means the query was unavailable or inconclusive; it is not a deployment failure.
 
 ## Verification status
 

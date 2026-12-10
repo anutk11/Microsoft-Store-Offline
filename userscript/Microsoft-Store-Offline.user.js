@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         StorePack Offline
 // @namespace    ms-store-offline
-// @version      0.5.46
+// @version      0.5.47
 // @description  Independent installer builder for compatible Microsoft Store packages. Windows enforces trust and licensing.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -1099,7 +1099,7 @@
       need(Number.isSafeInteger(file.size)&&file.size>0,'Missing package size');
       need(!identities.has(identity.toLowerCase()),'Duplicate package identity');identities.add(identity.toLowerCase());
       need(!allowHttp||!originalHttpCdn(file.httpUrl)||ranges.length>0,'HTTP export requires recorded manifest ranges');
-      return {file:(i===0?'main':'dep-'+String(i).padStart(3,'0'))+'.'+ext,sha256:digest,identity,url:file.url,httpUrl:file.httpUrl,allowHttp,ranges,size:file.size,kind:'msix',updateId:file.updateId,revision:file.revision,digest:file.digest,origin:file.origin,...(i===0&&plan.targetArch?{targetArch:plan.targetArch,displayName:safeDisplayName(plan.displayName)||safeDisplayName(manifest.displayName)||manifest.name}: {})};
+      return {file:(i===0?'main':'dep-'+String(i).padStart(3,'0'))+'.'+ext,sha256:digest,identity,url:file.url,httpUrl:file.httpUrl,allowHttp,ranges,size:file.size,kind:'msix',updateId:file.updateId,revision:file.revision,digest:file.digest,origin:file.origin,...(i===0&&plan.targetArch?{targetArch:plan.targetArch,...(file.origin?{mainKind:'store-msix'}:{}),displayName:safeDisplayName(plan.displayName)||safeDisplayName(manifest.displayName)||manifest.name}: {})};
     });
   }
   function transientNetworkDetail(msg,prefix){
@@ -1393,7 +1393,7 @@
     // and bidi overrides; never let metadata disguise the actual identity.
     if(!name||/^ms-resource:/i.test(name)||name.length>256||/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u.test(name)||enc.encode(name).length>512)name=fallback;
     const displayNameUtf8=Array.from(enc.encode(name),x=>x.toString(16).padStart(2,'0')).join('');
-    return {version:2,displayNameUtf8,target:main.targetArch,files};
+    return main.mainKind==='store-msix'?{version:3,displayNameUtf8,target:main.targetArch,mainKind:'store-msix',files}:{version:2,displayNameUtf8,target:main.targetArch,files};
   }
   async function buildArchive(sink,stub,items,source,notify=()=>{},cancelled=()=>false){
     need(stub instanceof Uint8Array&&stub.length>=2&&stub[0]===77&&stub[1]===90,'Invalid native stub');
@@ -1464,6 +1464,14 @@
     const normalized=({amd64:'x64',x64:'x64',x86:'x86',arm64:'arm64',aarch64:'arm64',neutral:'neutral'})[a];
     return !normalized?'unknown':normalized===arch||normalized==='neutral'?'match':'different';
   }
+  const STORE_OFFLINE_INFO='ההתקנה והתלויות מתבצעות באופליין מלא מהקבצים המקומיים. באפליקציות Store חדשות במחשב ללא רישיון מקומי/OEM קודם (כמו Windows Sandbox או LTSC), ייתכן ש-Windows ידרוש חיבור קצר וחד-פעמי לרשת בהפעלה הראשונה לאימות רישיון חינמי; אין צורך בחשבון מיקרוסופט בתרחיש שנבדק.';
+  const WIN32_LICENSE_INFO='ללא תלות ברישוי Microsoft Store (ClipSVC). אופליין מלא אפשרי אם המתקין עצמאי ולא Web Bootstrapper; קישור זה לא נארז או אומת כאן.';
+  function renderOfflineNotice(offers,store,win32,recommendation){
+    store.hidden=!offers.compatible;store.textContent=store.hidden?'':STORE_OFFLINE_INFO;
+    win32.hidden=!offers.official.length;win32.textContent=win32.hidden?'':WIN32_LICENSE_INFO;
+    recommendation.hidden=!(offers.compatible&&offers.official.some(x=>x.compatibility==='match'));
+    recommendation.textContent=recommendation.hidden?'':'למחשב מנותק לחלוטין: העדף מתקין Win32 עצמאי התואם ליעד, אם זמין.';
+  }
   function encryptedVisibility(offers){return {warning:!!offers.encryptedOnly,details:!!offers.encrypted&&!offers.encryptedOnly};}
   function renderEncryptedNotice(offers,warning,details){
     const state=encryptedVisibility(offers);
@@ -1482,7 +1490,7 @@
   }
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,fe3Date,safeInspectReason,encryptedVisibility,renderEncryptedNotice,officialCompatibility,marketLanguages,safeDisplayName,catalogTitle,namedPlan,installerFileName,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,fe3Date,safeInspectReason,encryptedVisibility,renderEncryptedNotice,renderOfflineNotice,officialCompatibility,marketLanguages,safeDisplayName,catalogTitle,namedPlan,installerFileName,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     let host=document.getElementById(ID);
@@ -1515,6 +1523,8 @@
       label.field{display:block;margin:9px 0}label.field select,label.field input{display:block;width:100%;margin-top:4px;background:#fff;color:#172b42;direction:ltr}
       .warning{background:#fff8e8;border:1px solid #ebd3a4;border-radius:10px;padding:10px;color:#624713;font-size:12px}
       .warning input{vertical-align:middle}
+      .info{background:#f1f6fb;border-inline-start:3px solid #8baac7;padding:8px 10px;border-radius:6px;color:#36536d;font-size:12px}
+      .positive{color:#176344;font-weight:600;font-size:12px}
       .summary{padding:12px;background:#f1f6fb;border:1px solid #dce6f0;border-radius:10px;line-height:1.6;overflow-wrap:anywhere}
       .status{font-size:13px;line-height:1.5;overflow-wrap:anywhere}
       details{border-top:1px solid #e0e8ef;margin-top:12px;padding-top:10px}
@@ -1528,13 +1538,14 @@
     <button id="toggle">יצירת מתקין אופליין</button>
     <section hidden dir="rtl">
       <header><h2>מתקין אופליין</h2><button id="close" aria-label="סגור">×</button></header>
-      <small>StorePack Offline · 0.5.46 · Windows</small>
+      <small>StorePack Offline · 0.5.47 · Windows</small>
       <p>יצירת קובץ EXE אחד עם החבילות הנדרשות. התאימות והרישוי תלויים באפליקציה.</p>
       <div class="step"><div class="stepTitle"><span class="num">1</span> איתור האפליקציה</div>
         <p id="targetSummary" class="status" role="status">מזהה את סוג מחשב היעד…</p>
         <button id="check" class="wide" disabled>אתר חבילות בחנות</button>
         <p id="catalogStatus" class="status" role="status"></p>
-        <div id="officialPanel" class="summary" hidden><strong>מתקינים מקוריים לפי נתוני החנות</strong><p>קישורים למתקיני Win32. לא נארזו או אומתו כאן; ייתכן שנדרש חיבור לרשת.</p><div id="officialLinks"></div></div>
+        <div id="officialPanel" class="summary" hidden><strong>מתקינים מקוריים לפי נתוני החנות</strong><p id="win32LicenseInfo" class="positive" hidden></p><p id="win32Recommendation" class="info" role="status" hidden></p><div id="officialLinks"></div></div>
+        <p id="storeLicenseInfo" class="info" role="status" hidden></p>
         <p id="encryptedNotice" class="warning" hidden></p>
       </div>
       <details><summary>הגדרות ופרטי איתור</summary>
@@ -1569,7 +1580,8 @@
     shadow.querySelector('#close').onclick=()=>{section.hidden=true;};
     const officialPanel=shadow.querySelector('#officialPanel'),officialLinks=shadow.querySelector('#officialLinks'),encryptedNotice=shadow.querySelector('#encryptedNotice');
     const encryptedDetails=shadow.querySelector('#encryptedDetails');
-    const clearOffers=()=>{officialPanel.hidden=true;officialLinks.replaceChildren();encryptedNotice.hidden=true;encryptedNotice.textContent='';encryptedDetails.hidden=true;encryptedDetails.textContent='';};
+    const storeLicenseInfo=shadow.querySelector('#storeLicenseInfo'),win32LicenseInfo=shadow.querySelector('#win32LicenseInfo'),win32Recommendation=shadow.querySelector('#win32Recommendation');
+    const clearOffers=()=>{renderOfflineNotice({compatible:0,official:[]},storeLicenseInfo,win32LicenseInfo,win32Recommendation);officialPanel.hidden=true;officialLinks.replaceChildren();encryptedNotice.hidden=true;encryptedNotice.textContent='';encryptedDetails.hidden=true;encryptedDetails.textContent='';};
     const catalogStatus=shadow.querySelector('#catalogStatus'),planSummary=shadow.querySelector('#planSummary'),advanced=shadow.querySelector('#advanced');
     const planPanel=shadow.querySelector('#planPanel'),planSelect=shadow.querySelector('#mainCandidate'),planButton=shadow.querySelector('#plan'),planResult=shadow.querySelector('#planResult');
     const save=shadow.querySelector('#save'),cancel=shadow.querySelector('#cancel'),downloadStatus=shadow.querySelector('#downloadStatus');
@@ -1722,6 +1734,7 @@
         family=binding.family;productTitle=family&&r[0].status==='fulfilled'?r[0].value.title||'':'';
         const offers=classifyOffers(r[1].status==='fulfilled'?r[1].value:[],r[2].status==='fulfilled'?r[2].value.files:[],family,target.arch);
         officialPanel.hidden=!offers.official.length;
+        renderOfflineNotice(offers,storeLicenseInfo,win32LicenseInfo,win32Recommendation);
         for(const item of offers.official){
           const a=document.createElement('a');a.href=item.url;a.target='_blank';a.rel='noopener noreferrer';
           a.textContent='מתקין '+item.type+' · '+(item.architecture||'לא ידוע')+' · '+(item.version||'גרסה לא ידועה');
