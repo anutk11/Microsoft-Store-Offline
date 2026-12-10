@@ -453,3 +453,53 @@ test('Win32 offers prioritize matching architecture without asserting binary tru
  assert.equal(f.officialCompatibility({architecture:'ARM64'},'arm64'),'match');
  assert.equal(f.officialCompatibility({architecture:'x64'},'arm64'),'different');
 });
+
+test('FE3 date ordering selects reset-version Media Player and autoPlan follows ranking',async()=>{
+ const {entry,os}=lazyFixture();
+ const make=(version,updateDate)=>{
+   const e=entry('Microsoft.ZuneMusic',version,[],false);
+   Object.assign(e.file,{sha256:'a'.repeat(64),size:100,updateDate});
+   return e;
+ };
+ const old=make('2019.22031.10091.0','2019-07-01T00:00:00Z'),recent=make('11.2610.5.0','2026-10-15T00:00:00Z');
+ const entries=[old,recent],files=entries.map(e=>e.file);
+ assert.equal(f.rankMainCandidates(files,'Microsoft.ZuneMusic','x64')[0].version,recent.manifest.version);
+ const result=await f.autoPlan(files,'Microsoft.ZuneMusic','x64',os,()=>{},false,async(_,i)=>({main:entries[i],dependencies:[],warnings:[],status:'manifest-plan-unverified',targetArch:'x64'}));
+ assert.equal(result.candidate.version,recent.manifest.version);
+ recent.file.updateDate=old.file.updateDate;
+ assert.equal(f.rankMainCandidates(files,'Microsoft.ZuneMusic','x64')[0].version,old.manifest.version);
+ recent.file.updateDate=null;
+ assert.equal(f.rankMainCandidates(files,'Microsoft.ZuneMusic','x64')[0].version,old.manifest.version);
+ assert.equal(f.fe3Date('2026-02-30T00:00:00Z'),null);
+ assert.equal(f.fe3Date('2026-01-01T24:00:00Z'),null);
+ assert.equal(f.fe3Date('not a date'),null);
+ assert.equal(f.fe3Date('2019-07-01'),'2019-07-01T00:00:00.000Z');
+});
+test('lazy dependency failures identify missing, old, incompatible, bundle and inspected candidates',async()=>{
+ const {dep,entry,os}=lazyFixture(),main=entry('Example.App','1.0.0.0',[dep('Example.Lib','2.0.0.0')],false);
+ const old=entry('Example.Lib','1.0.0.0'),current=entry('Example.Lib','2.0.0.0');
+ const solve=(files,inspect)=>f.lazyDependencyPlan(main,files,'x64',os,inspect);
+ await assert.rejects(solve([],async()=>null),/Example\.Lib >= 2\.0\.0\.0: No matching standalone FE3 candidate/);
+ await assert.rejects(solve([old.file],async()=>old),/Highest FE3 version 1\.0\.0\.0 is below minimum/);
+ current.manifest.families=[{name:'Windows.Desktop',min:'10.0.26200.0'}];
+ await assert.rejects(solve([current.file],async()=>current),/Windows MinVersion 10\.0\.26200\.0 exceeds target 10\.0\.26100\.0/);
+ const bundle={...current.file,name:'dep.msixbundle',identifier:current.file.identifier.replace('_x64__','_neutral_~_')};
+ await assert.rejects(solve([bundle],async()=>null),/Unsupported framework bundle candidate/);
+ await assert.rejects(solve([current.file],async()=>{throw Error('Range timeout (https://tlu.dl.delivery.mp.microsoft.com)');}),/Example\.Lib >= 2\.0\.0\.0: Inspect 2\.0\.0\.0 failed: Range timeout/);
+ await assert.rejects(solve([current.file],async()=>{throw Error('https://secret.example/?token=secret');}),e=>e.message.includes('details withheld')&&!e.message.includes('token'));
+});
+test('encrypted display policy only warns when no compatible clear candidate exists',()=>{
+ assert.deepEqual(f.encryptedVisibility({encrypted:4,encryptedOnly:false}),{warning:false,details:true});
+ assert.deepEqual(f.encryptedVisibility({encrypted:4,encryptedOnly:true}),{warning:true,details:false});
+ assert.deepEqual(f.encryptedVisibility({encrypted:0,encryptedOnly:false}),{warning:false,details:false});
+});
+test('timeout host cache is short lived and never bypasses explicit consent',async()=>{
+ const {item,row}=renewalFixture(),file={...item,httpUrl:row.httpUrl},cache=new Map();let calls=0;
+ const fail=()=>({async read(){calls++;throw Error('Range timeout');}});
+ assert.equal(await f.choosePayloadTransport(file,{},true,fail,cache),true);
+ assert.equal(await f.choosePayloadTransport(file,{},true,fail,cache),true);assert.equal(calls,1);
+ assert.equal(await f.choosePayloadTransport(file,{},false,fail,cache),false);
+ cache.set(new URL(file.url).hostname,Date.now()-1);
+ assert.equal(await f.choosePayloadTransport(file,{},true,fail,cache),true);assert.equal(calls,2);
+ assert.equal(f.targetProfile('IL').os,'10.0.26100.0');
+});
