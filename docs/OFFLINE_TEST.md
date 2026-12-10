@@ -33,3 +33,30 @@ Use a fresh isolated VM snapshot and a real signed bundle with resources. Indepe
 User-reported evidence for Microsoft.ZuneMusic 11.2610.5.0 in clean Windows Sandbox with Networking disabled: the main package and four dependencies installed/registered with Status: Ok. First launch was blocked at PLM prepare for activation; Microsoft-Windows-Store/Operational reported 0xD0000272, ReactiveLicensing and 0x800704cf. Record deployment PASS, fully offline launch FAIL (licensing), not full air-gap acceptance. Record exit code, SignatureKind, registration and launch/event-log evidence independently. A brief online free-app entitlement check may be necessary without a cached/OEM license. Do not alter ClipSVC, LicenseManager, signatures, Developer Mode or security policy.
 
 Winget alternatives are separate links, not part of the verified FE3 archive. A manifest SHA-256 is an expected digest, not proof that downloaded bytes or publisher signatures have been verified. Test standalone/offline operation separately; MSIX/Appx may still require Store licensing.
+
+## Acceptance matrix — record installation separately from launch
+
+Use disposable snapshots, normal Windows policy, recorded SHA-256 and exact identity. These are planned tests, not recorded passes.
+
+| Case | Steps | Expected observation / acceptance gate |
+|---|---|---|
+| A. Online Sandbox | Enable networking; transfer verified installer; install; record registration and SignatureKind; launch normally. | Deployment and first launch recorded separately. A free-app entitlement may be obtained normally. No account requirement is assumed. |
+| B. Offline after activation | Following A, close app; disconnect at hypervisor; confirm routes/adapters; reopen and exercise core features. | Record actual function or licensing/network failure; do not assume cached entitlement persists. |
+| C. Windows 11 built-in app | On disposable ordinary Windows 11 VM with existing app, record version/status; install compatible verified same/newer version without removal/downgrade; reopen online/offline separately. | Existing/OEM entitlement may permit launch, but measure; record reused dependencies and version. |
+| D. Win32 alternative | Select exact matched developer installer; independently compare SHA-256 and verify publisher signature; transfer to clean VM; disconnect; run normal installer; launch. | Record actual installation and function; a web bootstrapper or app-specific activation may fail. No Store license bypass. |
+
+### Result record (one per case)
+
+```text
+Case/date:
+Windows build / architecture / snapshot:
+App / package full name / source revision:
+Installer SHA-256 / signature:
+Network before installation / before first launch / relaunch:
+Preinstalled packages and frameworks:
+Installer exit code / deployment PASS|FAIL:
+Registration / Status / SignatureKind:
+First launch PASS|FAIL / HRESULT / sanitized event log:
+Offline relaunch PASS|FAIL / observed functions:
+Notes (no tokens or private paths):
+```
