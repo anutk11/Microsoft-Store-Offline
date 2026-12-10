@@ -153,9 +153,10 @@ static int embedded(const std::wstring& path,bool install){
         std::wcout<<L"Checked "<<id.full<<L"\nPublisher: "<<id.publisher<<L"\n";
         uris.push_back(deploymentUri(file->path));identities.push_back(id);files.push_back(std::move(file));
     }
+    require(validDeploymentRoles(identities),"Invalid deployment roles: main must be an application and dependencies must be standalone frameworks");
     verification.update(100);verification.close();
     if(display.version==2)std::wcout<<L"Manifest v2 target: "<<std::wstring(display.target.begin(),display.target.end())<<L"\n";
-    if(!install){std::wcout<<L"EMBEDDED_PREFLIGHT_PASS (hash/identity only; not trust)\n";return 0;}
+    if(!install){std::wcout<<L"EMBEDDED_PREFLIGHT_PASS (hash/identity/roles only; not trust)\n";return 0;}
     if(graphical){
         if(!confirmGui(identities,label)){std::wcout<<L"Installation cancelled.\n";return 4;}
         return deploy(uris,identities);
