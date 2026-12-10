@@ -22,17 +22,15 @@ References:
 
 `--archive-check <path>` verifies the restricted ZIP/ZIP64 format documented in docs/ARCHIVE.md. This does not authenticate packages, extract them or deploy them.
 
-`--embedded-check <archive or EXE path>` validates metadata, stages and checks packages, then cleans up without deploying. Running a stub with its own valid overlay and no arguments stages and checks the packages, displays their identities and requires explicit consent before deployment: graphical Yes/No for interactive Explorer launches, or typing INSTALL in a terminal. The GUI shows Windows-reported progress and a result dialog; console diagnostics remain available. `--gui` explicitly requests graphical consent; `--cli` explicitly requests terminal consent. An Explorer launch without a parent console or redirected standard handles uses graphical consent. The GUI subsystem does not automatically create a console. CLI mode attempts AttachConsole(ATTACH_PARENT_PROCESS) and preserves inherited pipe/file handles. PowerShell or cmd may return immediately for GUI executables when invoked interactively; capture output with a pipe or use Start-Process -Wait -PassThru (or subprocess.run) when waiting for an exit code. A plain stub without an overlay displays help or an informational dialog. Outer metadata is not authenticated; Windows trust checks occur only on deployment. Staging cleanup is best effort on normal exit/errors, not guaranteed after crash/power loss. Same-user hostile processes are out of scope for this POC.
+`--embedded-check <archive or EXE path>` validates metadata, stages and checks packages, then cleans up without deploying. Running a stub with its own valid overlay and no arguments stages and checks the packages, displays their identities and requires explicit consent before deployment: graphical Yes/No for interactive Explorer launches, or typing INSTALL in a terminal. The GUI shows Windows-reported progress and a result dialog; console diagnostics remain available. `--gui` explicitly requests graphical consent; `--cli` explicitly requests terminal consent. An Explorer launch without a parent console or redirected standard handles uses graphical consent. The GUI subsystem does not automatically create a console. CLI mode attempts AttachConsole(ATTACH_PARENT_PROCESS) and preserves inherited pipe/file handles. PowerShell or cmd may return immediately for GUI executables when invoked interactively; use Start-Process -Wait -PassThru or subprocess.run when waiting for an exit code; do not rely on shell pipeline behavior. A plain stub without an overlay displays help or an informational dialog. Outer metadata is not authenticated; Windows trust checks occur only on deployment. Staging cleanup is best effort on normal exit/errors, not guaranteed after crash/power loss. Same-user hostile processes are out of scope for this POC.
 
 ## GUI-subsystem CLI examples (0.5.34)
 
 ```powershell
-$output = & .\StoreOfflineInstaller.exe --self-test 2>&1
-$code = $LASTEXITCODE
-$output
-$code
+$p = Start-Process -FilePath .\StoreOfflineInstaller.exe -ArgumentList '--self-test' -NoNewWindow -Wait -PassThru
+$p.ExitCode
 # Explicit terminal consent for an embedded installer; use an interactive terminal.
-& .\GeneratedInstaller.exe --cli | Out-Host
+Start-Process -FilePath .\GeneratedInstaller.exe -ArgumentList '--cli' -NoNewWindow -Wait -PassThru
 ```
 
 CLI mode never displays modal dialogs. Graphical mode still requires explicit confirmation. No silent installation mode has been added. Native smoke, redirected-file and pipe tests are required; Explorer launch and actual deployment UI require manual Windows validation.
