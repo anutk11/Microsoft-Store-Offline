@@ -1,6 +1,16 @@
 param([Parameter(Mandatory=$true)][string]$Exe)
 $ErrorActionPreference='Stop'
 $path=(Resolve-Path $Exe).Path
+$stream=[IO.File]::OpenRead($path)
+$binary=[IO.BinaryReader]::new($stream)
+try {
+    $stream.Position=60
+    $pe=$binary.ReadUInt32()
+    $stream.Position=$pe
+    if ($binary.ReadUInt32() -ne 0x4550) { throw 'Invalid PE signature' }
+    $stream.Position=$pe+24+68
+    if ($binary.ReadUInt16() -ne 2) { throw 'Native engine must use Windows GUI subsystem' }
+} finally { $binary.Dispose(); $stream.Dispose() }
 $source=Get-Content (Join-Path $PSScriptRoot '../../userscript/Microsoft-Store-Offline.user.js') -Raw
 if ($source -notmatch '(?m)^// @version +(\d+\.\d+\.\d+)\s*$') { throw 'Missing userscript version' }
 $expected=$Matches[1]
