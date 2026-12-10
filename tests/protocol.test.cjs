@@ -331,3 +331,18 @@ test('unreadable newer or unknown identity remains blocking; irrelevant publishe
  const result=await f.lazyDependencyPlan(main,[wrong,unknown,older.file,newer.file],'x64',os,async file=>{calls.push(file);if(file===newer.file)throw Error('Range timeout');return older;});
  assert.deepEqual(calls,[newer.file,older.file]);assert.equal(result.warnings.length,2);assert.deepEqual(result.dependencies,[older]);
 });
+
+test('planning prefers HTTPS and only chooses original HTTP after consent and eligible failure',async()=>{
+ const {item,row}=renewalFixture(),file={...item,httpUrl:row.httpUrl};let calls=0;
+ const ok=()=>({async read(){calls++;return new Uint8Array([80,75,3,4]);}});
+ assert.equal(await f.choosePayloadTransport(file,{},false,ok),false);assert.equal(calls,0);
+ assert.equal(await f.choosePayloadTransport(file,{},true,ok),false);assert.equal(calls,1);
+ const fail=message=>()=>({async read(){throw Error(message);}});
+ assert.equal(await f.choosePayloadTransport(file,{},true,fail('Range network error (https://example; status 0; ERR_TLS_CERT_ALTNAME_INVALID)')),true);
+ assert.equal(await f.choosePayloadTransport(file,{},true,fail('Range timeout')),true);
+ for(const msg of ['Content-Range mismatch','Range network error (https://example; permission denied)','Unexpected range response host or redirect','Encoded range response']){
+   await assert.rejects(f.choosePayloadTransport(file,{},true,fail(msg)));
+ }
+ assert.equal(await f.choosePayloadTransport({...file,httpUrl:'http://attacker.example/a'}, {},true,ok),false);
+ await assert.rejects(f.choosePayloadTransport(file,{},true,()=>({read:async()=>new Uint8Array(4)})),/ZIP local header/);
+});
