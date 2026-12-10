@@ -13,3 +13,7 @@ Use a disposable Windows 10/11 x64 desktop VM, not the production PC. Windows Se
 5. Confirm YES only if the app actually opens and functions. Save the JSON report, reconnect only after testing, and revert the snapshot. Repeat separately for Paint and Media Player.
 
 The harness checks local adapter state/default routes, transfer integrity, app absent before installation, native preflight, current-user deployment, registration and human-observed launch. These network checks do not independently prove physical isolation. The unsigned EXE hash is not publisher authentication. Windows still enforces package signatures and licensing. Never weaken SmartScreen, Defender, certificate trust or execution policies. No offline pass is claimed until an actual disconnected desktop guest test succeeds.
+
+## Acceptance evidence
+
+0.5.15: user-reported disconnected Calculator deployment returned INSTALL_SUCCESS, exit code 0, with five healthy preinstalled frameworks reused. This is not a clean-VM pass. Missing-framework deployment, offline launch, and other apps remain open. The live CI matrix verifies actual package archives without installing or publishing the package payloads; these reports are not deployment evidence.
