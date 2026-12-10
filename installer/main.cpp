@@ -281,7 +281,7 @@ public:
         RECT bounds{0,0,scale(500),scale(210)};
         constexpr DWORD style=WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU;
         if(!AdjustWindowRectExForDpi(&bounds,style,FALSE,WS_EX_DLGMODALFRAME,dpi?dpi:96))return;
-        window=CreateWindowExW(WS_EX_DLGMODALFRAME,wc.lpszClassName,L"Microsoft Store Offline",
+        window=CreateWindowExW(WS_EX_DLGMODALFRAME,wc.lpszClassName,L"StorePack Offline",
             style,CW_USEDEFAULT,CW_USEDEFAULT,bounds.right-bounds.left,bounds.bottom-bounds.top,
             nullptr,nullptr,instance,nullptr);
         if(!window)return;
@@ -376,7 +376,7 @@ static int deploy(const std::vector<Uri>& uris,const std::vector<Identity>& iden
     std::wcout<<L"INSTALL_SUCCESS\n";
     return 0;
 }
-static constexpr wchar_t installerTitle[]=L"Microsoft Store Offline";
+static constexpr wchar_t installerTitle[]=L"StorePack Offline";
 static std::wstring friendlyError(uint32_t code){
     switch(code){
     case 0x80073D02u:return tr(L"Close the applications using these packages normally, then retry. No processes were forcibly closed.",L"יש לסגור את האפליקציות המשתמשות בחבילות ולנסות שוב. לא בוצעה סגירה כפויה.");
@@ -464,7 +464,7 @@ static void selfTest(){
 }
 #endif
 static void usage(){
-    std::wcout<<L"Microsoft Store Offline installer\n"
+    std::wcout<<L"StorePack Offline installer\n"
        L"  --gui|--gui-he|--gui-en (embedded installer; graphical consent)\n  --cli (embedded installer; terminal consent)\n"
 #ifdef MSO_ENABLE_SELF_TEST
        L"  --self-test\n"
