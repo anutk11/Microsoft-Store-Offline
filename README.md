@@ -70,10 +70,10 @@ Offline refers to transferring and installing verified local packages and availa
 For tagged releases produced by the release workflow, verify the checksums, then use the GitHub CLI with network access:
 
 ```powershell
-gh attestation verify .\Microsoft-Store-Offline-0.5.48-rc1.zip -R anutk11/Microsoft-Store-Offline --signer-workflow anutk11/Microsoft-Store-Offline/.github/workflows/release.yml
+gh attestation verify .\Microsoft-Store-Offline-0.5.48-rc1.zip --repo anutk11/Microsoft-Store-Offline --signer-workflow anutk11/Microsoft-Store-Offline/.github/workflows/release.yml
 ```
 
-Repeat for the MV3 ZIP or raw userscript. Attestations link a digest to the GitHub workflow; they are not Authenticode signatures and do not establish offline launch, publisher identity or safety of a third-party package. See [GitHub provenance documentation](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations).
+Replace the filename with each downloaded release asset and repeat (including `LICENSE` and `SHA256SUMS.txt`). The general syntax is `gh attestation verify <file> --repo anutk11/Microsoft-Store-Offline`. Only tagged releases are attested; branch previews intentionally are not. An optional `--signer-workflow` restriction pins verification to this release workflow. Attestations link a digest to the GitHub workflow; they are not Authenticode signatures and do not establish offline launch, publisher identity or safety of a third-party package. See [GitHub provenance documentation](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations).
 
 ## Signing
 
