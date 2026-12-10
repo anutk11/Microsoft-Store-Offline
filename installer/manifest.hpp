@@ -5,6 +5,7 @@
 #include <map>
 namespace msomanifest {
 struct Item {std::string file,sha256,identity;};
+struct Display {unsigned version=1;std::string nameUtf8,target;};
 class Parser {
     const std::string& s;size_t p=0;
     void lit(const std::string& x){msozip::ok(s.compare(p,x.size(),x)==0,"Invalid canonical manifest");p+=x.size();}
@@ -20,8 +21,22 @@ class Parser {
     }
 public:
     explicit Parser(const std::string& input):s(input){}
-    std::vector<Item> parse(){
-        lit("{\"version\":1,\"files\":[");
+    std::vector<Item> parse(Display* display=nullptr){
+        Display info;
+        if(s.compare(0,12,"{\"version\":2")==0){
+            info.version=2;lit("{\"version\":2,\"displayNameUtf8\":\"");
+            auto hex=field(1024);
+            msozip::ok(hex.size()%2==0,"Invalid display name encoding");
+            auto digit=[](char c)->unsigned{
+                msozip::ok((c>='0'&&c<='9')||(c>='a'&&c<='f'),"Invalid display name encoding");
+                return c<='9'?unsigned(c-'0'):unsigned(c-'a'+10);
+            };
+            for(size_t i=0;i<hex.size();i+=2)info.nameUtf8.push_back(static_cast<char>((digit(hex[i])<<4)|digit(hex[i+1])));
+            lit(",\"target\":\"");info.target=field(5);
+            msozip::ok(info.target=="x64"||info.target=="x86"||info.target=="arm64","Invalid installer target");
+            lit(",\"files\":[");
+        }else lit("{\"version\":1,\"files\":[");
+        if(display)*display=info;
         std::vector<Item> items;std::set<std::string> seen,identities;
         do{
             if(!items.empty())lit(",");
@@ -39,12 +54,12 @@ public:
         lit("]}");msozip::ok(p==s.size(),"Trailing manifest data");return items;
     }
 };
-inline std::vector<Item> plan(msozip::Reader& reader){
+inline std::vector<Item> plan(msozip::Reader& reader,Display* display=nullptr){
     const auto it=std::find_if(reader.entries.begin(),reader.entries.end(),[](const auto& e){return e.name=="manifest.json";});
     msozip::ok(it!=reader.entries.end(),"Missing manifest");
     std::string raw;raw.reserve(static_cast<size_t>(it->size));
     reader.copy(*it,[&](const msozip::B& b){raw.append(reinterpret_cast<const char*>(b.data()),b.size());});
-    auto items=Parser(raw).parse();
+    auto items=Parser(raw).parse(display);
     msozip::ok(items.size()+1==reader.entries.size(),"Manifest/archive file count mismatch");
     for(const auto& item:items)
         msozip::ok(std::any_of(reader.entries.begin(),reader.entries.end(),[&](const auto& e){return e.name==item.file;}),"Manifest file missing from archive");
