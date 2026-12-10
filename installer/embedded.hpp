@@ -112,12 +112,6 @@ static std::wstring displayLabel(const msomanifest::Display& display){
 }
 static int embedded(const std::wstring& path,bool install){
     DeploymentWindow verification(install&&graphical,L"Checking installer packages",L"Extracting and checking",L"Verifying package contents before installation. Please wait.");
-    if(verification.active()&&detachPrivateConsole){
-        std::wcout.flush();std::wcerr.flush();
-        // Only detach a console owned solely by this process. Never hide
-        // or detach a shared PowerShell/terminal session.
-        if(ownInteractiveConsole())FreeConsole();
-    }
     verification.update(0);
     msozip::Reader reader{std::filesystem::path(path)};
     msomanifest::Display display;
