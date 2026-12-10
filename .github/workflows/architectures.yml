@@ -55,7 +55,7 @@ jobs:
         if: matrix.arch == 'x86'
         shell: pwsh
         run: |
-          & build/Release/StoreOfflineInstaller.exe --self-test
+          python installer/tests/cli_stdio.py build/Release/StoreOfflineInstaller.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
