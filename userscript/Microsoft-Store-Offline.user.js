@@ -354,6 +354,10 @@
   const u16=(b,p)=>dv(b).getUint16(p,true),u32=(b,p)=>dv(b).getUint32(p,true);
   function u64(b,p){const v=dv(b).getBigUint64(p,true);need(v<=BigInt(Number.MAX_SAFE_INTEGER),'ZIP64 value exceeds safe range');return Number(v);}
   const textDecoder=new TextDecoder('utf-8',{fatal:true});
+  function decodeZipText(decoder,bytes){
+    try{return decoder.decode(bytes);}
+    catch(e){if(e instanceof TypeError)throw Error('Invalid ZIP text encoding');throw e;}
+  }
   const zipCrcTable=Uint32Array.from({length:256},(_,i)=>{for(let j=0;j<8;j++)i=(i>>>1)^((i&1)?0xedb88320:0);return i>>>0;});
   function crc32(b){let c=0xffffffff;for(const x of b)c=(c>>>8)^zipCrcTable[(c^x)&255];return (c^0xffffffff)>>>0;}
   function validSpan(size,offset,length){need(Number.isSafeInteger(size)&&Number.isSafeInteger(offset)&&Number.isSafeInteger(length)&&offset>=0&&length>=0&&offset<=size&&length<=size-offset,'Invalid ZIP span');}
@@ -483,7 +487,7 @@
       const flags=u16(b,p+8),method=u16(b,p+10),crc=u32(b,p+16);
       const n=u16(b,p+28),x=u16(b,p+30),c=u16(b,p+32);
       need(n>0&&n<=4096&&p+46+n+x+c<=b.length&&u16(b,p+34)===0,'Invalid ZIP entry fields');
-      const name=textDecoder.decode(b.subarray(p+46,p+46+n));
+      const name=decodeZipText(textDecoder,b.subarray(p+46,p+46+n));
       const [uncompressed,compressed,local]=zip64Extra(b.subarray(p+46+n,p+46+n+x),[u32(b,p+24),u32(b,p+20),u32(b,p+42)]);
       need(local<offset&&compressed<=offset-local,'ZIP entry outside data area');
       const key=name.toLowerCase();need(!entries.has(key),'Duplicate ZIP entry');
@@ -496,7 +500,7 @@
     const h=await readExact(source,entry.local,30);
     need(u32(h,0)===0x04034b50&&u16(h,6)===entry.flags&&u16(h,8)===entry.method,'ZIP local header mismatch');
     const n=u16(h,26),x=u16(h,28);need(n>0&&n<=4096&&x<=65535,'Invalid local name or extra');
-    const name=textDecoder.decode(await readExact(source,entry.local+30,n));
+    const name=decodeZipText(textDecoder,await readExact(source,entry.local+30,n));
     need(name===entry.name,'ZIP local filename mismatch');
     const data=entry.local+30+n+x;
     need(data<=entry.central&&entry.compressed<=entry.central-data,'ZIP entry crosses central directory');
@@ -517,7 +521,7 @@
     need(out.length===entry.uncompressed&&crc32(out)===entry.crc,'Manifest size or CRC mismatch');
     // XML in Windows packages may be UTF-8 or UTF-16 with a BOM.
     const encoding=out[0]===255&&out[1]===254?'utf-16le':out[0]===254&&out[1]===255?'utf-16be':'utf-8';
-    return new TextDecoder(encoding,{fatal:true}).decode(out);
+    return decodeZipText(new TextDecoder(encoding,{fatal:true}),out);
   }
   function version(v){
     need(typeof v==='string'&&/^\d{1,5}(?:\.\d{1,5}){3}$/.test(v),'Invalid package version');
