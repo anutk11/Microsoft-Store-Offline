@@ -36,7 +36,7 @@ def make_bundle(out, version, commit, run_id, variant, script, archs, guide, sou
     files={"Microsoft-Store-Offline.user.js":data,"START-HERE.md":guide,
            "build-info.json":(json.dumps(info,indent=2,sort_keys=True)+"\n").encode()}
     files["SHA256SUMS.txt"]="".join(f"{sha(b)}  {name}\n" for name,b in sorted(files.items())).encode()
-    target=out/f"Microsoft-Store-Offline-{version}-rc1-{variant}.zip"
+    target=out/f"Microsoft-Store-Offline-{version}-rc1.zip"
     with zipfile.ZipFile(target,"x",compression=zipfile.ZIP_DEFLATED,compresslevel=9) as z:
         for name,b in sorted(files.items()):
             entry=zipfile.ZipInfo(name,(1980,1,1,0,0,0))
@@ -54,7 +54,6 @@ def make_bundle(out, version, commit, run_id, variant, script, archs, guide, sou
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--source",type=pathlib.Path,required=True)
-    p.add_argument("--x64",type=pathlib.Path,required=True)
     p.add_argument("--multi",type=pathlib.Path,required=True)
     p.add_argument("--guide",type=pathlib.Path,required=True)
     p.add_argument("--commit",required=True)
@@ -67,8 +66,7 @@ def main():
         raise ValueError("Invalid build provenance")
     args.out.mkdir(parents=True,exist_ok=True)
     guide=args.guide.read_bytes()
-    paths=[make_bundle(args.out,versions[0],args.commit,args.run_id,"x64",args.x64,["x64"],guide,source),
-           make_bundle(args.out,versions[0],args.commit,args.run_id,"multiarch",args.multi,["x64","x86","arm64"],guide,source)]
+    paths=[make_bundle(args.out,versions[0],args.commit,args.run_id,"universal",args.multi,["x64","x86","arm64"],guide,source)]
     (args.out/"SHA256SUMS.txt").write_bytes("".join(f"{sha(p.read_bytes())}  {p.name}\n" for p in paths).encode())
 
 if __name__=="__main__":
