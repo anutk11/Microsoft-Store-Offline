@@ -14,6 +14,9 @@ def pack(arch, path):
     data = path.read_bytes()
     if not 64 <= len(data) < LIMIT or data[:2] != b"MZ":
         raise ValueError("Invalid native stub")
+    for marker in ("SELF_TEST_PASS", "--self-test", "local POC", "Unicode URI must preserve UTF-16", "Example.Lib_2.0.0.0_x64__abc"):
+        if marker.encode("ascii") in data or marker.encode("utf-16le") in data:
+            raise ValueError("Diagnostic build cannot be embedded: " + arch)
     pe, = struct.unpack_from("<I", data, 60)
     if not 64 <= pe <= len(data) - 26 or data[pe:pe+4] != b"PE\0\0":
         raise ValueError("Invalid PE header")
