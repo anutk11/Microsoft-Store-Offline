@@ -371,3 +371,15 @@ test('range response after cancellation cannot become a committed chunk',async()
  opts.onload({status:206,response:new ArrayBuffer(3)});
  await assert.rejects(pending,/Download cancelled/);assert.equal(aborted,1);
 });
+
+test('observed CDN internal TLS alert permits only consent-gated original HTTP',async()=>{
+ const {item,row}=renewalFixture(),file={...item,httpUrl:row.httpUrl};
+ const error=Error('Range network error (https://tlu.dl.delivery.mp.microsoft.com; ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR)');
+ let calls=0;const fail=()=>({async read(){calls++;throw error;}});
+ assert.equal(await f.choosePayloadTransport(file,{},false,fail),false);assert.equal(calls,0);
+ assert.equal(await f.choosePayloadTransport(file,{},true,fail),true);assert.equal(calls,1);
+ assert.equal(f.transientRangeError(error),false);
+ const mixed=f.rangeNetworkDetail({message:'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR; permission denied'},file.url);
+ assert.match(mixed,/permission denied/);
+ assert.equal(f.eligibleHttpFallback(Error('Range network error ('+mixed+')')),false);
+});
