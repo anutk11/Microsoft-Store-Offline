@@ -952,6 +952,9 @@
   }
   async function choosePayloadTransport(file,budget,consent,makeSource=rangeSource,hostCache=new Map()) {
     if(!consent||!originalHttpCdn(file.httpUrl)||!safeCdn(file.url)||!/^[a-f0-9]{64}$/.test(file.sha256||''))return false;
+    // Extension fetch cannot reliably expose certificate/permission error codes.
+    // An explicit original-HTTP mode is not an automatic downgrade.
+    if(typeof globalThis.StorePackOriginalHttpMode==='function'&&globalThis.StorePackOriginalHttpMode())return true;
     const host=new URL(file.url).hostname,originalHost=new URL(file.httpUrl).hostname;
     // Cache only refused TCP or timeout during this plan; never cache TLS, policy or HTTP validation errors.
     if(host===originalHost&&(hostCache.get(host)||0)>Date.now())return true;
@@ -1429,11 +1432,19 @@
     const [machine,magic]=stubMachines[arch];
     need(d.getUint16(p+4,true)===machine&&d.getUint16(p+24,true)===magic,'Native stub architecture mismatch');
   }
-  async function nativeStub(arch='x64',entries=EMBEDDED_STUB){
+  async function nativeStub(arch='x64',entries=EMBEDDED_STUB,load=globalThis.StorePackLoadStub){
     need(stubAvailable(arch,entries),'Install a CI-built userscript containing the '+arch+' native stub');
     const e=entries[arch];
-    need(Number.isInteger(e.size)&&e.size>=64&&e.size<8*1024*1024&&/^[a-f0-9]{64}$/.test(e.sha256||'')&&typeof e.base64==='string'&&e.base64.length<=12*1024*1024,'Invalid native stub metadata');
-    const packed=Uint8Array.from(atob(e.base64),c=>c.charCodeAt(0));
+    need(Number.isInteger(e.size)&&e.size>=64&&e.size<8*1024*1024&&/^[a-f0-9]{64}$/.test(e.sha256||'') ,'Invalid native stub metadata');
+    let packed;
+    if(typeof e.base64==='string'){
+      need(e.base64.length<=12*1024*1024,'Invalid native stub metadata');
+      packed=Uint8Array.from(atob(e.base64),c=>c.charCodeAt(0));
+    }else{
+      need(typeof load==='function'&&e.resource==='engines/'+arch+'.deflate'&&Number.isInteger(e.packedSize)&&e.packedSize>0&&e.packedSize<=8*1024*1024,'Invalid native stub resource');
+      packed=await load(e.resource,e.packedSize);
+      need(packed instanceof Uint8Array&&packed.length===e.packedSize,'Invalid native stub resource length');
+    }
     const reader=new Blob([packed]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
     const b=new Uint8Array(e.size);let p=0,done=false;
     try{
@@ -1452,6 +1463,7 @@
     const normalized=({amd64:'x64',x64:'x64',x86:'x86',arm64:'arm64',aarch64:'arm64',neutral:'neutral'})[a];
     return !normalized?'unknown':normalized===arch||normalized==='neutral'?'match':'different';
   }
+  function encryptedVisibility(offers){return {warning:!!offers.encryptedOnly,details:!!offers.encrypted&&!offers.encryptedOnly};}
   function classifyOffers(installers,files,family,arch){
     const official=installers.filter(x=>x.kind==='win32'&&safeHttps(x.url)).map(x=>({...x,compatibility:officialCompatibility(x,arch)})).sort((a,b)=>({match:0,unknown:1,different:2})[a.compatibility]-({match:0,unknown:1,different:2})[b.compatibility]);
     const main=files.filter(x=>x.kind==='msix'&&x.url);
@@ -1463,7 +1475,7 @@
   }
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,fe3Date,safeInspectReason,officialCompatibility,marketLanguages,safeDisplayName,catalogTitle,namedPlan,installerFileName,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,fe3Date,safeInspectReason,encryptedVisibility,officialCompatibility,marketLanguages,safeDisplayName,catalogTitle,namedPlan,installerFileName,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     let host=document.getElementById(ID);
@@ -1715,9 +1727,10 @@
           }else{const hash=document.createElement('small');hash.textContent=' · אין SHA-256 בקטלוג';row.append(hash);}
           officialLinks.append(row);
         }
-        if(offers.encryptedOnly){
+        const encryption=encryptedVisibility(offers);
+        if(encryption.warning){
           encryptedNotice.hidden=false;encryptedNotice.textContent='נמצאו חבילות מוצפנות של האפליקציה, ללא חבילה גלויה מתאימה ליעד. אין יצירת EXE עבורן. ייתכן שנדרש רישיון או התקנה דרך החנות.';
-        }else if(offers.encrypted){encryptedDetails.hidden=false;encryptedDetails.textContent='נמצאו גם חבילות מוצפנות שאינן כלולות במתקין.';}
+        }else if(encryption.details){encryptedDetails.hidden=false;encryptedDetails.textContent='נמצאו גם חבילות מוצפנות שאינן כלולות במתקין.';}
         candidates=offers.main;
         refreshChoices();
         if(offers.encryptedOnly)planPanel.hidden=true;
