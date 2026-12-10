@@ -1,14 +1,14 @@
 # Microsoft Store Offline
 
-**0.5.40 RC1 — release candidate, not a stable release.**
+**0.5.41 RC1 — release candidate, not a stable release.**
 
 A single Tampermonkey userscript creates a standalone offline EXE for compatible Microsoft Store packages. It does not need a private server or a separately installed helper. Windows still enforces package trust, licensing and deployment policy.
 
 ## Download and use
 
-Open the [Native installer workflow](https://github.com/anutk11/Microsoft-Store-Offline/actions/workflows/installer.yml), choose a successful run, and download the `release-candidate-bundles` artifact. Use the x64-only ZIP or the multiarch ZIP (x64, x86 and ARM64). Verify SHA-256 against the accompanying checksums, extract and import the included userscript into Tampermonkey on Chrome or Edge. The raw source userscript does not include native engines. See [START-HERE](docs/START-HERE.md) for instructions in English and Hebrew.
+Open the [Native installer workflow](https://github.com/anutk11/Microsoft-Store-Offline/actions/workflows/installer.yml), choose a successful run, and download the `release-candidate` artifact. It contains one universal ZIP supporting x64, x86 and ARM64. The browser estimates the current Windows architecture locally, shows the selected target, and permits manual override for another computer. Verify SHA-256 against the accompanying checksums, extract and import the included userscript into Tampermonkey on Chrome or Edge. The raw source userscript does not include native engines. See [START-HERE](docs/START-HERE.md) for instructions in English and Hebrew.
 
-Each candidate ZIP contains the standalone script, quickstart, build-info.json and SHA256SUMS.txt. The external checksums cover both ZIPs. Build metadata identifies the exact source commit, run and native engine hashes. These are CI artifacts, not signed releases or independent publisher authentication.
+The candidate ZIP contains the standalone script, quickstart, build-info.json and SHA256SUMS.txt. The external checksum covers the universal ZIP. Internal x64 artifacts remain for CI, not end-user distribution. Build metadata identifies the exact source commit, run and native engine hashes. These are CI artifacts, not signed releases or independent publisher authentication.
 
 ## Supported behavior
 
