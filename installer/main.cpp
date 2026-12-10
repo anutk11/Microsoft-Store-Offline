@@ -132,11 +132,12 @@ static std::wstring takeString(LPWSTR p){
     require(p!=nullptr,"Missing manifest string");
     return p;
 }
-struct Identity {std::wstring full,publisher;};
+struct Identity {std::wstring full,publisher;bool framework=false;bool resource=false;};
 static Identity identity(const LocalFile& file){
     com_ptr<IStream> stream;
     check_hresult(SHCreateStreamOnFileEx(file.path.c_str(),STGM_READ|STGM_SHARE_DENY_WRITE,0,FALSE,nullptr,stream.put()));
     com_ptr<IAppxManifestPackageId> id;
+    BOOL framework=FALSE,resource=FALSE;
     if(isBundle(file.path)){
         auto factory=create_instance<IAppxBundleFactory>(__uuidof(AppxBundleFactory));
         com_ptr<IAppxBundleReader> reader;
@@ -151,12 +152,16 @@ static Identity identity(const LocalFile& file){
         com_ptr<IAppxManifestReader> manifest;
         check_hresult(reader->GetManifest(manifest.put()));
         check_hresult(manifest->GetPackageId(id.put()));
+        com_ptr<IAppxManifestProperties> properties;
+        check_hresult(manifest->GetProperties(properties.put()));
+        check_hresult(properties->GetBoolValue(L"Framework",&framework));
+        check_hresult(properties->GetBoolValue(L"ResourcePackage",&resource));
     }
     LPWSTR full=nullptr,publisher=nullptr;
     check_hresult(id->GetPackageFullName(&full));
     auto name=takeString(full);
     check_hresult(id->GetPublisher(&publisher));
-    return {name,takeString(publisher)};
+    return {name,takeString(publisher),framework!=FALSE,resource!=FALSE};
 }
 static bool uriMatchesPath(const Uri& uri,const std::wstring& path){
     if(uri.SchemeName()!=L"file"||!uri.Host().empty()||!uri.Query().empty()||!uri.Fragment().empty())return false;
@@ -213,7 +218,7 @@ static bool frameworkCovers(const FrameworkKey& wanted,const FrameworkKey& insta
 }
 static bool existingFramework(const PackageManager& manager,const Identity& identity){
     FrameworkKey wanted;
-    if(!frameworkKey(identity.full,wanted))return false;
+    if(!identity.framework||identity.resource||!frameworkKey(identity.full,wanted))return false;
     try{
         for(const auto& package:manager.FindPackagesForUser(L"",wanted.family)){
             if(!package.IsFramework()||package.IsResourcePackage()||!package.Status().VerifyIsOK())continue;
@@ -287,9 +292,11 @@ public:
 };
 static int deploy(const std::vector<Uri>& uris,const std::vector<Identity>& identities){
     require(!uris.empty()&&uris.size()==identities.size(),"Deployment identity count mismatch");
+    require(!identities.front().framework&&!identities.front().resource,"Main package must be an application, not a framework or resource package");
     PackageManager manager;
     std::vector<Uri> deps;
     for(size_t i=1;i<uris.size();++i){
+        require(identities[i].framework&&!identities[i].resource,"Dependency is not a standalone framework package");
         if(!existingFramework(manager,identities[i]))deps.push_back(uris[i]);
     }
     const size_t submitCount=deps.size()+1;
