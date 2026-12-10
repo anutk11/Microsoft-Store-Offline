@@ -8,6 +8,7 @@ $version=[System.Diagnostics.FileVersionInfo]::GetVersionInfo($path)
 if ($version.ProductVersion -ne $expected -or $version.FileVersion -ne $expected -or $version.ProductName -ne 'Microsoft Store Offline') {
     throw "Version resource mismatch: $($version.ProductVersion) / $($version.FileVersion), expected $expected"
 }
+if (-not ('MsoResources' -as [type])) {
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -26,6 +27,7 @@ public static class MsoResources {
   public static extern bool FreeLibrary(IntPtr module);
 }
 '@
+}
 $module=[MsoResources]::LoadLibraryEx($path,[IntPtr]::Zero,2)
 if ($module -eq [IntPtr]::Zero) { throw 'Cannot open PE resources as data' }
 try {
