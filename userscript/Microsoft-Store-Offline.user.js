@@ -943,6 +943,7 @@
   }
   function packagePlan(plan){
     need(plan?.status==='manifest-plan-unverified','Missing dependency plan');
+    need(!plan.warnings?.length,'Uninspected candidates; review before packaging');
     const chosen=[plan.main,...plan.dependencies],identities=new Set();
     need(chosen.length<=128,'Too many packages');
     return chosen.map(({file,manifest,ranges=[],allowHttp=false},i)=>{
