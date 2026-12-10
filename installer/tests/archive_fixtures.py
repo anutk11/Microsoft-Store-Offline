@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory() as tmp:
     path = pathlib.Path(tmp)/'fixture.exe'
     def check(label, data, accept):
         path.write_bytes(data)
-        p = subprocess.run([str(exe),'--archive-check',str(path)],capture_output=True, text=True, errors='replace')
+        p = subprocess.run([str(exe),'--archive-check',str(path)],capture_output=True, text=True, errors='replace', timeout=30)
         if (p.returncode == 0) != accept or (accept and 'ARCHIVE_CHECK_PASS' not in p.stdout):
             raise AssertionError((label,p.returncode,p.stdout,p.stderr))
         print('PASS', label)
@@ -59,6 +59,14 @@ with tempfile.TemporaryDirectory() as tmp:
     b=bytearray(archive());p=b.index(b'PK\x01\x02');struct.pack_into('<I',b,p+42,0xfffffffe);check('bad local offset',b,False)
     b=bytearray(archive(descriptor=True));p=b.index(b'PK\x07\x08');b[p+4]^=1;check('descriptor CRC',b,False)
     b=bytearray(archive(zip64=True));p=b.index(b'PK\x06\x07');struct.pack_into('<Q',b,p+8,0xffffffffffffffff);check('bad ZIP64 locator',b,False)
+    check('manifest above one MiB',archive([('manifest.json',b'x'*(1024*1024+1)),items[1]]),False)
+    check('manifest at exact one MiB',archive([('manifest.json',b'x'*(1024*1024)),items[1]]),True)
+    check('entry count above maximum',archive(items[:2]+[(f'dep-{i:03}.msix',b'x') for i in range(1,129)]),False)
+    check('entry count at maximum',archive(items[:2]+[(f'dep-{i:03}.msix',b'x') for i in range(1,128)]),True)
+    b=bytearray(archive());p=b.index(b'PK\x01\x02');struct.pack_into('<I',b,p+38,0xA0000000);check('Unix symlink entry',b,False)
+    b=bytearray(archive());p=b.index(b'PK\x01\x02');struct.pack_into('<I',b,p+38,0x400);check('DOS reparse attribute',b,False)
+    b=bytearray(archive());p=b.index(b'PK\x01\x02');q=b.index(b'PK\x01\x02',p+46);struct.pack_into('<I',b,q+42,0);check('aliased local entry',b,False)
+    b=bytearray(archive(zip64=True));p=b.index(b'PK\x06\x06');struct.pack_into('<Q',b,p+40,0xffffffffffffffff);check('ZIP64 central size overflow',b,False)
     # Exercise CRC across native one-MiB read boundaries using independent
     # Python zipfile CRCs. The data is deterministic, not compressed.
     rng = random.Random(20261210)
