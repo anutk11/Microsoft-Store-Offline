@@ -53,6 +53,6 @@ try {
     $bytes=[byte[]]::new($length)
     [Runtime.InteropServices.Marshal]::Copy($pointer,$bytes,0,$length)
     $manifest=[Text.Encoding]::UTF8.GetString($bytes)
-    if ($manifest -notmatch 'dpiAwareness' -or $manifest -notmatch 'system' -or $manifest -notmatch 'asInvoker') { throw 'DPI or UAC manifest missing' }
+    if ($manifest -notmatch 'dpiAwareness' -or $manifest -notmatch 'system' -or $manifest -notmatch 'asInvoker' -or $manifest -notmatch 'Microsoft.Windows.Common-Controls') { throw 'DPI or UAC manifest missing' }
 } finally { [void][MsoResources]::FreeLibrary($module) }
 Write-Output "RESOURCE_TEST_PASS $expected"
