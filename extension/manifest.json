@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "StorePack Offline",
+  "description": "Create offline installers for compatible Microsoft Store apps. Independent project.",
+  "version": "0.5.45",
+  "minimum_chrome_version": "120",
+  "permissions": [
+    "activeTab"
+  ],
+  "host_permissions": [
+    "https://displaycatalog.mp.microsoft.com/*",
+    "https://storeedgefd.dsx.mp.microsoft.com/*",
+    "https://fe3.delivery.mp.microsoft.com/*",
+    "https://fe3cr.delivery.mp.microsoft.com/*",
+    "https://*.delivery.mp.microsoft.com/*",
+    "https://*.download.windowsupdate.com/*"
+  ],
+  "optional_host_permissions": [
+    "http://*.dl.delivery.mp.microsoft.com/*"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "action": {
+    "default_title": "StorePack Offline — יצירת מתקין",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png",
+      "48": "icons/48.png",
+      "128": "icons/128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; connect-src https://displaycatalog.mp.microsoft.com https://storeedgefd.dsx.mp.microsoft.com https://*.delivery.mp.microsoft.com https://*.download.windowsupdate.com http://*.dl.delivery.mp.microsoft.com;"
+  }
+}
