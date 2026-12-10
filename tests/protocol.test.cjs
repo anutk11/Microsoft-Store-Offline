@@ -403,3 +403,33 @@ test('failed metadata in an abandoned newer transitive branch remains blocking',
 test('package plan refuses unresolved warnings independently of UI',()=>{
  assert.throws(()=>f.packagePlan({status:'manifest-plan-unverified',warnings:[{error:'Unresolved alternate dependency branch'}]}),/Uninspected candidates/);
 });
+
+test('stream request has no fixed total timeout and ignores empty chunks',async()=>{
+ const {item}=renewalFixture();let options,reads=0,closed=0;
+ const session=await f.openRangeStream({...item,size:3},0,()=>false,o=>{
+   options=o;o.onloadstart({status:206,finalUrl:item.url,responseHeaders:'Content-Range: bytes 0-2/3',response:{getReader:()=>({read:async()=>++reads===1?{done:false,value:new Uint8Array(0)}:reads===2?{done:false,value:new Uint8Array([1,2,3])}:{done:true},cancel:async()=>{closed++;}})}});return {abort(){}};
+ });
+ assert.equal(options.timeout,0);
+ const chunks=[];for await(const b of f.coalescedStream(session,3,()=>false,3))chunks.push(...b);
+ assert.deepEqual(chunks,[1,2,3]);assert.equal(closed,0);
+});
+test('only connection refusal cached per host, bounded and consent gated',async()=>{
+ const {item,row}=renewalFixture(),file={...item,httpUrl:row.httpUrl},host=new URL(file.url).hostname,cache=new Map();let calls=0;
+ const refuse=()=>({async read(){calls++;throw Error('Range network error (https://'+host+'; ERR_CONNECTION_REFUSED)');}});
+ assert.equal(await f.choosePayloadTransport(file,{},true,refuse,cache),true);
+ assert.equal(await f.choosePayloadTransport(file,{},true,refuse,cache),true);assert.equal(calls,1);
+ assert.equal(await f.choosePayloadTransport(file,{},false,refuse,cache),false);
+ cache.set(host,Date.now()-1);assert.equal(await f.choosePayloadTransport(file,{},true,refuse,cache),true);assert.equal(calls,2);
+ for(const code of ['ERR_SSL_PROTOCOL_ERROR','ERR_SSL_VERSION_OR_CIPHER_MISMATCH'])assert(f.eligibleHttpFallback(Error('Range network error (https://'+host+'; '+code+')')));
+ for(const code of ['ERR_CERT_AUTHORITY_INVALID','ERR_CERT_REVOKED','ERR_BLOCKED_BY_CLIENT','permission denied','redirect'])assert(!f.eligibleHttpFallback(Error('Range network error (https://'+host+'; '+code+')')));
+});
+test('catalog title is sanitized and bound to main family; filename cannot contain paths',()=>{
+ assert.equal(f.catalogTitle({Product:{LocalizedProperties:[{ProductTitle:'Media Player'}]}},'DisplayCatalog'),'Media Player');
+ assert.equal(f.catalogTitle({Payload:{Title:'Paint'}},'StoreEdge'),'Paint');
+ assert.equal(f.safeDisplayName('ms-resource:AppName'),'');
+ assert.equal(f.safeDisplayName('Fake\u202e.exe'),'');
+ const {entry}=lazyFixture(),main=entry('Example.App','1.0.0.0',[],false),plan={main};
+ assert.equal(f.namedPlan(plan,'Real title','Other.App').displayName,undefined);
+ assert.equal(f.namedPlan(plan,'Real title','Example.App').displayName,'Real title');
+ assert.equal(f.installerFileName({identity:main.file.identifier,displayName:'../Test: App'},'x64'),'-Test- App-1.0.0.0-x64.exe');
+});
