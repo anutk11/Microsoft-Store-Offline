@@ -9,7 +9,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Configure and build x64
         run: |
-          cmake -S installer -B build -A x64
+          cmake -S installer -B build -A x64 -DMSO_BUILD_DIAGNOSTICS=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build --config Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -18,7 +18,11 @@ jobs:
         run: ./installer/tests/resources.ps1 -Exe ./build/Release/StoreOfflineInstaller.exe
       - name: GUI subsystem CLI redirection tests
         shell: pwsh
-        run: python installer/tests/cli_stdio.py ./build/Release/StoreOfflineInstaller.exe
+        run: |
+          python installer/tests/cli_stdio.py ./build/Release/StoreOfflineInstallerDiagnostics.exe --diagnostics
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python installer/tests/cli_stdio.py ./build/Release/StoreOfflineInstaller.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: ZIP and ZIP64 archive fixtures (no deployment)
         shell: pwsh
         run: python installer/tests/archive_fixtures.py ./build/Release/StoreOfflineInstaller.exe
@@ -82,13 +86,15 @@ jobs:
       - name: Build x86 and ARM64 native engines
         shell: pwsh
         run: |
-          cmake -S installer -B build-x86 -A Win32
+          cmake -S installer -B build-x86 -A Win32 -DMSO_BUILD_DIAGNOSTICS=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build-x86 --config Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake -S installer -B build-arm64 -A ARM64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build-arm64 --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python installer/tests/cli_stdio.py build-x86/Release/StoreOfflineInstallerDiagnostics.exe --diagnostics
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python installer/tests/cli_stdio.py build-x86/Release/StoreOfflineInstaller.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
