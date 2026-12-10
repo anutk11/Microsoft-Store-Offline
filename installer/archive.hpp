@@ -2,6 +2,7 @@
 // Strict Store-only ZIP/ZIP64 reader for our own archive format.
 // Bounded reads and callback-based copying. All offsets are relative to the declared ZIP span.
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -62,7 +63,18 @@ class Reader {
     }
     B z(U p,size_t n){ok(p<=length&&n<=length-p,"ZIP read outside archive");return read(add(base,p),n);}
     static U crcUpdate(U crc,const B& b){
-        for(unsigned char c:b){crc^=c;for(int i=0;i<8;++i)crc=(crc>>1)^((crc&1)?0xedb88320U:0U);}
+        // Standard CRC-32/ISO-HDLC; precompute the eight polynomial steps
+        // for each byte. Keep identical archive validation at large sizes.
+        static constexpr auto table=[](){
+            std::array<std::uint32_t,256> t{};
+            for(std::uint32_t i=0;i<256;++i){
+                auto v=i;
+                for(unsigned j=0;j<8;++j)v=(v>>1)^((v&1)?0xedb88320U:0U);
+                t[i]=v;
+            }
+            return t;
+        }();
+        for(unsigned char c:b)crc=(crc>>8)^table[(crc^c)&255];
         return crc;
     }
 public:
