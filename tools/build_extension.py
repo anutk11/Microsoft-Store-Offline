@@ -1,5 +1,8 @@
 """Build a standalone MV3 extension from the verified universal userscript."""
 import argparse
+import base64
+import struct
+import zlib
 import hashlib
 import importlib.util
 import json
@@ -44,15 +47,6 @@ def transform(source):
     replace("  setInterval(refresh,700);refresh();","  refresh();")
     replace("אפשר מעבר ל-HTTP מקורי ממיקרוסופט אם HTTPS נכשל בתעבורה. HTTP אינו מוצפן; אימות SHA-256 חובה.",
             "השתמש בקישורי HTTP מקוריים שפורסמו על ידי Microsoft, כאשר קיימים. HTTP אינו מוצפן; אימות SHA-256 חובה. נדרשת הרשאת דפדפן נפרדת.")
-    # Fetch hides precise TLS/permission failure reasons. Use an explicitly
-    # selected original transport, never downgrade on an ambiguous fetch error.
-    a=source.index("  async function choosePayloadTransport(")
-    b=source.index("  async function planCandidates(",a)
-    source=source[:a]+"""  async function choosePayloadTransport(file,budget,consent){
-    // Explicit original HTTP mode, never automatic downgrade of an ambiguous fetch failure.
-    return !!(consent&&originalHttpCdn(file.httpUrl)&&safeCdn(file.url)&&/^[a-f0-9]{64}$/.test(file.sha256||''));
-  }
-"""+source[b:]
     # The original planner is otherwise unchanged. Keep the existing hash,
     # range replay, archive and native-engine validations in both builds.
     return source
@@ -82,6 +76,27 @@ def main():
     manifest=json.loads((ROOT/"extension/manifest.json").read_text(encoding="utf-8"))
     manifest["version"]=version[0]
     (dest/"manifest.json").write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
+    # Reuse exactly the same verified compressed native bytes, but store them
+    # as private extension resources instead of embedding base64 in JavaScript.
+    if not a.fixture:
+        (dest/"engines").mkdir()
+        resources={}
+        machines={"x64":(0x8664,0x20b),"x86":(0x14c,0x10b),"arm64":(0xaa64,0x20b)}
+        for arch,e in sorted(engines.items()):
+            packed=base64.b64decode(e["base64"],validate=True)
+            if e["encoding"]!="deflate-raw" or not 64<=e["size"]<8*1024*1024 or not 0<len(packed)<=8*1024*1024:
+                raise ValueError("Invalid engine metadata")
+            dec=zlib.decompressobj(-15)
+            binary=dec.decompress(packed,e["size"]+1)
+            if not dec.eof or dec.unused_data or dec.unconsumed_tail or len(binary)!=e["size"] or hashlib.sha256(binary).hexdigest()!=e["sha256"]:
+                raise ValueError("Engine digest/size mismatch")
+            pe=struct.unpack_from("<I",binary,60)[0]
+            if binary[:2]!=b"MZ" or not 64<=pe<=len(binary)-26 or binary[pe:pe+4]!=b"PE\\0\\0" or (struct.unpack_from("<H",binary,pe+4)[0],struct.unpack_from("<H",binary,pe+24)[0])!=machines[arch]:
+                raise ValueError("Engine architecture mismatch")
+            resource=f"engines/{arch}.deflate"
+            (dest/resource).write_bytes(packed)
+            resources[arch]={"encoding":"deflate-raw","resource":resource,"packedSize":len(packed),"size":e["size"],"sha256":e["sha256"]}
+        raw=raw[:match.start(1)]+json.dumps(resources,separators=(",",":"))+raw[match.end(1):]
     (dest/"engine.js").write_text(transform(raw),encoding="utf-8",newline="\n")
     spec=importlib.util.spec_from_file_location("icon",ROOT/"installer/make_icon.py")
     icon=importlib.util.module_from_spec(spec)
@@ -98,6 +113,8 @@ def main():
                 z.writestr(info,file.read_bytes(),compress_type=zipfile.ZIP_DEFLATED,compresslevel=9)
     with zipfile.ZipFile(target) as z:
         if z.testzip() is not None:raise ValueError("Extension ZIP integrity failure")
+        for file in dest.rglob("*"):
+            if file.is_file() and hashlib.sha256(z.read(file.relative_to(a.out).as_posix())).digest()!=hashlib.sha256(file.read_bytes()).digest():raise ValueError("Extension ZIP content mismatch")
     (a.out/"SHA256SUMS.txt").write_text(hashlib.sha256(target.read_bytes()).hexdigest()+"  "+target.name+"\n",encoding="ascii")
     print("EXTENSION_BUILD_PASS",target.name)
 
