@@ -27,7 +27,7 @@ References:
 ## GUI-subsystem CLI examples (0.5.34)
 
 ```powershell
-$p = Start-Process -FilePath .\StoreOfflineInstaller.exe -ArgumentList '--self-test' -NoNewWindow -Wait -PassThru
+$p = Start-Process -FilePath .\StoreOfflineInstaller.exe -ArgumentList '--help' -NoNewWindow -Wait -PassThru
 $p.ExitCode
 # Explicit terminal consent for an embedded installer; use an interactive terminal.
 Start-Process -FilePath .\GeneratedInstaller.exe -ArgumentList '--cli' -NoNewWindow -Wait -PassThru
@@ -40,3 +40,7 @@ CLI mode never displays modal dialogs. Graphical mode still requires explicit co
 Explorer launch and `--gui` choose Hebrew or English according to the Windows user UI language. `--gui-he` and `--gui-en` explicitly select the display language. Native TaskDialog uses Common Controls v6, RTL in Hebrew, Cancel as the default consent button, and expandable technical details. If TaskDialog fails, MessageBox fallback still requires explicit consent; CLI never opens these dialogs. The displayed name is untrusted metadata; actual package full identity and manifest publisher remain visible. The result dialog includes localized guidance for packages-in-use, dependency/conflict errors, insufficient disk space and access denied, with original Windows diagnostics in the details area. No changes to signature checks, licensing or deployment policy.
 
 Manual acceptance still required: both languages, 100/150/200% system DPI, long identities, cancel/Escape/close from consent, correct default button, progress responsiveness on large packages, error details and actual Explorer launch. Test with a disposable VM and retain Windows security controls. CI covers builds, resources, CLI and non-interactive translation assertions, not visual layout.
+
+## Production and diagnostic targets (0.5.36)
+
+The default build produces StoreOfflineInstaller.exe without the self-test entrypoint or fixture strings. Configure with `-DMSO_BUILD_DIAGNOSTICS=ON` to additionally build StoreOfflineInstallerDiagnostics.exe; only that executable supports `--self-test`. The production executable retains `--help`, `--inspect`, `--check`, `--archive-check`, `--embedded-check`, and explicit consent for GUI/embedded CLI. CI tests the diagnostic binary separately and runs non-deploying archive, preflight and CLI integration tests on the actual production binary. The embedding tool rejects diagnostic fixture markers in ASCII and UTF-16LE. No trust checks or validation code are removed. Only production binaries are embedded or distributed. Release candidate status is conditional on CI and the remaining real-browser and clean-VM acceptance tests.
