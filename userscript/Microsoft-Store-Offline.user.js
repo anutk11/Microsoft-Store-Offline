@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         StorePack Offline
 // @namespace    ms-store-offline
-// @version      0.5.45
+// @version      0.5.46
 // @description  Independent installer builder for compatible Microsoft Store packages. Windows enforces trust and licensing.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -216,14 +216,14 @@
     return architectureHint(platform,{},ua);
   }
   let manualTargetArch=null;
-  function targetProfile(market,arch='x64',os='10.0.22621.1'){
+  function targetProfile(market,arch='x64',os='10.0.26100.0'){
     need(Object.hasOwn(marketLocales,market),'Unsupported market');
     need(['x64','x86','arm64'].includes(arch),'Invalid target architecture');
     version(os);
     const language=marketLocales[market];
     return {market,arch,os,language,languages:marketLanguages(market)};
   }
-  function deviceAttributes(market,arch='x64',os='10.0.22621.1'){
+  function deviceAttributes(market,arch='x64',os='10.0.26100.0'){
     const profile=targetProfile(market,arch,os);
     const architecture={x64:'AMD64',x86:'x86',arm64:'ARM64'}[profile.arch];
     return ['App=WU_STORE','AppVer=0.0.0.0','DeviceFamily=Windows.Desktop','OSArchitecture='+architecture,'OSVersion='+profile.os,'InstallationType=Client','FlightRing=Retail','IsFlightingEnabled=0','BranchReadinessLevel=CB','AttrDataVer=21','OSSkuId=48','InstallLanguage='+profile.language,'OSUILocale='+profile.language,'FlightContent=Mainline','UpdateManagementGroup=2'].join(';')+';';
@@ -239,13 +239,13 @@
     return '<cookie><Expiration>'+xmlEscape(cookie.expires)+'</Expiration><EncryptedData>'+xmlEscape(cookie.data)+'</EncryptedData></cookie>';
   }
   function tags(name,values,inner){return '<'+name+'>'+values.map(v=>'<'+inner+'>'+xmlEscape(v)+'</'+inner+'>').join('')+'</'+name+'>';}
-  function syncEnvelope(category,cookie,market,uuid,now,arch='x64',os='10.0.22621.1'){
+  function syncEnvelope(category,cookie,market,uuid,now,arch='x64',os='10.0.26100.0'){
     if(!guid(category))throw Error('Invalid category');
     const profile=targetProfile(market,arch,os),attrs=deviceAttributes(market,arch,os);
     const body=cookieXML(cookie)+'<parameters><ExpressQuery>false</ExpressQuery>'+tags('InstalledNonLeafUpdateIDs',BASELINE,'int')+'<OtherCachedUpdateIDs/><SkipSoftwareSync>false</SkipSoftwareSync><NeedTwoGroupOutOfScopeUpdates>true</NeedTwoGroupOutOfScopeUpdates><FilterAppCategoryIds><CategoryIdentifier><Id>'+category+'</Id></CategoryIdentifier></FilterAppCategoryIds><TreatAppCategoryIdsAsInstalled>true</TreatAppCategoryIdsAsInstalled><AlsoPerformRegularSync>false</AlsoPerformRegularSync><ComputerSpec/><ExtendedUpdateInfoParameters>'+tags('XmlUpdateFragmentTypes',['Core','Extended','Published'],'XmlUpdateFragmentType')+tags('Locales',profile.languages,'string')+'</ExtendedUpdateInfoParameters>'+tags('ClientPreferredLanguages',profile.languages,'string')+'<ProductsParameters><SyncCurrentVersionOnly>false</SyncCurrentVersionOnly><DeviceAttributes>'+xmlEscape(attrs)+'</DeviceAttributes><CallerAttributes>Interactive=1;IsSeeker=0;</CallerAttributes><Products/></ProductsParameters></parameters>';
     return soapEnvelope('SyncUpdates',body,uuid,now);
   }
-  function infoEnvelope(update,cookie,market,uuid,now,arch='x64',os='10.0.22621.1'){
+  function infoEnvelope(update,cookie,market,uuid,now,arch='x64',os='10.0.26100.0'){
     if(!guid(update.updateId)||!/^\d{1,10}$/.test(String(update.revision)))throw Error('Invalid revision');
     const body=cookieXML(cookie)+'<updateIDs><UpdateIdentity><UpdateID>'+update.updateId+'</UpdateID><RevisionNumber>'+update.revision+'</RevisionNumber></UpdateIdentity></updateIDs>'+tags('infoTypes',['FileUrl'],'XmlUpdateFragmentType')+'<deviceAttributes>'+xmlEscape(deviceAttributes(market,arch,os))+'</deviceAttributes>';
     return soapEnvelope('GetExtendedUpdateInfo2',body,uuid,now,true);
@@ -282,6 +282,18 @@
     }
     return new Set(values).size===1?values[0]:null;
   }
+  // Only FE3 XML timestamps; never infer recency from filenames or version.
+  function fe3Date(value){
+    if(typeof value!=='string')return null;
+    const m=value.match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,7})?(Z|[+-]\d{2}:\d{2})?)?$/);
+    if(!m)return null;
+    const [,y,mo,d,h='00',mi='00',sec='00']=m;
+    if(+y<1990||+y>2100||+mo<1||+mo>12||+d<1||+d>new Date(Date.UTC(+y,+mo,0)).getUTCDate()||+h>23||+mi>59||+sec>59)return null;
+    const normalized=value.length===10?value+'T00:00:00Z':m[7]?value:value+'Z';
+    const t=Date.parse(normalized);
+    if(!Number.isFinite(t)||t>Date.now()+86400000)return null;
+    return new Date(t).toISOString();
+  }
   function parseSync(raw){
     const d=parseXML(raw),result=first(d,'SyncUpdatesResult');
     if(!result)throw Error('Missing SyncUpdatesResult');
@@ -299,6 +311,7 @@
         const updateId=identity?.getAttribute('UpdateID'),revision=identity?.getAttribute('RevisionNumber');
         if(!guid(updateId)||!/^\d{1,10}$/.test(revision||''))continue;
         const packageIdentity=first(meta,'ExtendedProperties')?.getAttribute('PackageIdentityName')||'';
+        const creationDate=fe3Date(first(meta,'Properties')?.getAttribute('CreationDate'));
         for(const f of nodes(first(meta,'Files'),'File')){
           const name=f.getAttribute('FileName')||'',kind=packageType(name.split('.').pop()),digest=digestKey(f.getAttribute('Digest'));
           if(!['encrypted','msix'].includes(kind)||f.getAttribute('PatchingType')==='DynamicMetadata'||/^Abm_/i.test(name)||!digest)continue;
@@ -306,7 +319,7 @@
           const architecture=identifier.match(/_(x64|x86|arm64|arm|neutral)_/i)?.[1]?.toLowerCase()||'unknown';
           const bytes=Number(f.getAttribute('Size'));
           const sha256=fileSha256(f,digest);
-          files.push({updateId,revision,name,identifier,packageIdentity,architecture,kind,digest,sha256,size:Number.isSafeInteger(bytes)&&bytes>0?bytes:null});
+          files.push({updateId,revision,name,identifier,packageIdentity,architecture,kind,digest,sha256,creationDate,modifiedDate:fe3Date(f.getAttribute('Modified')),updateDate:creationDate||fe3Date(f.getAttribute('Modified')),size:Number.isSafeInteger(bytes)&&bytes>0?bytes:null});
         }
       }catch{warnings.push('Unparseable revision '+id);}
     }
@@ -365,7 +378,7 @@
     }
     return files.map(f=>({...f,url:f.kind==='msix'?byDigest.get(f.digest)||byDigest.get(f.sha256)||null:null,httpUrl:f.kind==='msix'&&/^[a-f0-9]{64}$/.test(f.sha256||'')?httpByDigest.get(f.digest)||httpByDigest.get(f.sha256)||null:null}));
   }
-  async function resolveFE3(categories,market,arch='x64',os='10.0.22621.1'){
+  async function resolveFE3(categories,market,arch='x64',os='10.0.26100.0'){
     targetProfile(market,arch,os);
     if(!categories.length)return {status:'no-category',files:[],warnings:[]};
     if(categories.length>4)throw Error('Too many categories; manual review required');
@@ -792,9 +805,12 @@
       const bundle=file.name.toLowerCase().endsWith('bundle');
       if(bundle?(a!=='neutral'||r!=='~'):(!!r||![arch,'neutral'].includes(a)))continue;
       try{version(v);}catch{continue;}
-      result.push({index,version:v,bundle,architecture:a});
+      result.push({index,version:v,bundle,architecture:a,updateDate:fe3Date(file.updateDate)});
     }
-    return result.sort((a,b)=>compareVersion(b.version,a.version)||Number(b.bundle)-Number(a.bundle)||Number(b.architecture===arch)-Number(a.architecture===arch)||a.index-b.index);
+    // Use one consistent ordering for the entire candidate set. Pairwise
+    // mixed date/version comparisons can create non-transitive cycles.
+    const dated=result.length>0&&result.every(x=>x.updateDate);
+    return result.sort((a,b)=>(dated?b.updateDate.slice(0,10).localeCompare(a.updateDate.slice(0,10)):0)||compareVersion(b.version,a.version)||Number(b.bundle)-Number(a.bundle)||Number(b.architecture===arch)-Number(a.architecture===arch)||a.index-b.index);
   }
   const testedProducts=Object.freeze({
     '9WZDNCRFJ3PT':'Microsoft.ZuneMusic',
@@ -810,7 +826,7 @@
     const ranked=rankMainCandidates(files,expected,arch),failures=[];
     need(ranked.length>0,'No compatible main package identified');
     for(const candidate of ranked.slice(0,5)){
-      notify('Checking version '+candidate.version+'…');
+      notify('Checking version '+candidate.version+(candidate.updateDate?' ('+candidate.updateDate.slice(0,7)+')':'')+'…');
       try{
         const plan=await planner(files,candidate.index,arch,os,notify,allowHttp);
         need(matchesFamily(plan.main.file.identifier,expected)&&plan.main.manifest.name.toLowerCase()===expected.split('_')[0].toLowerCase(),'Main package identity mismatch');
@@ -823,9 +839,17 @@
   }
   // Prefer newer exact-publisher standalone frameworks. Only inspect a
   // candidate when the dependency graph needs it; backtrack on conflicts.
+  function safeInspectReason(value){
+    const msg=String(value||'');
+    // Only known diagnostics, never raw request URLs, tokens or response bodies.
+    if(/^Range (?:timeout|aborted|network error|request failed)(?: \((?:https?:\/\/[a-z0-9.-]+)(?:; (?:status \d{1,3}|[A-Z0-9_]{1,64}|TLS error|permission denied|mixed content|redirect|network error|fetch failed))*\))?$/i.test(msg))return msg;
+    if(/^(?:HTTP \d{3}|Metadata budget exhausted|Invalid ZIP text encoding|Invalid or oversized XML|Server did not honor HTTP Range(?: \(status \d{3}\))?|Content-Range mismatch|Unsupported framework bundle candidate|Download cancelled)$/.test(msg))return msg;
+    return 'Manifest inspection or validation failed (details withheld)';
+  }
   async function lazyDependencyPlan(main,pool,arch,os,inspect){
     need(!main.manifest.framework&&targetCompatible(main.manifest,arch,os),unsupportedDependencyMessage(main.manifest)||'Main application not compatible with target');
-    const cache=new Map(),catalog=new Map(),failures=new Map();
+    const cache=new Map(),catalog=new Map(),failures=new Map(),rejections=new Set();
+    const explain=(dep,reason)=>{if(rejections.size<24)rejections.add(dep.name+' >= '+dep.min+': '+reason);};
     let steps=0;
     function options(dep){
       const key=familyKey(dep);
@@ -858,7 +882,7 @@
           if(e?.message==='Too many matching manifest candidates'||e?.message==='Metadata budget exhausted')throw e;
           cache.set(candidate.file,null);
           if(!failures.has(key))failures.set(key,[]);
-          failures.get(key).push({file:candidate.file.identifier,error:e.message,version:candidate.version});
+          failures.get(key).push({file:candidate.file.identifier,error:safeInspectReason(e.message),version:candidate.version});
         }
       }
       return cache.get(candidate.file);
@@ -868,14 +892,29 @@
       if(!pending.length)return chosen;
       const [{dep,ancestors},...rest]=pending,key=familyKey(dep);
       if(dep.optional)return search(rest,chosen);
-      if(ancestors.includes(key))return null;
+      if(ancestors.includes(key)){explain(dep,'Cyclic dependency');return null;}
       if(chosen.has(key)){
-        return compareVersion(chosen.get(key).manifest.version,dep.min)>=0?search(rest,chosen):null;
+        const current=chosen.get(key).manifest.version;
+        if(compareVersion(current,dep.min)<0){explain(dep,'Selected version '+current+' is below minimum');return null;}
+        return search(rest,chosen);
       }
-      for(const candidate of options(dep).out){
+      const opts=options(dep);
+      if(!opts.out.length){
+        if(opts.bad.length)for(const b of opts.bad.slice(0,4))explain(dep,b.error);
+        else explain(dep,'No matching standalone FE3 candidate for publisher and architecture '+arch);
+      }else if(compareVersion(opts.out[0].version,dep.min)<0)explain(dep,'Highest FE3 version '+opts.out[0].version+' is below minimum');
+      for(const candidate of opts.out){
         if(compareVersion(candidate.version,dep.min)<0)break;
         const entry=await get(candidate,key);
-        if(!entry||!entry.manifest.framework||familyKey(entry.manifest)!==key||!targetCompatible(entry.manifest,arch,os)||compareVersion(entry.manifest.version,dep.min)<0)continue;
+        if(!entry){explain(dep,'Inspect '+candidate.version+' failed: '+safeInspectReason(failures.get(key)?.find(x=>x.file===candidate.file.identifier)?.error));continue;}
+        const m=entry.manifest;
+        if(!m.framework||m.resource){explain(dep,'Candidate '+candidate.version+' is not a standalone framework');continue;}
+        if(familyKey(m)!==key){explain(dep,'Manifest publisher or family mismatch');continue;}
+        if(!targetCompatible(m,arch,os)){
+          const min=m.families.filter(f=>['Windows.Desktop','Windows.Universal'].includes(f.name)).map(f=>f.min).sort(compareVersion)[0];
+          explain(dep,min&&compareVersion(os,min)<0?'Windows MinVersion '+min+' exceeds target '+os:'Manifest incompatible with target '+arch+' / '+os);continue;
+        }
+        if(compareVersion(m.version,dep.min)<0){explain(dep,'Manifest version '+m.version+' below minimum');continue;}
         const next=new Map(chosen);next.set(key,entry);
         const more=entry.manifest.requirements.map(d=>({dep:d,ancestors:[...ancestors,key]}));
         const result=await search([...more,...rest],next);
@@ -884,7 +923,7 @@
       return null;
     }
     const chosen=await search(main.manifest.requirements.map(dep=>({dep,ancestors:[familyKey(main.manifest)]})),new Map());
-    need(chosen,'Missing, conflicting, or cyclic required framework dependencies');
+    need(chosen,'Missing, conflicting, or cyclic required framework dependencies'+(rejections.size?': '+[...rejections].join('; '):''));
     const warnings=[],diagnostics=[];
     for(const [key,entry] of chosen){
       warnings.push(...(catalog.get(key)?.bad||[]));
@@ -914,7 +953,7 @@
   async function choosePayloadTransport(file,budget,consent,makeSource=rangeSource,hostCache=new Map()) {
     if(!consent||!originalHttpCdn(file.httpUrl)||!safeCdn(file.url)||!/^[a-f0-9]{64}$/.test(file.sha256||''))return false;
     const host=new URL(file.url).hostname,originalHost=new URL(file.httpUrl).hostname;
-    // Cache only a refused TCP connection, not TLS, policy or per-URL failures.
+    // Cache only refused TCP or timeout during this plan; never cache TLS, policy or HTTP validation errors.
     if(host===originalHost&&(hostCache.get(host)||0)>Date.now())return true;
     try{
       const b=await makeSource(file,budget,false).read(0,4);
@@ -922,7 +961,7 @@
       return false;
     }catch(e){
       if(!eligibleHttpFallback(e))throw e;
-      if(host===originalHost&&/^Range network error \(https:\/\/[^;)]+(?:; status 0)?; ERR_CONNECTION_REFUSED\)$/.test(e.message))hostCache.set(host,Date.now()+15000);
+      if(host===originalHost&&(/^Range timeout(?:$| \(https:\/\/[a-z0-9.-]+\)$)/.test(e.message)||/^Range network error \(https:\/\/[^;)]+(?:; status 0)?; ERR_CONNECTION_REFUSED\)$/.test(e.message)))hostCache.set(host,Date.now()+30000);
       return true;
     }
   }
@@ -1424,7 +1463,7 @@
   }
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,officialCompatibility,marketLanguages,safeDisplayName,catalogTitle,namedPlan,installerFileName,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,fe3Date,safeInspectReason,officialCompatibility,marketLanguages,safeDisplayName,catalogTitle,namedPlan,installerFileName,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     let host=document.getElementById(ID);
@@ -1470,7 +1509,7 @@
     <button id="toggle">יצירת מתקין אופליין</button>
     <section hidden dir="rtl">
       <header><h2>מתקין אופליין</h2><button id="close" aria-label="סגור">×</button></header>
-      <small>StorePack Offline · 0.5.45 · Windows</small>
+      <small>StorePack Offline · 0.5.46 · Windows</small>
       <p>יצירת קובץ EXE אחד עם החבילות הנדרשות. התאימות והרישוי תלויים באפליקציה.</p>
       <div class="step"><div class="stepTitle"><span class="num">1</span> איתור האפליקציה</div>
         <p id="targetSummary" class="status" role="status">מזהה את סוג מחשב היעד…</p>
@@ -1482,8 +1521,8 @@
       <details><summary>הגדרות ופרטי איתור</summary>
         <label class="field">שוק <select id="market"><option value="US">ארצות הברית (US)</option><option value="IL">ישראל (IL)</option><option value="GB">בריטניה (GB)</option><option value="CA">קנדה (CA)</option><option value="AU">אוסטרליה (AU)</option><option value="DE">גרמניה (DE)</option><option value="FR">צרפת (FR)</option></select></label>
         <label class="field">ארכיטקטורת מחשב היעד (ניתן לשנות למחשב אחר) <select id="arch"><option>x64</option><option>x86</option><option>arm64</option></select></label>
-        <label class="field">גרסת Windows <input id="os" value="10.0.22621.0"></label>
-        <pre id="catalogRaw"></pre><div id="links"></div>
+        <label class="field">גרסת Windows <select id="osPreset"><option value="10.0.26100.0">Windows 11 24H2</option><option value="10.0.22631.0">Windows 11 23H2</option><option value="10.0.22621.0">Windows 11 22H2</option><option value="10.0.19045.0">Windows 10 22H2</option><option value="custom">גרסה מותאמת אישית</option></select><input id="os" value="10.0.26100.0" aria-label="מספר גרסת Windows"></label>
+        <p id="encryptedDetails" class="status" hidden></p><pre id="catalogRaw"></pre><div id="links"></div>
       </details>
       <div id="planPanel" hidden>
         <div class="step"><div class="stepTitle"><span class="num">2</span> בחירת גרסה ותלויות</div>
@@ -1510,7 +1549,8 @@
     shadow.querySelector('#toggle').onclick=()=>{section.hidden=!section.hidden;};
     shadow.querySelector('#close').onclick=()=>{section.hidden=true;};
     const officialPanel=shadow.querySelector('#officialPanel'),officialLinks=shadow.querySelector('#officialLinks'),encryptedNotice=shadow.querySelector('#encryptedNotice');
-    const clearOffers=()=>{officialPanel.hidden=true;officialLinks.replaceChildren();encryptedNotice.hidden=true;encryptedNotice.textContent='';};
+    const encryptedDetails=shadow.querySelector('#encryptedDetails');
+    const clearOffers=()=>{officialPanel.hidden=true;officialLinks.replaceChildren();encryptedNotice.hidden=true;encryptedNotice.textContent='';encryptedDetails.hidden=true;encryptedDetails.textContent='';};
     const catalogStatus=shadow.querySelector('#catalogStatus'),planSummary=shadow.querySelector('#planSummary'),advanced=shadow.querySelector('#advanced');
     const planPanel=shadow.querySelector('#planPanel'),planSelect=shadow.querySelector('#mainCandidate'),planButton=shadow.querySelector('#plan'),planResult=shadow.querySelector('#planResult');
     const save=shadow.querySelector('#save'),cancel=shadow.querySelector('#cancel'),downloadStatus=shadow.querySelector('#downloadStatus');
@@ -1534,7 +1574,7 @@
       planSelect.replaceChildren();
       for(const index of mainChoices(candidates,family,shadow.querySelector('#arch').value)){
         const f=candidates[index],option=document.createElement('option');
-        option.value=String(index);option.textContent=f.identifier||f.name;planSelect.append(option);
+        option.value=String(index);option.textContent=(f.identifier||f.name)+(fe3Date(f.updateDate)?' · '+fe3Date(f.updateDate).slice(0,7):'');planSelect.append(option);
       }
       planPanel.hidden=!candidates.length;
       planButton.disabled=busy||!planSelect.options.length;
@@ -1565,7 +1605,9 @@
       if(!selected){targetSummary.textContent='לא נמצא מנוע התקנה מתאים בבנייה זו.';return;}
       archSelect.value=selected;showTarget(selected,selected===result.arch?result.source:'default');check.disabled=false;
     };
-    shadow.querySelector('#os').addEventListener('change',resetTarget);
+    const osInput=shadow.querySelector('#os'),osPreset=shadow.querySelector('#osPreset');
+    osPreset.addEventListener('change',()=>{if(osPreset.value!=='custom'){osInput.value=osPreset.value;osInput.dispatchEvent(new Event('change'));}else osInput.focus();});
+    osInput.addEventListener('change',()=>{osPreset.value=[...osPreset.options].some(o=>o.value===osInput.value)?osInput.value:'custom';resetTarget();});
     const probeButton=shadow.querySelector('#probe'),probeResult=shadow.querySelector('#probeResult');
     probeButton.onclick=async()=>{
       if(busy||!planSelect.options.length)return;
@@ -1589,10 +1631,10 @@
       save.disabled=true;check.disabled=true;planButton.disabled=true;auto.disabled=true;cancel.disabled=false;cancelled=false;
       let sink;
       const leave=e=>{e.preventDefault();e.returnValue='';};
-      document.defaultView.addEventListener('beforeunload',leave);
+      const pageWindow=typeof unsafeWindow!=='undefined'?unsafeWindow:document.defaultView;
+      pageWindow.addEventListener('beforeunload',leave);
       const stopped=()=>cancelled||ready!==selected||!host.isConnected||productId(location.href)!==id;
       try{
-        const pageWindow=typeof unsafeWindow!=='undefined'?unsafeWindow:document.defaultView;
         const fileName=installerFileName(selected[0],targetArch);
         const handle=await savePicker(pageWindow,{suggestedName:fileName,types:[{description:'Windows installer',accept:{'application/octet-stream':['.exe']}}]});
         need(!stopped(),'Download cancelled');
@@ -1613,7 +1655,7 @@
         cancel.disabled=true;downloadStatus.textContent='מסיים שמירה…';
         await sink.close();sink=null;progressBar.value=100;downloadStatus.textContent='קובץ ההתקנה נשמר. Windows יבדוק את החתימות, הרישוי והתאימות.';
       }catch(e){if(sink)await sink.abort().catch(()=>{});downloadStatus.textContent=e.name==='AbortError'?'השמירה בוטלה. לא נשמר מתקין חדש.':'השמירה נכשלה: '+(e.name?e.name+': ':'')+e.message;}
-      finally{document.defaultView.removeEventListener('beforeunload',leave);controls.forEach((el,i)=>el.disabled=previous[i]);busy=false;cancel.disabled=true;check.disabled=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;save.disabled=ready!==selected;}
+      finally{pageWindow.removeEventListener('beforeunload',leave);controls.forEach((el,i)=>el.disabled=previous[i]);busy=false;cancel.disabled=true;check.disabled=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;save.disabled=ready!==selected;}
     };
     planButton.onclick=async()=>{
       if(busy)return;busy=true;auto.disabled=true;invalidate();const attempt=revision;planButton.disabled=true;check.disabled=true;planNotice('קורא את נתוני החבילות…');
@@ -1664,18 +1706,18 @@
           a.textContent='מתקין '+item.type+' · '+(item.architecture||'לא ידוע')+' · '+(item.version||'גרסה לא ידועה');
           const row=document.createElement('div');row.append(a);
           const status=document.createElement('small');status.textContent=' · '+({match:'תואם לארכיטקטורת היעד',unknown:'תאימות לא ידועה',different:'ארכיטקטורה אחרת'})[item.compatibility];row.append(status);
+          if(item.compatibility==='match'){row.style.borderInlineStart='3px solid #1463ad';row.style.paddingInlineStart='8px';status.style.fontWeight='600';}
           if(/^[a-f0-9]{64}$/.test(item.sha256||'')){
             const copy=document.createElement('button');copy.className='secondary';copy.textContent='העתק SHA-256';
-            const hash=document.createElement('small');hash.dir='ltr';hash.textContent=item.sha256;hash.hidden=true;
+            const hash=document.createElement('small');hash.dir='ltr';hash.textContent=item.sha256;hash.style.display='block';
             copy.onclick=async()=>{try{await document.defaultView.navigator.clipboard.writeText(item.sha256);copy.textContent='הועתק';}catch{hash.hidden=false;copy.textContent='SHA-256 (להעתקה ידנית)';}};
             row.append(document.createElement('br'),copy,hash);
           }else{const hash=document.createElement('small');hash.textContent=' · אין SHA-256 בקטלוג';row.append(hash);}
           officialLinks.append(row);
         }
-        if(offers.encrypted){
-          encryptedNotice.hidden=false;
-          encryptedNotice.textContent=offers.encryptedOnly?'נמצאו חבילות מוצפנות של האפליקציה, ללא חבילה גלויה מתאימה ליעד. אין יצירת EXE עבורן. ייתכן שנדרש רישיון או התקנה דרך החנות.':'נמצאו גם חבילות מוצפנות. הן אינן נכללות במתקין; הזכאות והרישוי תלויים בחנות.';
-        }
+        if(offers.encryptedOnly){
+          encryptedNotice.hidden=false;encryptedNotice.textContent='נמצאו חבילות מוצפנות של האפליקציה, ללא חבילה גלויה מתאימה ליעד. אין יצירת EXE עבורן. ייתכן שנדרש רישיון או התקנה דרך החנות.';
+        }else if(offers.encrypted){encryptedDetails.hidden=false;encryptedDetails.textContent='נמצאו גם חבילות מוצפנות שאינן כלולות במתקין.';}
         candidates=offers.main;
         refreshChoices();
         if(offers.encryptedOnly)planPanel.hidden=true;
