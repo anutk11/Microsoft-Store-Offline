@@ -511,7 +511,7 @@ static void selfTest(){
 #endif
 static void usage(){
     std::wcout<<L"StorePack Offline installer\n"
-       L"  --gui|--gui-he|--gui-en (embedded installer; graphical consent)\n  --cli (embedded installer; terminal consent)\n"
+       L"  --gui|--gui-he|--gui-en (embedded installer; graphical consent)\n  --cli (embedded installer; terminal consent)\n  --cli-all-resources (bundle only; terminal consent)\n"
 #ifdef MSO_ENABLE_SELF_TEST
        L"  --self-test\n"
 #endif
@@ -521,7 +521,7 @@ static void usage(){
        L"Installation is per current user; no policy or license changes. Windows enforces trust.\n";
 }
 static int run(int argc,wchar_t** argv){
-    if(argc==1||(argc==2&&(std::wstring(argv[1])==L"--gui"||std::wstring(argv[1])==L"--gui-he"||std::wstring(argv[1])==L"--gui-en"||std::wstring(argv[1])==L"--cli"))){const auto path=selfPath();if(hasOverlay(path))return embedded(path,true);if(graphical)MessageBoxW(nullptr,L"This is the installer engine without an embedded package.",installerTitle,MB_OK|MB_ICONINFORMATION);graphical=false;usage();return 0;}
+    if(argc==1||(argc==2&&(std::wstring(argv[1])==L"--gui"||std::wstring(argv[1])==L"--gui-he"||std::wstring(argv[1])==L"--gui-en"||std::wstring(argv[1])==L"--cli"||std::wstring(argv[1])==L"--cli-all-resources"))){const auto path=selfPath();if(hasOverlay(path))return embedded(path,true,argc==2&&std::wstring(argv[1])==L"--cli-all-resources");if(graphical)MessageBoxW(nullptr,L"This is the installer engine without an embedded package.",installerTitle,MB_OK|MB_ICONINFORMATION);graphical=false;usage();return 0;}
     if(argc==2&&std::wstring(argv[1])==L"--help"){usage();return 0;}
 #ifdef MSO_ENABLE_SELF_TEST
     if(argc==2&&std::wstring(argv[1])==L"--self-test"){selfTest();return 0;}
