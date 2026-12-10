@@ -160,7 +160,7 @@ static int embedded(const std::wstring& path,bool install){
         uris.push_back(deploymentUri(file->path));identities.push_back(id);files.push_back(std::move(file));
     }
     verification.update(100);verification.close();
-    if(!label.empty())std::wcout<<L"Display name (untrusted label): "<<label<<L"\nTarget: "<<std::wstring(display.target.begin(),display.target.end())<<L"\n";
+    if(display.version==2)std::wcout<<L"Manifest v2 target: "<<std::wstring(display.target.begin(),display.target.end())<<L"\n";
     if(!install){std::wcout<<L"EMBEDDED_PREFLIGHT_PASS (hash/identity only; not trust)\n";return 0;}
     if(graphical){
         if(!confirmGui(identities,label)){std::wcout<<L"Installation cancelled.\n";return 4;}
