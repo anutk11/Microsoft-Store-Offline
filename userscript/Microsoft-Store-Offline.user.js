@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Store Offline - FE3 POC
 // @namespace    ms-store-offline
-// @version      0.5.19
+// @version      0.5.20
 // @description  Experimental offline installer builder; offline compatibility not guaranteed.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -894,7 +894,7 @@
     <button id="toggle">יצירת מתקין אופליין</button>
     <section hidden dir="rtl">
       <header><h2>מתקין אופליין</h2><button id="close" aria-label="סגור">×</button></header>
-      <small>Microsoft Store Offline · 0.5.19 · Windows x64</small>
+      <small>Microsoft Store Offline · 0.5.20 · Windows x64</small>
       <p>יצירת קובץ EXE אחד עם החבילות הנדרשות. התאימות והרישוי תלויים באפליקציה.</p>
       <div class="step"><div class="stepTitle"><span class="num">1</span> איתור האפליקציה</div>
         <button id="check" class="wide">אתר חבילות בחנות</button>
