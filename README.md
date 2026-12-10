@@ -50,3 +50,7 @@ Branch CI also uploads an explicitly named `storepack-offline-mv3-preview` artif
 ## License
 
 StorePack Offline source code is licensed under the [MIT License](LICENSE). Third-party Store packages retain their own licenses; this license does not grant rights to those packages.
+
+## Version source
+
+`VERSION` is canonical. Run `python tools/sync_version.py` after changing it; CI rejects drift in the checked-in userscript header, panel, manifest and README. Native resources and distribution builders read or validate against VERSION.

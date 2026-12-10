@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import pathlib
+import re
 import struct
 import zlib
 
@@ -47,6 +48,9 @@ def main():
         if path is not None:
             entries[arch] = pack(arch, path)
     source = args.source.read_text(encoding="utf-8")
+    canonical = (pathlib.Path(__file__).resolve().parents[1] / "VERSION").read_text(encoding="ascii").strip()
+    if re.findall(r"^// @version\s+(\d+\.\d+\.\d+)\s*$", source, re.M) != [canonical]:
+        raise ValueError("Userscript version differs from VERSION")
     marker = "const EMBEDDED_STUB = null; // @build-stub"
     if source.count(marker) != 1:
         raise ValueError("Missing or duplicate build marker")

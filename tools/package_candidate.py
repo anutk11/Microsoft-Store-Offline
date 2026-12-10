@@ -62,7 +62,8 @@ def main():
     args=p.parse_args()
     source=args.source.read_text(encoding="utf-8")
     versions=re.findall(r"^// @version\s+(\d+\.\d+\.\d+)\s*$",source,re.M)
-    if len(versions)!=1 or not re.fullmatch(r"[0-9a-f]{40}",args.commit) or not args.run_id.isdecimal():
+    canonical=(pathlib.Path(__file__).resolve().parents[1]/"VERSION").read_text(encoding="ascii").strip()
+    if versions!=[canonical] or not re.fullmatch(r"[0-9a-f]{40}",args.commit) or not args.run_id.isdecimal():
         raise ValueError("Invalid build provenance")
     args.out.mkdir(parents=True,exist_ok=True)
     guide=args.guide.read_bytes()
