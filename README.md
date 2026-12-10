@@ -64,3 +64,13 @@ GitHub permissions declare only the Winget repository paths, and extension CSP a
 Offline refers to transferring and installing verified local packages and available dependencies, not a promise of offline activation. A Store-signed app may need a brief online entitlement check at first launch without a cached/OEM license. In a user-reported clean Windows Sandbox with networking disabled, Media Player (Microsoft.ZuneMusic 11.2610.5.0) and four dependencies registered successfully with Status Ok; first launch failed with PLM `0xD0000272`, then ReactiveLicensing `0x800704cf`. Record deployment PASS and launch FAIL separately. Never disable ClipSVC, LicenseManager, TLS or signing policy. See [offline acceptance](docs/OFFLINE_TEST.md).
 
 עברית: אופליין מתייחס להתקנת החבילות והתלויות המאומתות. הפעלה ראשונה של אפליקציה חתומת Store עשויה לדרוש אינטרנט לבדיקת רישיון. בדיקת Media Player ב-Sandbox מנותק הצליחה בהתקנה ונכשלה בהפעלה הראשונה.
+
+## Verify release provenance
+
+For tagged releases produced by the release workflow, verify the checksums, then use the GitHub CLI with network access:
+
+```powershell
+gh attestation verify .\Microsoft-Store-Offline-0.5.48-rc1.zip -R anutk11/Microsoft-Store-Offline --signer-workflow anutk11/Microsoft-Store-Offline/.github/workflows/release.yml
+```
+
+Repeat for the MV3 ZIP or raw userscript. Attestations link a digest to the GitHub workflow; they are not Authenticode signatures and do not establish offline launch, publisher identity or safety of a third-party package. See [GitHub provenance documentation](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations).

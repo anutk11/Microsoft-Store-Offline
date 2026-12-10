@@ -41,6 +41,10 @@ jobs:
     needs: validate
     runs-on: windows-2022
     timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -88,6 +92,9 @@ jobs:
           Copy-Item dist/Microsoft-Store-Offline.user.js release/
           Copy-Item LICENSE release/
           python tools/release_checksums.py release
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release/*
       - uses: actions/upload-artifact@v4
         with:
           name: tagged-release
