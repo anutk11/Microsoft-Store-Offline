@@ -83,8 +83,6 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      id-token: write
-      attestations: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -143,18 +141,36 @@ jobs:
           Copy-Item dist/Microsoft-Store-Offline.user.js release/
           Copy-Item LICENSE release/
           python tools/release_checksums.py release
-      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-        with:
-          subject-path: release/*
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: tagged-release
           path: release/
           if-no-files-found: error
-  publish:
+  attest:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: tagged-release
+          path: release
+      - name: Verify release asset checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release
+          sha256sum --strict --check SHA256SUMS.txt
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: release/*
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: attest
     runs-on: ubuntu-24.04
     permissions:
       contents: write

@@ -39,3 +39,23 @@ test('checkout guard rejects missing, true, or duplicate credential settings',()
  assert.throws(()=>checkoutSteps(withBlock+'          persist-credentials: false\n          persist-credentials: true\n'));
  assert.deepEqual(checkoutSteps(withBlock+'          persist-credentials: false\n'),[1]);
 });
+
+test('release privileges are isolated to tag-gated attest and publish jobs',()=>{
+ const source=fs.readFileSync(path.join(root,'release.yml'),'utf8');
+ const jobs=Object.fromEntries([...source.matchAll(/^  ([a-z]+):\n([\s\S]*?)(?=^  [a-z]+:\n|(?![\s\S]))/gm)].map(m=>[m[1],m[2]]));
+ const gate="if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')";
+ assert(jobs.build&&jobs.attest&&jobs.publish);
+ for(const [name,job] of Object.entries(jobs)){
+  if(name!=='attest')assert.doesNotMatch(job,/\b(?:id-token|attestations):\s*write/);
+  if(name!=='publish')assert.doesNotMatch(job,/\bcontents:\s*write/);
+ }
+ assert.match(jobs.build,/permissions:\n      contents: read\n    steps:/);
+ assert.match(jobs.build,/actions\/upload-artifact@[a-f0-9]{40}/);
+ assert(!jobs.build.includes('attest-build-provenance'));
+ assert(jobs.attest.includes(gate)&&jobs.publish.includes(gate));
+ assert.match(jobs.attest,/needs: build/);
+ assert.match(jobs.attest,/permissions:\n      contents: read\n      id-token: write\n      attestations: write\n    steps:/);
+ assert.match(jobs.attest,/actions\/download-artifact@[a-f0-9]{40}[\s\S]*sha256sum --strict --check SHA256SUMS.txt[\s\S]*actions\/attest-build-provenance@[a-f0-9]{40}/);
+ assert.match(jobs.publish,/needs: attest/);
+ assert.match(jobs.publish,/permissions:\n      contents: write\n    steps:/);
+});
