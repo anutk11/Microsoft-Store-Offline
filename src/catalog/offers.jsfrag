@@ -1,0 +1,22 @@
+  function catalogPublisher(body,source){
+    const p=source==='DisplayCatalog'?body?.Product:body?.Payload;
+    const values=[p?.PublisherName,p?.Publisher,...arr(p?.LocalizedProperties).map(x=>x?.PublisherName)].filter(x=>typeof x==='string'&&wingetNorm(x));
+    return new Set(values.map(wingetNorm)).size===1?safeDisplayName(values[0]):'';
+  }
+
+  function encryptedVisibility(offers){return {warning:!!offers.encryptedOnly,details:!!offers.encrypted&&!offers.encryptedOnly};}
+  function renderEncryptedNotice(offers,warning,details,lang='he'){
+    const state=encryptedVisibility(offers);
+    warning.hidden=!state.warning;details.hidden=!state.details;
+    warning.textContent=state.warning?uiText('נמצאו חבילות מוצפנות של האפליקציה, ללא חבילה גלויה מתאימה ליעד. אין יצירת EXE עבורן. ייתכן שנדרש רישיון או התקנה דרך החנות.',lang):'';
+    details.textContent=state.details?uiText('נמצאו גם חבילות מוצפנות שאינן כלולות במתקין.',lang):'';
+  }
+  function classifyOffers(installers,files,family,arch){
+    const official=installers.filter(x=>x.kind==='win32'&&safeHttps(x.url)).map(x=>({...x,compatibility:officialCompatibility(x,arch)})).sort((a,b)=>({match:0,unknown:1,different:2})[a.compatibility]-({match:0,unknown:1,different:2})[b.compatibility]);
+    const main=files.filter(x=>x.kind==='msix'&&x.url);
+    // A dependency alone must not turn an encrypted product into a supported one.
+    const compatible=mainChoices(main,family,arch);
+    const encrypted=files.filter(x=>x.kind==='encrypted'&&(!family||matchesFamily(x.identifier,family)));
+    return {official,main,compatible:compatible.length,encrypted:encrypted.length,
+      encryptedOnly:!!family&&encrypted.length>0&&compatible.length===0};
+  }

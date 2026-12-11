@@ -1,0 +1,7 @@
+# Byte-preserved distribution and lexical source modules.
+userscript/Microsoft-Store-Offline.user.js
+src/**
+# Prettier 3.6.2 is not idempotent on this live diagnostic; retain its source.
+tests/live_probe.cjs
+node_modules/
+dist/

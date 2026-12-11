@@ -1,0 +1,33 @@
+  function recordedSource(source,records){
+    return {size:source.size,async read(offset,length){
+      const b=await source.read(offset,length);
+      records.push({offset,length,sha256:new Sha256().update(b).finish()});
+      return b;
+    }};
+  }
+  // Compare all metadata ranges used by the solver with the fully downloaded
+  // bytes. This also detects changed remote content between inspect and export.
+  class RangeReplay{
+    constructor(records,size){
+      need(Array.isArray(records)&&records.length<=400,'Invalid metadata replay list');
+      this.records=records.map(r=>{
+        validSpan(size,r.offset,r.length);
+        need(r.length>0&&r.length<=zipLimit&&/^[a-f0-9]{64}$/.test(r.sha256),'Invalid metadata range proof');
+        return {...r,seen:0,hash:new Sha256()};
+      });
+      this.pos=0;this.size=size;
+    }
+    add(b){
+      need(b.length<=this.size-this.pos,'Replay exceeds file size');
+      const end=this.pos+b.length;
+      for(const r of this.records){
+        const a=Math.max(this.pos,r.offset),z=Math.min(end,r.offset+r.length);
+        if(a<z){r.hash.update(b.subarray(a-this.pos,z-this.pos));r.seen+=z-a;}
+      }
+      this.pos=end;
+    }
+    finish(){
+      need(this.pos===this.size,'Metadata replay size mismatch');
+      for(const r of this.records)need(r.seen===r.length&&r.hash.finish()===r.sha256,'Downloaded bytes differ from inspected manifest ranges');
+    }
+  }

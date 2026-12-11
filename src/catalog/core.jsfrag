@@ -1,0 +1,50 @@
+  const arr = x => Array.isArray(x) ? x : [];
+  const str = x => typeof x === 'string' ? x : '';
+  const validId = x => typeof x === 'string' && /^[A-Z0-9]{12,16}$/i.test(x);
+  function productId(url) {
+    try {
+      const u = new URL(url);
+      if (u.origin !== 'https://apps.microsoft.com') return null;
+      const p = u.pathname.split('/').filter(Boolean);
+      const id = p.at(-1);
+      return p.includes('detail') && validId(id) ? id.toUpperCase() : null;
+    } catch { return null; }
+  }
+  const marketLocales=Object.freeze({US:'en-US',IL:'he-IL',GB:'en-GB',CA:'en-CA',AU:'en-AU',DE:'de-DE',FR:'fr-FR'});
+  function marketLanguages(market){
+    need(Object.hasOwn(marketLocales,market),'Unsupported market');
+    return [...new Set([marketLocales[market],'en-US','en'])];
+  }
+  function endpoints(id, market = 'US') {
+    if (!validId(id) || !Object.hasOwn(marketLocales,market)) throw Error('Invalid product or market');
+    return {
+      catalog: 'https://displaycatalog.mp.microsoft.com/v7.0/products/'+id+'?fieldsTemplate=Details&market='+market+'&languages='+encodeURIComponent([...marketLanguages(market).filter(x=>x!=='en'),'neutral'].join(','))+'&catalogIds=4',
+      edgeCatalog: 'https://storeedgefd.dsx.mp.microsoft.com/v9.0/products/'+id+'?market='+market+'&locale='+encodeURIComponent(marketLocales[market].toLowerCase())+'&deviceFamily=Windows.Desktop',
+      manifest: 'https://storeedgefd.dsx.mp.microsoft.com/v9.0/packageManifests/'+id+'?Market='+market
+    };
+  }
+  function packageType(format) {
+    const f = str(format).toLowerCase().replace(/^\./, '');
+    if (/^e(?:appx|msix)(?:bundle)?$/.test(f)) return 'encrypted';
+    if (/^(?:appx|msix)(?:bundle)?$/.test(f)) return 'msix';
+    if (/^(?:exe|msi|wix|inno|nsis|nullsoft|burn|portable)$/.test(f)) return 'win32';
+    return 'unknown';
+  }
+  function parseCatalog(body) {
+    const product = body?.Product;
+    if (!product || !Array.isArray(product.DisplaySkuAvailabilities)) throw Error('Unexpected DisplayCatalog schema');
+    return arr(product.DisplaySkuAvailabilities).flatMap(({Sku: sku} = {}) =>
+      arr(sku?.Properties?.Packages).map(p => {
+        let f = p?.FulfillmentData;
+        if (typeof f === 'string') { try { f = JSON.parse(f); } catch { f = null; } }
+        return {sku: str(sku.SkuId), id: str(p?.PackageId), format: str(p?.PackageFormat), kind: packageType(p?.PackageFormat), architectures: arr(p?.Architectures).filter(x => typeof x === 'string'), languages: arr(p?.Languages).filter(x => typeof x === 'string'), wuCategoryId: str(f?.WuCategoryId || p?.WuCategoryId), contentId: str(p?.ContentId)};
+      }));
+  }
+  function safeHttps(s) {
+    try { const u = new URL(s); return u.protocol === 'https:' && !u.username && !u.password ? u.href : null; } catch { return null; }
+  }
+  function parseManifest(body) {
+    const versions = body?.Data?.Versions ?? body?.data?.Versions;
+    if (!Array.isArray(versions)) throw Error('Unexpected StoreEdge manifest schema');
+    return versions.flatMap(v => arr(v.Installers).map(i => ({version: str(v.PackageVersion), architecture: str(i.Architecture), type: str(i.InstallerType), kind: packageType(i.InstallerType), url: safeHttps(i.InstallerUrl), sha256: /^[a-f0-9]{64}$/i.test(str(i.InstallerSha256)) ? i.InstallerSha256.toLowerCase() : null}))).filter(i => i.url);
+  }

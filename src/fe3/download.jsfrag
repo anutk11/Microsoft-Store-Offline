@@ -1,0 +1,280 @@
+  function transientNetworkDetail(msg,prefix){
+    if(!msg.startsWith(prefix+' network error (')||!msg.endsWith(')'))return false;
+    const fields=msg.slice((prefix+' network error (').length,-1).split('; ');
+    // Only sanitized diagnostics from rangeNetworkDetail. Never retry a
+    // known certificate, policy, permission or redirect error as generic 0.
+    if(fields.slice(1).some(x=>/^(?:permission denied|mixed content|redirect|TLS error|ERR_CERT_|ERR_SSL_|ERR_BLOCKED_|ERR_ACCESS_DENIED|UNABLE_TO_GET_ISSUER_CERT_LOCALLY)/.test(x)))return false;
+    const status=fields.find(x=>/^status \d+$/.test(x));
+    if(status&&!/^status (?:0|408|429|500|502|503|504)$/.test(status))return false;
+    return fields.slice(1).every(x=>/^(?:status (?:0|408|429|500|502|503|504)|fetch failed|ERR_CONNECTION_RESET|ERR_CONNECTION_CLOSED|ERR_NETWORK_CHANGED|ERR_TIMED_OUT|ERR_INTERNET_DISCONNECTED|ERR_CONNECTION_ABORTED|ECONNRESET|ETIMEDOUT)$/.test(x));
+  }
+  function transientRangeError(error){
+    const msg=String(error?.message||'');
+    return /^Range timeout(?: |$|\()/.test(msg)
+      ||transientNetworkDetail(msg,'Range')
+      || /^Server did not honor HTTP Range \(status (?:408|429|500|502|503|504)\)$/.test(msg);
+  }
+  async function cancellableWait(ms,cancelled=()=>false,wait){
+    need(!cancelled(),'Download cancelled');
+    let timer,poll;
+    try{
+      await Promise.race([
+        wait?Promise.resolve().then(()=>wait(ms)):new Promise(resolve=>{timer=setTimeout(resolve,ms);}),
+        new Promise((_,reject)=>{poll=setInterval(()=>{if(cancelled())reject(Error('Download cancelled'));},50);})
+      ]);
+      need(!cancelled(),'Download cancelled');
+    }finally{clearTimeout(timer);clearInterval(poll);}
+  }
+  async function readWithRetry(read,cancelled=()=>false,wait){
+    for(let attempt=0;;attempt++){
+      need(!cancelled(),'Download cancelled');
+      try{
+        const result=await read();
+        need(!cancelled(),'Download cancelled');
+        return result;
+      }catch(e){
+        if(cancelled())throw Error('Download cancelled');
+        if(attempt>=3||!transientRangeError(e))throw e;
+        await cancellableWait(500*2**attempt,cancelled,wait);
+      }
+    }
+  }
+  function urlExpired(url,now=Date.now(),margin=30000){
+    if(!url)return true;
+    const expiry=new URL(url).searchParams.get('P1');
+    return !!(expiry&&/^\d+$/.test(expiry)&&Number(expiry)*1000<=now+margin);
+  }
+  function renewable(item){
+    return !!(guid(item.updateId)&&/^\d{1,10}$/.test(String(item.revision))&&digestKey(item.digest)&&/^[a-f0-9]{64}$/.test(item.sha256||'')&&validFullName(item.identity)&&item.origin&&Array.isArray(item.origin.categories)&&item.origin.categories.length>0&&item.origin.categories.length<=4&&item.origin.categories.every(guid));
+  }
+  function renewedPayload(item,files,now=Date.now()){
+    need(renewable(item),'Missing original authenticated revision metadata');
+    const same=files.filter(f=>f.kind==='msix'&&f.updateId.toLowerCase()===item.updateId.toLowerCase()&&String(f.revision)===String(item.revision)&&f.digest===item.digest&&f.sha256===item.sha256&&f.size===item.size&&f.identifier.toLowerCase()===item.identity.toLowerCase()&&f.name.split('.').pop().toLowerCase()===item.file.split('.').pop().toLowerCase());
+    need(same.length===1,'Renewal did not return the exact original package revision, identity, size and digests');
+    const next={...item,url:same[0].url,httpUrl:same[0].httpUrl};
+    const oldTransport=payloadUrl(item,item.allowHttp===true);
+    // Preserve the transport mode chosen during manifest inspection. Never
+    // switch from HTTPS to HTTP merely because a renewed link offers HTTP.
+    if(oldTransport&&new URL(oldTransport).protocol==='https:')next.allowHttp=false;
+    const url=payloadUrl(next,next.allowHttp===true);
+    need(url&&!urlExpired(url,now),'Renewed package URL unavailable or expired');
+    return next;
+  }
+  // Session memory only; never include cookie data in a package plan,
+  // diagnostic JSON, output archive or persistent browser storage.
+  let fe3SessionCookie=null;
+  function usableCookie(cookie,now=Date.now()){
+    return !!(cookie&&typeof cookie.data==='string'&&cookie.data.length>0&&cookie.data.length<=65536&&Date.parse(cookie.expires)>now+60000);
+  }
+  function cookieFault(error){
+    // Only a parsed SOAP fault code identifying a cookie problem permits
+    // one fresh-cookie retry. Generic TLS, XML or authorization errors do not.
+    const m=String(error?.message||'').match(/^(?:HTTP \d+ \(SOAP |SOAP )([A-Za-z0-9_.:/-]+)\)?$/);
+    return !!m&&m[1].split('/').some(x=>/^(?:[A-Za-z0-9_.-]+:)?(?:CookieExpired|ExpiredCookie|InvalidCookie|CookieInvalid)$/i.test(x));
+  }
+  async function withFreshCookieRetry(getCookie,send,clear){
+    for(let attempt=0;attempt<2;attempt++){
+      const cookie=await getCookie(attempt===1);
+      try{return await send(cookie);}
+      catch(e){
+        clear(cookie);
+        if(attempt||!cookieFault(e))throw e;
+      }
+    }
+  }
+  async function revisionLocations(item){
+    const {market,arch,os}=item.origin;
+    targetProfile(market,arch,os);
+    const soap=(url,body)=>requestText(url,'POST',body,'application/soap+xml; charset=utf-8');
+    const uuid=()=>crypto.randomUUID(),now=()=>new Date().toISOString();
+    return withFreshCookieRetry(async force=>{
+      if(force||!usableCookie(fe3SessionCookie)){
+        const doc=parseXML(await soap(FE3,cookieEnvelope(uuid(),now())));
+        fe3SessionCookie=readCookie(first(doc,'GetCookieResult'));
+      }
+      return fe3SessionCookie;
+    },async cookie=>{
+      const raw=await soap(FE3_SECURED,infoEnvelope(item,cookie,market,uuid(),now(),arch,os));
+      const fault=soapFaultCode(raw);
+      if(fault)throw Error('SOAP '+fault);
+      return parseLocations(raw);
+    },cookie=>{if(fe3SessionCookie===cookie)fe3SessionCookie=null;});
+  }
+  async function renewPayload(item,locationsFor=revisionLocations){
+    need(renewable(item),'Missing original authenticated revision metadata');
+    // GetExtendedUpdateInfo2 returns URLs keyed by digest, not a new manifest.
+    // Keep the original authenticated revision, size, identity and SHA-256;
+    // the archive writer still verifies the entire payload against that hash.
+    const locations=await locationsFor(item);
+    const matched=matchLocations([{...item,identifier:item.identity,name:item.file}],locations);
+    return renewedPayload(item,matched);
+  }
+  function renewalError(error){
+    return /^Server did not honor HTTP Range \(status (?:401|403|404|410)\)$/.test(String(error?.message||''));
+  }
+  function streamHeaders(response,start,total,url){
+    const status=response.status;
+    need(status===206||(start===0&&status===200),'Server did not honor HTTP Range'+(Number.isInteger(status)&&status>=100&&status<=599?' (status '+status+')':''));
+    const original=originalHttpCdn(url);
+    need(original?originalHttpCdn(response.finalUrl)===original:!!safeCdn(response.finalUrl),'Unexpected stream response host or redirect');
+    const h=new Map();
+    for(const line of String(response.responseHeaders||'').split(/\r?\n/)){
+      const p=line.indexOf(':');if(p<0)continue;
+      const k=line.slice(0,p).trim().toLowerCase();
+      if(['content-range','content-length','content-encoding'].includes(k)){need(!h.has(k),'Duplicate stream header');h.set(k,line.slice(p+1).trim());}
+    }
+    need(!h.has('content-encoding')||h.get('content-encoding').toLowerCase()==='identity','Encoded stream response');
+    const len=h.get('content-length');
+    if(len!==undefined)need(/^\d+$/.test(len)&&Number(len)===total-start,'Stream Content-Length mismatch');
+    if(status===206){
+      const m=h.get('content-range')?.match(/^bytes (\d+)-(\d+)\/(\d+)$/i);
+      need(m&&Number(m[1])===start&&Number(m[2])===total-1&&Number(m[3])===total,'Stream Content-Range mismatch');
+    }else need(len!==undefined&&!h.has('content-range'),'Stream Content-Length required for HTTP 200');
+  }
+  function openRangeStream(item,start,cancelled,request=GM_xmlhttpRequest,idleMs=30000){
+    const url=payloadUrl(item,item.allowHttp===true);
+    need(url&&start>=0&&start<item.size,'Invalid stream target');
+    return new Promise((resolve,reject)=>{
+      let reader=null,handle=null,closed=false,opened=false,failure=null,abortPending=false;
+      let connectTimer,poll,rejectRead=null;
+      const abort=()=>{abortPending=true;try{handle?.abort();}catch{}};
+      const close=(abortRequest=true)=>{
+        if(closed)return;closed=true;clearTimeout(connectTimer);clearInterval(poll);
+        if(abortRequest){if(reader){try{Promise.resolve(reader.cancel()).catch(()=>{});}catch{}}abort();}
+      };
+      const fail=e=>{if(closed)return;failure=e;if(rejectRead)rejectRead(e);close();if(!opened)reject(e);};
+      connectTimer=setTimeout(()=>fail(Error('Stream initialization unavailable')),25000);
+      poll=setInterval(()=>{if(cancelled())fail(Error('Download cancelled'));},200);
+      const startStream=r=>{
+        if(closed||opened)return;
+        try{
+          if(!r?.response||typeof r.response.getReader!=='function'||!r.status||!r.finalUrl||!r.responseHeaders)throw Error('Stream initialization unavailable');
+          streamHeaders(r,start,item.size,url);
+          reader=r.response.getReader();opened=true;clearTimeout(connectTimer);
+          resolve({
+            async read(){
+              if(failure)throw failure;
+              let timer;
+              try{
+                const result=await Promise.race([reader.read(),new Promise((_,reject)=>{rejectRead=reject;timer=setTimeout(()=>reject(Error('Stream idle timeout')),idleMs);})]);
+                if(failure)throw failure;
+                return result;
+              }catch(e){
+                if(failure)throw failure;
+                const error=e?.message==='Stream idle timeout'?e:Error('Stream interrupted');
+                fail(error);throw error;
+              }finally{rejectRead=null;clearTimeout(timer);}
+            },
+            close
+          });
+        }catch(e){fail(e);}
+      };
+      try{
+        handle=request({method:'GET',url,anonymous:true,redirect:'error',responseType:'stream',timeout:0,headers:{Range:'bytes='+start+'-','Accept-Encoding':'identity'},
+          onloadstart:startStream,
+          onreadystatechange:r=>{if(!opened&&r.readyState===2&&r.status>0&&r.status!==206&&!(start===0&&r.status===200))fail(Error('Server did not honor HTTP Range (status '+r.status+')'));},
+          onload:()=>{if(!opened)fail(Error('Stream initialization unavailable'));},
+          onerror:r=>fail(Error('Stream network error ('+rangeNetworkDetail(r,url)+')')),
+          ontimeout:()=>fail(Error('Stream idle timeout')),
+          onabort:()=>{if(!closed)fail(Error('Stream interrupted'));}});
+      }catch(e){fail(Error('Stream initialization unavailable'));}
+      if(abortPending)abort();
+    });
+  }
+  async function* coalescedStream(session,remaining,cancelled,capacity=1024*1024){
+    need(Number.isSafeInteger(remaining)&&remaining>0&&Number.isInteger(capacity)&&capacity>0&&capacity<=zipLimit,'Invalid stream size');
+    let buffer=new Uint8Array(Math.min(capacity,remaining)),used=0,received=0,complete=false,emptySince=null,emptyCount=0;
+    try{
+      for(;;){
+        need(!cancelled(),'Download cancelled');
+        const result=await session.read();
+        need(!cancelled(),'Download cancelled');
+        if(result.done){need(received===remaining,'Stream ended early');break;}
+        const b=result.value;
+        need(ArrayBuffer.isView(b)&&Object.prototype.toString.call(b)==='[object Uint8Array]' ,'Invalid stream chunk');
+        if(b.byteLength===0){
+          if(emptySince===null)emptySince=Date.now();
+          need(Date.now()-emptySince<30000,'Stream idle timeout');
+          if(++emptyCount%32===0)await cancellableWait(1,cancelled);
+          continue;
+        }
+        emptySince=null;emptyCount=0;
+        need(b.byteLength<=remaining-received,'Download size mismatch');
+        received+=b.byteLength;
+        for(let p=0;p<b.byteLength;){
+          const n=Math.min(buffer.length-used,b.byteLength-p);
+          buffer.set(b.subarray(p,p+n),used);used+=n;p+=n;
+          if(used===buffer.length){
+            yield buffer;
+            used=0;buffer=new Uint8Array(Math.min(capacity,Math.max(1,remaining-received+b.byteLength-p)));
+          }
+        }
+      }
+      if(used)yield buffer.subarray(0,used);
+      complete=true;
+    }finally{session.close(!complete);}
+  }
+  function transientStreamError(e){
+    return ['Stream idle timeout','Stream interrupted','Stream ended early'].includes(e?.message)||transientNetworkDetail(String(e?.message||''),'Stream')||transientRangeError(e);
+  }
+  async function* downloadChunks(item,notify,cancelled,options={}){
+    // Each successful read is yielded once. The async generator is resumed
+    // only when its consumer has finished processing/writing that chunk.
+    // A failed write terminates the archive; it is never retried here.
+    const budget={requests:6*Math.ceil(item.size/zipLimit)+4,bytes:6*item.size+4*zipLimit};
+    const makeSource=options.makeSource||rangeSource,renew=options.renew||renewPayload;
+    let current=item,source=null,renewals=0,useStream=options.stream===true,reconnects=0,consecutive=0,lastRenewOffset=-1,stalledRenewals=0,lastRenewTime=0;
+    const pause=ms=>cancellableWait(ms,cancelled,options.wait);
+    const report=(mode,offset)=>options.onTransport?.({mode,offset,identity:item.identity});
+    async function refresh(offset){
+      need(!cancelled(),'Download cancelled');
+      stalledRenewals=offset===lastRenewOffset?stalledRenewals+1:1;
+      need(renewable(current)&&renewals<6&&stalledRenewals<=2,'Package URL renewal unavailable or limit reached');
+      if(renewals){const delay=Math.max(0,2000-(Date.now()-lastRenewTime));if(delay)await pause(delay);}
+      need(!cancelled(),'Download cancelled');
+      renewals++;lastRenewOffset=offset;lastRenewTime=Date.now();report('Renewing URL',offset);
+      const next=await renew(current);
+      need(!cancelled(),'Download cancelled');
+      current=next;source=null;
+    }
+    for(let p=0;p<item.size;){
+      need(!cancelled(),'Download cancelled');
+      const n=Math.min(zipLimit,item.size-p);
+      if(renewable(current)&&urlExpired(payloadUrl(current,current.allowHttp===true),Date.now(),p===0?120000:30000))await refresh(p);
+      if(useStream){
+        const before=p;
+        try{
+          const session=await (options.openStream||openRangeStream)(current,p,cancelled);
+          report('Streaming',p);
+          for await(const chunk of coalescedStream(session,item.size-p,cancelled)){
+            yield chunk;
+            p+=chunk.length;notify(p,item.size);
+          }
+          need(p===item.size,'Stream size mismatch');return;
+        }catch(e){
+          if(cancelled())throw Error('Download cancelled');
+          if(e?.message==='Stream initialization unavailable'&&p===before){report('Stream unavailable; Range fallback',p);useStream=false;continue;}
+          if(p===item.size)throw e;
+          if(renewalError(e)&&renewable(current)){await refresh(p);continue;}
+          if(!transientStreamError(e))throw e;
+          consecutive=p>before?1:consecutive+1;
+          if(++reconnects>12||consecutive>3)throw e;
+          report('Reconnecting stream',p);
+          await pause(500*2**(consecutive-1));
+          continue;
+        }
+      }
+      if(!source){source=makeSource(current,budget,current.allowHttp===true,cancelled);report('Range chunks',p);}
+      let b;
+      try{b=await readWithRetry(()=>source.read(p,n),cancelled,options.wait);}
+      catch(e){
+        if(cancelled())throw Error('Download cancelled');
+        if(!renewalError(e)||!renewable(current))throw e;
+        await refresh(p);continue;
+      }
+      need(b instanceof Uint8Array&&b.length===n,'Invalid downloaded chunk');
+      need(!cancelled(),'Download cancelled');
+      yield b;
+      p+=b.length;notify(p,item.size);
+    }
+  }

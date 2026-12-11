@@ -1,0 +1,3 @@
+userscript/Microsoft-Store-Offline.user.js text eol=lf
+src/**/*.jsfrag text eol=lf
+src/parts.json text eol=lf

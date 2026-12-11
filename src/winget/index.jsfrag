@@ -1,0 +1,210 @@
+  // Optional, bounded lookup of the Microsoft-maintained community catalog.
+  // No code search, tokens, third-party index, arbitrary repository or installer download.
+  const WINGET_API='https://api.github.com/repos/microsoft/winget-pkgs/';
+  const WINGET_RAW='https://raw.githubusercontent.com/microsoft/winget-pkgs/';
+  const wingetId=v=>typeof v==='string'&&v.length<=120&&/^[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9][A-Za-z0-9-]*){1,7}$/.test(v);
+  const wingetVersion=v=>typeof v==='string'&&v.length<=64&&/^[0-9]+(?:\.[0-9]+){0,7}$/.test(v)&&v.split('.').every(x=>x.length<=9);
+  const wingetNorm=v=>typeof v==='string'&&v.length<=256&&!/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(v)?v.normalize('NFC').trim().replace(/\s+/g,' ').toLowerCase():'';
+  function wingetSafeUrl(raw){
+    if(typeof raw!=='string'||raw.length>4096||/[\s\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\\]/u.test(raw))return null;
+    const url=safeHttps(raw);if(!url)return null;
+    const u=new URL(url);
+    if(u.port||u.hash||!u.hostname.includes('.')||/^\d+\.\d+\.\d+\.\d+$/.test(u.hostname)||u.hostname.endsWith('.localhost')||u.hostname.endsWith('.local'))return null;
+    return url;
+  }
+  const wingetFamily=v=>typeof v==='string'&&/^[A-Za-z0-9.-]{3,50}_[a-hj-km-np-tv-z0-9]{13}$/i.test(v);
+  const wingetTypes=new Set(['exe','burn','msi','wix','inno','nullsoft','msix','appx']);
+  const wingetFields=new Set(['PackageIdentifier','PackageVersion','ManifestType','ManifestVersion','Publisher','PackageName','PackageFamilyName','ProductId','InstallerType','Architecture','InstallerUrl','InstallerSha256','Scope','DownloadCommandProhibited','SignatureSha256','Authentication']);
+  // Deliberately limited YAML subset. Never resolve aliases, tags, merges or
+  // multiline/flow scalars for decision fields. Unknown nested data is ignored.
+  function wingetScalar(raw){
+    let s=raw.trim();
+    if(s.startsWith("'")){
+      const m=s.match(/^'((?:[^']|'')*)'(?:\s+#.*)?$/);need(m,'Unsupported Winget scalar');return m[1].replace(/''/g,"'");
+    }
+    if(s.startsWith('"')){
+      const m=s.match(/^("(?:[^"\\]|\\.)*")(?:\s+#.*)?$/);need(m,'Unsupported Winget scalar');const v=JSON.parse(m[1]);need(typeof v==='string','Invalid Winget scalar');return v;
+    }
+    s=s.replace(/\s+#.*$/,'').trim();
+    need(s&&!/^[!&*|>{}\[\]@]|^[-?:]\s|:\s|^(?:null|~)$/i.test(s),'Unsupported Winget scalar');
+    return s;
+  }
+  function parseWingetYaml(raw){
+    need(typeof raw==='string'&&raw.length<=256*1024&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\t]/.test(raw),'Invalid Winget YAML');
+    const root=Object.create(null),installers=[];let inList=false,listIndent=null,itemIndent=null,item=null,skipRoot=false,skipItem=false;
+    function put(obj,key,value){
+      need(key!=='<<'&&!Object.hasOwn(obj,key),'Duplicate or merged Winget key');
+      obj[key]=wingetFields.has(key)?wingetScalar(value):null;
+    }
+    for(const line of raw.replace(/^\uFEFF/,'').split(/\r?\n/)){
+      if(!line.trim()||/^\s*#/.test(line))continue;
+      need(!/^\s*(?:---|\.\.\.|%|<<\s*:)/.test(line),'Unsupported Winget YAML document');
+      const indent=line.match(/^ */)[0].length,body=line.slice(indent);
+      const dash=body.match(/^-\s+([A-Za-z][A-Za-z0-9]*):\s*(.*)$/);
+      const field=body.match(/^([A-Za-z][A-Za-z0-9]*):\s*(.*)$/);
+      if(inList&&dash&&(listIndent===null||indent===listIndent)){
+        if(listIndent===null){need(indent<=2,'Invalid Winget installer indent');listIndent=indent;}
+        need(installers.length<64,'Too many Winget installers');
+        item=Object.create(null);installers.push(item);itemIndent=indent+2;skipItem=false;put(item,dash[1],dash[2]);continue;
+      }
+      if(indent===0&&skipRoot&&!inList&&/^-(?:\s|$)/.test(body))continue;
+      if(indent===0){
+        need(field,'Unsupported Winget root key');
+        inList=false;item=null;skipRoot=false;
+        if(field[1]==='Installers'){
+          need(!Object.hasOwn(root,'Installers')&&!field[2].replace(/#.*$/,'').trim(),'Invalid Winget installer list');
+          root.Installers=null;inList=true;listIndent=null;continue;
+        }
+        put(root,field[1],field[2]);skipRoot=!wingetFields.has(field[1]);continue;
+      }
+      if(inList){
+        need(item&&indent>=itemIndent,'Invalid Winget installer structure');
+        if(indent===itemIndent&&skipItem&&/^-(?:\s|$)/.test(body))continue;
+        if(indent===itemIndent){need(field,'Unsupported Winget installer key');put(item,field[1],field[2]);skipItem=!wingetFields.has(field[1]);}
+        else need(skipItem,'Unexpected nested Winget decision field');
+      }else need(skipRoot,'Unexpected nested Winget decision field');
+    }
+    need(wingetId(root.PackageIdentifier)&&wingetVersion(root.PackageVersion)&&/^1\.\d+\.\d+$/.test(root.ManifestVersion||''),'Invalid Winget manifest identity/version');
+    need(['installer','defaultLocale','singleton'].includes(root.ManifestType),'Invalid Winget manifest type');
+    if(root.ManifestType!=='defaultLocale')need(installers.length>0,'Missing Winget installers');
+    return {root,installers};
+  }
+  function wingetMatch(row,root,locale,target){
+    const family=row.PackageFamilyName??root.PackageFamilyName,product=row.ProductId??root.ProductId;
+    if(family&&(!wingetFamily(family)||!target.family||wingetNorm(family)!==wingetNorm(target.family)))return 0;
+    if(product&&(!validId(product)||product.toUpperCase()!==target.id.toUpperCase()))return 0;
+    if(family)return 3;
+    if(product)return 2;
+    const publisher=wingetNorm(locale?.Publisher),name=wingetNorm(locale?.PackageName);
+    return publisher&&name&&publisher===wingetNorm(target.publisher)&&name===wingetNorm(target.title)?1:0;
+  }
+  function wingetInstallerRows(parsed,locale,target){
+    const {root,installers}=parsed;
+    if(!['installer','singleton'].includes(root.ManifestType))return [];
+    if(locale&&(locale.PackageIdentifier!==root.PackageIdentifier||locale.PackageVersion!==root.PackageVersion||!['defaultLocale','singleton'].includes(locale.ManifestType)))return [];
+    const out=[];
+    for(const row of installers){
+      const get=k=>row[k]??root[k],type=get('InstallerType'),arch=get('Architecture'),scope=get('Scope')||'unknown';
+      const url=wingetSafeUrl(get('InstallerUrl')),hash=get('InstallerSha256'),match=wingetMatch(row,root,locale,target);
+      // Never inherit URL or hash across installer records; skip authentication
+      // and download-prohibited entries, and mismatched architectures.
+      if(!match||!wingetTypes.has(type)||![target.arch,'neutral'].includes(arch)||!['user','machine','unknown'].includes(scope)||
+         !row.InstallerUrl||!row.InstallerSha256||!url||new URL(url).port||new URL(url).hash||! /^[a-f0-9]{64}$/i.test(hash||'')||
+         (root.DownloadCommandProhibited&&root.DownloadCommandProhibited!=='false')||(row.DownloadCommandProhibited&&row.DownloadCommandProhibited!=='false')||
+         Object.hasOwn(root,'Authentication')||Object.hasOwn(row,'Authentication'))continue;
+      out.push({id:root.PackageIdentifier,version:root.PackageVersion,type,arch,scope,url,sha256:hash.toLowerCase(),match,signatureUnknown:['msix','appx'].includes(type)});
+    }
+    return out;
+  }
+  function wingetPath(id){need(wingetId(id),'Invalid Winget identifier');return 'manifests/'+id[0].toLowerCase()+'/'+id.split('.').join('/');}
+  function wingetCandidateIds(target,manual=''){
+    if(manual){need(wingetId(manual),'Invalid Winget identifier');return [manual];}
+    const ids=[];
+    if(wingetFamily(target.family)){const name=target.family.split('_')[0];if(wingetId(name))ids.push(name);}
+    // Candidate path only, never identity evidence. No fuzzy title matching.
+    const p=(target.publisher||'').replace(/ /g,''),n=(target.title||'').replace(/ /g,'');
+    if(wingetId(p+'.'+n))ids.push(p+'.'+n);
+    return [...new Map(ids.map(x=>[x.toLowerCase(),x])).values()].slice(0,2);
+  }
+  function wingetEndpoint(url){
+    try{
+      const u=new URL(url);
+      if(u.href!==url||u.protocol!=='https:'||u.username||u.password||u.port||u.hash)return false;
+      if(url===WINGET_API+'git/ref/heads/master')return true;
+      const safePart='[A-Za-z0-9][A-Za-z0-9.-]{0,119}';
+      if(url.startsWith(WINGET_API+'contents/manifests/')){
+        return new RegExp('^/repos/microsoft/winget-pkgs/contents/manifests/[a-z0-9](?:/'+safePart+'){0,9}$').test(u.pathname)&&/^\?ref=[a-f0-9]{40}$/.test(u.search)&&!u.pathname.split('/').some(x=>x==='.'||x==='..');
+      }
+      return url.startsWith(WINGET_RAW)&&new RegExp('^/microsoft/winget-pkgs/[a-f0-9]{40}/manifests/[a-z0-9](?:/'+safePart+'){2,10}\\.yaml$').test(u.pathname)&&!u.search;
+    }catch{return false;}
+  }
+  function wingetFetch(url){
+    need(wingetEndpoint(url),'Disallowed Winget endpoint');
+    if(typeof globalThis.StorePackWingetFetch==='function')return globalThis.StorePackWingetFetch(url);
+    return new Promise((resolve,reject)=>{
+      GM_xmlhttpRequest({method:'GET',url,anonymous:true,redirect:'error',timeout:15000,headers:{Accept:'application/json, text/plain'},onload:r=>{
+        if(r.finalUrl!==url||typeof r.responseText!=='string'||r.responseText.length>2*1024*1024){reject(Error('Winget response rejected'));return;}
+        resolve({status:r.status,text:r.responseText});
+      },onerror:()=>reject(Error('Winget network unavailable')),ontimeout:()=>reject(Error('Winget timeout')),onabort:()=>reject(Error('Winget cancelled'))});
+    });
+  }
+  const WINGET_TTL=8*60*60*1000,WINGET_HOUR=60*60*1000;
+  // Tampermonkey private storage or extension-owned localStorage; never a
+  // Microsoft Store page's localStorage. Memory fallback for blocked storage.
+  const wingetMemory=new Map(),wingetPending=new Map();let wingetActive=false;
+  const wingetStorage={
+    get(k){try{if(typeof GM_getValue==='function')return GM_getValue(k,null);if(typeof globalThis.StorePackWingetFetch==='function')return JSON.parse(localStorage.getItem(k));}catch{}return wingetMemory.get(k)||null;},
+    set(k,v){try{if(typeof GM_setValue==='function'){GM_setValue(k,v);return;}if(typeof globalThis.StorePackWingetFetch==='function'){localStorage.setItem(k,JSON.stringify(v));return;}}catch{}if(wingetMemory.size>=64)wingetMemory.delete(wingetMemory.keys().next().value);wingetMemory.set(k,v);}
+  };
+  async function lookupWinget(target,manual='',fetcher=wingetFetch,storage=wingetStorage,now=()=>Date.now()){
+    need(validId(target.id)&&['x64','x86','arm64'].includes(target.arch),'Invalid Winget target');
+    const ids=wingetCandidateIds(target,manual),key='winget-v1:'+JSON.stringify([target.id,target.family||'',target.publisher||'',target.title||'',target.arch,ids]);
+    const cached=storage.get(key),t=now();
+    if(cached&&cached.at<=t&&t-cached.at<WINGET_TTL&&Array.isArray(cached.rows)&&cached.rows.length<=8&&cached.rows.every(x=>wingetId(x.id)&&wingetVersion(x.version)&&wingetTypes.has(x.type)&&[target.arch,'neutral'].includes(x.arch)&&wingetSafeUrl(x.url)===x.url&&/^[a-f0-9]{64}$/.test(x.sha256)&&/^[a-f0-9]{40}$/.test(x.revision)&&[1,2,3].includes(x.match)&&x.signatureUnknown===['msix','appx'].includes(x.type)))return {rows:cached.rows,cached:true,limited:true};
+    if(wingetPending.has(key))return wingetPending.get(key);
+    if(wingetActive)throw Error('Winget lookup already running');
+    const task=(async()=>{
+      wingetActive=true;
+      let count=0;
+      async function get(url,missing=false){
+        need(wingetEndpoint(url),'Disallowed Winget endpoint');
+        const time=now();let budget=storage.get('winget-budget-v1')||{};
+        if(budget.until>time)throw Error('Winget rate limit');
+        if(!Number.isFinite(budget.start)||time<budget.start||time-budget.start>=WINGET_HOUR)budget={start:time,count:0};
+        if(++count>16||(budget.count||0)>=40)throw Error('Winget local request limit');
+        storage.set('winget-budget-v1',{...budget,count:(budget.count||0)+1});
+        const r=await fetcher(url);
+        if(r.status===403||r.status===429){storage.set('winget-budget-v1',{...budget,count:(budget.count||0)+1,until:time+WINGET_HOUR});throw Error('Winget rate limit');}
+        if(r.status===404&&missing)return null;
+        need(r.status===200&&typeof r.text==='string'&&r.text.length<=2*1024*1024,'Winget repository unavailable');
+        return r.text;
+      }
+      if(!ids.length){storage.set(key,{at:t,rows:[]});return {rows:[],cached:false,limited:true};}
+      const head=JSON.parse(await get(WINGET_API+'git/ref/heads/master')),sha=head?.object?.sha;
+      need(head.ref==='refs/heads/master'&&head.object.type==='commit'&&/^[a-f0-9]{40}$/.test(sha||''),'Invalid Winget repository revision');
+      const contents=async path=>{const raw=await get(WINGET_API+'contents/'+path+'?ref='+sha,true);if(raw===null)return null;const rows=JSON.parse(raw);need(Array.isArray(rows)&&rows.length<1000,'Winget directory incomplete');return rows;};
+      const matches=[];
+      for(const id of ids){
+        let path=wingetPath(id),listing=await contents(path);
+        // Resolve case only via exact directory segment equality. Bounded,
+        // never recurse over the catalog or infer identity from a directory.
+        if(!listing&&!manual){
+          const segments=id.split('.');path='manifests/'+id[0].toLowerCase();
+          for(const segment of segments){
+            const dirs=await contents(path);const exact=dirs?.filter(x=>x.type==='dir'&&typeof x.name==='string'&&x.name.toLowerCase()===segment.toLowerCase()&&x.path===path+'/'+x.name)||[];
+            if(exact.length!==1){path=null;break;}path=exact[0].path;
+          }
+          if(path)listing=await contents(path);
+        }
+        if(!listing)continue;
+        const versions=listing.filter(x=>x.type==='dir'&&wingetVersion(x.name)&&x.path===path+'/'+x.name);
+        versions.sort((a,b)=>{const av=a.name.split('.').map(Number),bv=b.name.split('.').map(Number);for(let i=0;i<8;i++){const d=(bv[i]||0)-(av[i]||0);if(d)return d;}return b.name.localeCompare(a.name);});
+        if(!versions.length)continue;
+        const v=versions[0].name,actualId=path.split('/').slice(2).join('.');
+        need(wingetId(actualId),'Invalid Winget package path');
+        const prefix=WINGET_RAW+sha+'/'+path+'/'+v+'/'+actualId;
+        let raw=await get(prefix+'.installer.yaml',true);
+        if(raw===null)raw=await get(prefix+'.yaml',true);
+        if(raw===null)continue;
+        const parsed=parseWingetYaml(raw);
+        need(parsed.root.PackageIdentifier===actualId&&parsed.root.PackageVersion===v,'Winget path identity mismatch');
+        let locale=parsed.root.ManifestType==='singleton'?parsed.root:null;
+        if(!locale&&target.publisher&&target.title&&!wingetInstallerRows(parsed,null,target).length){
+          const loc=await get(prefix+'.locale.en-US.yaml',true);
+          if(loc!==null){locale=parseWingetYaml(loc).root;need(locale.ManifestType==='defaultLocale'&&locale.PackageIdentifier===actualId&&locale.PackageVersion===v,'Winget locale identity mismatch');}
+        }
+        const rows=wingetInstallerRows(parsed,locale,target).map(x=>({...x,revision:sha}));
+        if(rows.length)matches.push(rows);
+      }
+      const best=Math.max(0,...matches.flat().map(x=>x.match)),groups=matches.filter(rows=>rows.some(x=>x.match===best));
+      // Equal-strength different package IDs are ambiguous; no alternative.
+      const rows=groups.length===1?groups[0].filter(x=>x.match===best).sort((a,b)=>Number(b.arch===target.arch)-Number(a.arch===target.arch)).slice(0,8):[];
+      storage.set(key,{at:t,rows});return {rows,cached:false,limited:true};
+    })();
+    wingetPending.set(key,task);
+    try{return await task;}finally{wingetPending.delete(key);wingetActive=false;}
+  }
+  function wingetHashCommand(hash){
+    need(/^[a-f0-9]{64}$/.test(hash),'Invalid Winget digest');
+    return "(Get-FileHash -Algorithm SHA256 -LiteralPath (Read-Host 'Installer path')).Hash -ieq '"+hash+"'";
+  }
