@@ -41,7 +41,7 @@ The user-reported 0.5.15 Calculator deployment reused five existing frameworks. 
 
 ## Development
 
-Node 22: `npm test` (or `node --test tests/*.test.cjs`). Developer-only tools: `npm install --ignore-scripts`, then `npm run lint`, `npm run format`, and `npm run build`. No runtime npm dependencies. Native builds require MSVC and the Windows SDK plus Python for resource generation. See [installer documentation](installer/README.md), [archive format](docs/ARCHIVE.md), [roadmap](docs/ROADMAP.md), [offline acceptance](docs/OFFLINE_TEST.md) and [Tampermonkey acceptance](docs/TAMPERMONKEY_TEST.md). Live CI publishes reports only, not Store app payloads. Diagnostic native binaries are never embedded or distributed in candidate ZIPs.
+Node 22: `npm test` (or `node --test tests/*.test.cjs`). Developer-only tools: `npm ci --ignore-scripts`, then `npm run lint`, `npm run format`, and `npm run build`. No runtime npm dependencies. Native builds require MSVC and the Windows SDK plus Python for resource generation. See [installer documentation](installer/README.md), [archive format](docs/ARCHIVE.md), [roadmap](docs/ROADMAP.md), [offline acceptance](docs/OFFLINE_TEST.md) and [Tampermonkey acceptance](docs/TAMPERMONKEY_TEST.md). Live CI publishes reports only, not Store app payloads. Diagnostic native binaries are never embedded or distributed in candidate ZIPs.
 
 ## Optional Winget cross-check
 

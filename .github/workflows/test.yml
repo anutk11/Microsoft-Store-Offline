@@ -45,20 +45,7 @@ jobs:
         with:
           node-version: '22'
       - name: Install pinned development tools without lifecycle scripts
-        run: npm install --ignore-scripts --no-audit --no-fund
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run lint
-      - name: Emit lockfile and formatting preview for review (temporary)
-        shell: bash
-        run: |
-          npm run format
-          node --input-type=commonjs <<'NODE'
-          const fs=require('node:fs');
-          const paths=['package-lock.json','eslint.config.mjs',...fs.readdirSync('extension').filter(n=>n.endsWith('.js')).map(n=>'extension/'+n),...fs.readdirSync('tests').filter(n=>n.endsWith('.cjs')).map(n=>'tests/'+n)];
-          for(const path of paths){
-            const value=fs.readFileSync(path,'utf8');
-            for(let i=0;i<value.length;i+=3000)console.log('QUALITY_EXPORT '+JSON.stringify({path,offset:i,chunk:value.slice(i,i+3000)}));
-            console.log('QUALITY_END '+JSON.stringify({path,length:value.length}));
-          }
-          NODE
       - run: npm run format:check
       - run: npm test
