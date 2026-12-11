@@ -41,7 +41,7 @@ The user-reported 0.5.15 Calculator deployment reused five existing frameworks. 
 
 ## Development
 
-Node 22: `node --test tests/*.test.cjs`. Native builds require MSVC and the Windows SDK plus Python for resource generation. See [installer documentation](installer/README.md), [archive format](docs/ARCHIVE.md), [roadmap](docs/ROADMAP.md), [offline acceptance](docs/OFFLINE_TEST.md) and [Tampermonkey acceptance](docs/TAMPERMONKEY_TEST.md). Live CI publishes reports only, not Store app payloads. Diagnostic native binaries are never embedded or distributed in candidate ZIPs.
+Node 22: `npm test` (or `node --test tests/*.test.cjs`). Developer-only tools: `npm install --ignore-scripts`, then `npm run lint`, `npm run format`, and `npm run build`. No runtime npm dependencies. Native builds require MSVC and the Windows SDK plus Python for resource generation. See [installer documentation](installer/README.md), [archive format](docs/ARCHIVE.md), [roadmap](docs/ROADMAP.md), [offline acceptance](docs/OFFLINE_TEST.md) and [Tampermonkey acceptance](docs/TAMPERMONKEY_TEST.md). Live CI publishes reports only, not Store app payloads. Diagnostic native binaries are never embedded or distributed in candidate ZIPs.
 
 ## Optional Winget cross-check
 
@@ -55,7 +55,7 @@ StorePack Offline source code is licensed under the [MIT License](LICENSE). Thir
 
 ## Version source
 
-`VERSION` is canonical. Run `python tools/sync_version.py` after changing it; CI rejects drift in the checked-in userscript header, panel, manifest and README. Native resources and distribution builders read or validate against VERSION.
+`VERSION` is canonical. Run `python tools/sync_version.py` after changing it; CI rejects drift in the checked-in userscript header, panel, manifest, package.json (and lockfile, when present), and README. Native resources and distribution builders read or validate against VERSION.
 
 GitHub permissions declare only the Winget repository paths, and extension CSP and both transport validators enforce the repository/path allowlist. Chromium ignores path components of host permissions, so they are not a path-level security boundary by themselves. Tampermonkey's @connect is host-level; the shared Winget endpoint validator restricts every request and rejects unexpected redirects.
 

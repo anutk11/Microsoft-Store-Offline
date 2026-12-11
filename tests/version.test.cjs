@@ -6,5 +6,9 @@ test('VERSION is canonical and all checked-in mirrors agree',()=>{
  assert.equal(script.match(/^\/\/ @version\s+(\S+)$/m)?.[1],v);
  assert.equal(script.match(/StorePack Offline · (\d+\.\d+\.\d+) · Windows/)?.[1],v);
  assert.equal(JSON.parse(read('extension/manifest.json')).version,v);
+ const pkg=JSON.parse(read('package.json'));assert.equal(pkg.version,v);
+ assert.equal(pkg.private,true);assert.deepEqual(pkg.dependencies||{},{});
+ const lock=path.join(__dirname,'..','package-lock.json');
+ if(fs.existsSync(lock)){const data=JSON.parse(read('package-lock.json'));assert.equal(data.version,v);assert.equal(data.packages[''].version,v);}
  assert.equal(read('README.md').match(/^\*\*(\d+\.\d+\.\d+) RC1 —/m)?.[1],v);
 });
