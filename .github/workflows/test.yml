@@ -56,5 +56,17 @@ jobs:
           git diff --exit-code -- userscript/Microsoft-Store-Offline.user.js
           git hash-object userscript/Microsoft-Store-Offline.user.js
       - run: npm run lint
+      - name: Export formatter output for diagnosis (temporary)
+        shell: bash
+        run: |
+          npm exec -- prettier --write tests/source-layout.test.cjs tests/version.test.cjs tools/build.mjs
+          node --input-type=commonjs <<'NODE'
+          const fs=require('node:fs');
+          for(const path of ['tests/source-layout.test.cjs','tests/version.test.cjs','tools/build.mjs']){
+            const value=fs.readFileSync(path,'utf8');
+            for(let i=0;i<value.length;i+=3000)console.log('QUALITY_EXPORT '+JSON.stringify({path,offset:i,chunk:value.slice(i,i+3000)}));
+            console.log('QUALITY_END '+JSON.stringify({path,length:value.length}));
+          }
+          NODE
       - run: npm run format:check
       - run: npm test
