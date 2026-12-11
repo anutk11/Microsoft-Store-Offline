@@ -23,7 +23,10 @@ test("ordered lexical modules reproduce every committed userscript byte", () => 
   assert.deepEqual(collect(src).sort(), ["parts.json", ...parts].sort());
   const combined = Buffer.concat(parts.map((part) => fs.readFileSync(path.join(src, part))));
   const committed = fs.readFileSync(path.join(root, "userscript/Microsoft-Store-Offline.user.js"));
-  assert(combined.equals(committed), "Source module order or bytes differ from committed userscript");
+  assert(
+    combined.equals(committed),
+    "Source module order or bytes differ from committed userscript",
+  );
   const first = fs.readFileSync(path.join(src, parts[0]), "utf8");
   assert(first.startsWith("// ==UserScript==\n"));
   assert(first.includes("\n// ==/UserScript==\n"));

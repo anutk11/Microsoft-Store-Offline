@@ -27,10 +27,16 @@ if (
 // This keeps the original single lexical scope, initialization order,
 // Tampermonkey header, and native/MV3 build markers byte-for-byte intact.
 const imports = parts.map((part, i) => `import p${i} from ${JSON.stringify("./" + part)};`);
-const entry = imports.join("\n") + "\nexport default [" + parts.map((_, i) => "p" + i) + '].join("");';
+const entry =
+  imports.join("\n") + "\nexport default [" + parts.map((_, i) => "p" + i) + '].join("");';
 const linked = await build({
   absWorkingDir: root,
-  stdin: { contents: entry, resolveDir: sourceRoot, sourcefile: "storepack-entry.mjs", loader: "js" },
+  stdin: {
+    contents: entry,
+    resolveDir: sourceRoot,
+    sourcefile: "storepack-entry.mjs",
+    loader: "js",
+  },
   bundle: true,
   write: false,
   format: "esm",
@@ -53,9 +59,12 @@ if (
 }
 // Only esbuild-generated string literals and their join are executed here;
 // the StorePack runtime itself is parsed, never executed by the builder.
-const uri = "data:text/javascript;base64," + Buffer.from(linked.outputFiles[0].text).toString("base64");
+const uri =
+  "data:text/javascript;base64," + Buffer.from(linked.outputFiles[0].text).toString("base64");
 const { default: source } = await import(uri);
-const expected = Buffer.concat(await Promise.all(parts.map((p) => readFile(resolve(sourceRoot, p)))));
+const expected = Buffer.concat(
+  await Promise.all(parts.map((p) => readFile(resolve(sourceRoot, p)))),
+);
 const bytes = Buffer.from(source, "utf8");
 if (!bytes.equals(expected)) throw Error("esbuild did not preserve source bytes");
 const version = (await readFile(resolve(root, "VERSION"), "ascii")).trim();
