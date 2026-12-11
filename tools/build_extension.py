@@ -40,13 +40,13 @@ def transform(source):
       Promise.resolve(globalThis.StorePackHttpPermission()).then(granted=>{
         httpControl.checked=granted;
         invalidate();
-        if(!granted)downloadStatus.textContent='הרשאת HTTP לא ניתנה. ההורדה תשתמש ב-HTTPS בלבד.';
-      }).catch(()=>{downloadStatus.textContent='בקשת הרשאת HTTP נכשלה.';})
+        if(!granted)downloadStatus.textContent=t('הרשאת HTTP לא ניתנה. ההורדה תשתמש ב-HTTPS בלבד.');
+      }).catch(()=>{downloadStatus.textContent=t('בקשת הרשאת HTTP נכשלה.');})
         .finally(()=>{httpControl.disabled=false;});
     });""")
     replace("  setInterval(refresh,700);refresh();","  refresh();")
-    replace("אפשר מעבר ל-HTTP מקורי ממיקרוסופט אם HTTPS נכשל בתעבורה. HTTP אינו מוצפן; אימות SHA-256 חובה.",
-            "השתמש בקישורי HTTP מקוריים שפורסמו על ידי Microsoft, כאשר קיימים. HTTP אינו מוצפן; אימות SHA-256 חובה. נדרשת הרשאת דפדפן נפרדת.")
+    replace(" אפשר מעבר ל-HTTP מקורי ממיקרוסופט אם HTTPS נכשל בתעבורה. HTTP אינו מוצפן; אימות SHA-256 חובה.</label>",
+            " השתמש בקישורי HTTP מקוריים שפורסמו על ידי Microsoft, כאשר קיימים. HTTP אינו מוצפן; אימות SHA-256 חובה. נדרשת הרשאת דפדפן נפרדת.</label>")
     # The original planner is otherwise unchanged. Keep the existing hash,
     # range replay, archive and native-engine validations in both builds.
     return source
@@ -61,7 +61,8 @@ def main():
     source=(ROOT/"userscript/Microsoft-Store-Offline.user.js").read_text(encoding="utf-8")
     version=re.findall(r"^// @version\s+(\d+\.\d+\.\d+)\s*$",raw,re.M)
     match=STUB.search(raw)
-    if len(version)!=1 or not match:
+    canonical=(ROOT/"VERSION").read_text(encoding="ascii").strip()
+    if version!=[canonical] or not match:
         raise ValueError("Invalid source/version/engine marker")
     engines=json.loads(match.group(1))
     if a.fixture:
@@ -73,8 +74,10 @@ def main():
     dest.mkdir(exist_ok=False)
     for file in ("app.html","app.css","launch.js","worker.js","transport.js"):
         shutil.copyfile(ROOT/"extension"/file,dest/file)
+    shutil.copyfile(ROOT/"LICENSE",dest/"LICENSE")
     manifest=json.loads((ROOT/"extension/manifest.json").read_text(encoding="utf-8"))
-    manifest["version"]=version[0]
+    if manifest["version"]!=canonical:raise ValueError("Manifest version differs from VERSION")
+    manifest["version"]=canonical
     (dest/"manifest.json").write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
     # Reuse exactly the same verified compressed native bytes, but store them
     # as private extension resources instead of embedding base64 in JavaScript.

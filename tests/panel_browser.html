@@ -4,6 +4,7 @@ try{
  f.refresh('https://apps.microsoft.com/detail/9WZDNCRFHVN5');
  const host=document.getElementById('ms-offline-poc'),root=host.shadowRoot,q=id=>root.querySelector('#'+id);
  assert(root.querySelector('section').hidden,'panel initially closed');
+ assert(host.dir===(f.uiLanguage(navigator.language)==='he'?'rtl':'ltr'),'browser language direction');
  q('toggle').click();assert(!root.querySelector('section').hidden,'open panel');
  assert(root.querySelectorAll('.step').length===3,'three-step flow');
  assert(q('planPanel').hidden&&q('save').disabled&&q('cancel').disabled,'no unverified export');
@@ -33,6 +34,11 @@ try{
  f.refresh('https://apps.microsoft.com/detail/9PCFS5B6T72H');
  assert(document.getElementById('ms-offline-poc')!==host,'SPA product change remounts panel');
  assert(document.getElementById('ms-offline-poc').shadowRoot.querySelector('#arch').value==='arm64','manual override survives SPA navigation');
+ const beforeLang=document.getElementById('ms-offline-poc'),sel=beforeLang.shadowRoot.querySelector('#uiLanguage');
+ sel.value='he';sel.dispatchEvent(new Event('change'));
+ const he=document.getElementById('ms-offline-poc');assert(he.dir==='rtl'&&getComputedStyle(he).direction==='rtl'&&he.shadowRoot.querySelector('#check').textContent.includes('אתר'),'Hebrew UI');
+ const enSel=he.shadowRoot.querySelector('#uiLanguage');enSel.value='en';enSel.dispatchEvent(new Event('change'));
+ const en=document.getElementById('ms-offline-poc');assert(en.dir==='ltr'&&getComputedStyle(en).direction==='ltr'&&en.shadowRoot.querySelector('#check').textContent==='Find Store packages','English UI');
  f.refresh('https://apps.microsoft.com/home');assert(!document.getElementById('ms-offline-poc'),'nonproduct page removes panel');
  document.body.textContent='PANEL_BROWSER_PASS';
 }catch(e){document.body.textContent='PANEL_BROWSER_FAIL '+e.message}

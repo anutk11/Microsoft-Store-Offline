@@ -89,3 +89,16 @@ test('automatic exact case resolution and cache TTL expiry',async()=>{
  const n=calls;assert.equal((await w.lookupWinget(auto,'',get,s,()=>2000)).cached,true);assert.equal(calls,n);
  assert.equal((await w.lookupWinget(auto,'',get,s,()=>1000+8*3600*1000)).cached,false);assert(calls>n);
 });
+
+test('Winget URL validation rejects alternate repository, encoded paths, credentials and other API endpoints',()=>{
+ const sha='a'.repeat(40),prefix='https://api.github.com/repos/microsoft/winget-pkgs/';
+ for(const url of [
+ 'https://api.github.com/user',prefix+'issues',prefix+'contents/manifests/m?ref=master',
+ 'https://api.github.com/repos/microsoft/other/git/ref/heads/master',
+ 'https://raw.githubusercontent.com/other/winget-pkgs/'+sha+'/manifests/m/Microsoft/App/1.0/Microsoft.App.installer.yaml',
+ 'https://raw.githubusercontent.com/microsoft/winget-pkgs/'+sha+'/manifests/m/%2e%2e/evil.yaml',
+ 'https://api.github.com@evil.example/repos/microsoft/winget-pkgs/git/ref/heads/master',
+ prefix+'git/ref/heads/master?x=1',prefix+'git/ref/heads/master#x',
+ prefix+'contents/manifests/m/%2Fsecret?ref='+sha
+ ])assert.equal(w.wingetEndpoint(url),false,url);
+});
