@@ -34,3 +34,18 @@ jobs:
           google-chrome --headless --no-sandbox --disable-gpu --dump-dom "file://$PWD/tests/panel_browser.html" > /tmp/panel-browser.html
           cat /tmp/panel-browser.html
           grep -q '<body>PANEL_BROWSER_PASS</body>' /tmp/panel-browser.html
+
+  quality:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Install pinned development tools without lifecycle scripts
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm test

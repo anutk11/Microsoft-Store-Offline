@@ -9,11 +9,13 @@
   },
   "scripts": {
     "test": "node --test tests/*.test.cjs",
-    "lint": "node --check userscript/Microsoft-Store-Offline.user.js",
-    "format": "prettier --write package.json",
-    "build": "node --check userscript/Microsoft-Store-Offline.user.js"
+    "lint": "eslint userscript/Microsoft-Store-Offline.user.js extension/*.js tests/*.cjs eslint.config.mjs",
+    "format": "prettier --write package.json eslint.config.mjs .prettierrc.json",
+    "build": "node --check userscript/Microsoft-Store-Offline.user.js",
+    "format:check": "prettier --check package.json eslint.config.mjs .prettierrc.json"
   },
   "devDependencies": {
+    "eslint": "9.39.1",
     "prettier": "3.6.2"
   }
 }
