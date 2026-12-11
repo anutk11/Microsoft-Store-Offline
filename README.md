@@ -78,3 +78,7 @@ Replace the filename with each downloaded release asset and repeat (including `L
 ## Signing
 
 The generated outer EXE is unsigned by default. See [Signing the EXE](docs/SIGNING.md) for possible future Authenticode options and limitations.
+
+## Security and bug reports
+
+Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md). For ordinary reproducible defects, use the [bug report form](https://github.com/anutk11/Microsoft-Store-Offline/issues/new?template=bug.yml).
