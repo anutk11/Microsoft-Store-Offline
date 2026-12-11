@@ -12,5 +12,15 @@ export default [
     },
   },
   { files: ["**/*.mjs"], languageOptions: { sourceType: "module" } },
-  { ignores: ["node_modules/**", "dist/**", "build*/**", "extension-dist/**", "extension-fixture/**", "release/**", "candidate/**"] },
+  {
+    ignores: [
+      "node_modules/**",
+      "dist/**",
+      "build*/**",
+      "extension-dist/**",
+      "extension-fixture/**",
+      "release/**",
+      "candidate/**",
+    ],
+  },
 ];
