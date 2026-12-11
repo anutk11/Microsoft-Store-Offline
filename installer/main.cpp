@@ -398,10 +398,11 @@ static const wchar_t* signatureName(std::optional<PackageSignatureKind> kind) no
     default:return L"Unknown";
     }
 }
-static constexpr wchar_t storeLicenseCli[]=L"Note: First launch on machines without a cached/OEM Store license may require brief online reactive licensing (ClipSVC).";
+static constexpr wchar_t storeLicenseCli[]=L"Note: First launch of this Store-signed app on machines without a cached/OEM Store license may require brief online reactive licensing (ClipSVC).";
+static constexpr wchar_t storeLicenseCliHe[]=L"הערה: הפעלה ראשונה של אפליקציית Store חתומה עשויה לדרוש חיבור לרשת לבדיקת רישיון בהיעדר רישיון מקומי או OEM (ClipSVC).";
 static const wchar_t* storeLicenseGui(){
-    return tr(L"If this application does not open on a fully disconnected computer without a local Store license, its first launch may require a brief online Windows license check (no Microsoft account needed in the tested scenario).",
-        L"אם האפליקציה לא נפתחת במחשב מנותק לחלוטין ללא רישיון Store מקומי, ייתכן שנדרש חיבור קצר וחד-פעמי לרשת בהפעלה הראשונה לאימות רישיון Windows (ללא חשבון מיקרוסופט בתרחיש שנבדק).");
+    return tr(L"Installation succeeded. First launch of this Store-signed application may require a brief online Windows license check if there is no cached/OEM entitlement.",
+        L"ההתקנה הצליחה. הפעלה ראשונה של אפליקציה חתומת Store עשויה לדרוש חיבור קצר לרשת לבדיקת רישיון Windows, אם אין רישיון מקומי או OEM.");
 }
 static int deploy(const std::vector<Uri>& uris,const std::vector<Identity>& identities,bool bundle=false,bool allResources=false){
     require(!uris.empty()&&uris.size()==identities.size(),"Deployment identity count mismatch");
@@ -457,13 +458,15 @@ static int deploy(const std::vector<Uri>& uris,const std::vector<Identity>& iden
     installedSignature=queryMainSignature(manager,identities.front(),bundle);
     try{
         std::wcout<<L"SignatureKind="<<signatureName(installedSignature)<<L"\n";
-        if(installedSignature==PackageSignatureKind::Store)std::wcout<<storeLicenseCli<<L"\n";
+        if(installedSignature==PackageSignatureKind::Store)std::wcout<<storeLicenseCli<<L"\n"<<storeLicenseCliHe<<L"\n";
     }catch(...){} // Diagnostic output must not change the success result.
     return 0;
 }
 static constexpr wchar_t installerTitle[]=L"StorePack Offline";
 static std::wstring friendlyError(uint32_t code){
     switch(code){
+    case 0xD0000272u:return tr(L"During first launch after successful Store deployment, this can indicate an activation/licensing check requiring internet when no cached/OEM entitlement exists. Check the Store/Operational event log; this code alone does not prove installation failure or a licensing cause.",L"בהפעלה ראשונה לאחר התקנת Store מוצלחת, קוד זה עשוי להצביע על בדיקת רישיון הדורשת אינטרנט בהיעדר רישיון מקומי/OEM. בדקו את יומן Store/Operational; הקוד לבדו אינו מוכיח כשל התקנה או רישוי.");
+    case 0x800704CFu:return tr(L"Windows cannot reach the network. If installation succeeded and this occurs during first launch of a Store-signed app, an online license check may be needed without a cached/OEM entitlement. Check the event log and network; do not disable licensing or security.",L"Windows אינו מצליח להגיע לרשת. אם ההתקנה הצליחה והקוד מופיע בהפעלה ראשונה של אפליקציה חתומת Store, ייתכן שנדרשת בדיקת רישיון מקוונת בהיעדר רישיון מקומי/OEM. בדקו את היומן והרשת; אין לבטל רישוי או אבטחה.");
     case 0x80073D02u:return tr(L"Close the applications using these packages normally, then retry. No processes were forcibly closed.",L"יש לסגור את האפליקציות המשתמשות בחבילות ולנסות שוב. לא בוצעה סגירה כפויה.");
     case 0x80073D06u:return tr(L"A newer version is already installed. Keep the newer version; no downgrade or removal was attempted.",L"כבר מותקנת גרסה חדשה יותר. מומלץ להשאיר אותה; לא בוצע ניסיון להסרה או לשנמוך.");
     case 0x80073CF3u:return tr(L"Windows reported a dependency, conflict, or compatibility problem. Check the package versions and target architecture.",L"Windows דיווח על בעיית תלות, התנגשות או תאימות. יש לבדוק את גרסאות החבילות ואת ארכיטקטורת היעד.");
@@ -539,6 +542,10 @@ static void selfTest(){
     require(friendlyError(0x80073D06u).find(L"newer version")!=std::wstring::npos,"English newer-version translation");
     hebrewUi=true;require(friendlyError(0x80073D02u).find(L"יש לסגור")!=std::wstring::npos,"Hebrew error translation");
     require(friendlyError(0x80073D06u).find(L"גרסה חדשה יותר")!=std::wstring::npos,"Hebrew newer-version translation");
+    require(friendlyError(0xD0000272u).find(L"רישיון")!=std::wstring::npos,"Hebrew activation diagnostic");
+    require(friendlyError(0x800704CFu).find(L"\u05e8\u05e9\u05ea")!=std::wstring::npos,"Hebrew network diagnostic");
+    hebrewUi=false;require(friendlyError(0xD0000272u).find(L"first launch")!=std::wstring::npos,"English activation diagnostic");
+    require(friendlyError(0x800704CFu).find(L"network")!=std::wstring::npos,"English network diagnostic");
     hebrewUi=originalLanguage;
     const Identity app{L"App",L"CN=Test",false,false},framework{L"Framework",L"CN=Test",true,false},resourceIdentity{L"Resource",L"CN=Test",false,true};
     require(validDeploymentRoles({app})&&validDeploymentRoles({app,framework})&&!validDeploymentRoles({framework})&&!validDeploymentRoles({app,app})&&!validDeploymentRoles({app,resourceIdentity})&&!validDeploymentRoles({}),"deployment role validation");

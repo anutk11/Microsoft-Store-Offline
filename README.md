@@ -1,10 +1,12 @@
 # StorePack Offline
 
-**0.5.47 RC1 — release candidate, not a stable release.**
+**0.5.48 RC1 — release candidate, not a stable release.**
 
 An independent project, not affiliated with or endorsed by Microsoft. A single Tampermonkey userscript creates a standalone offline EXE for compatible Microsoft Store packages. It does not need a private server or a separately installed helper. Windows still enforces package trust, licensing and deployment policy.
 
 ## Download and use
+
+Prefer [GitHub Releases](https://github.com/anutk11/Microsoft-Store-Offline/releases) for tagged builds (public assets do not require a GitHub account). If no release has been published, use the CI artifacts below. Tags must match `VERSION`: `v0.5.48-rc1` publishes a prerelease, and `v0.5.48` publishes a regular release only when the maintainer intentionally creates that tag on main history. Verify the release `SHA256SUMS.txt` before use.
 
 Open the [Native installer workflow](https://github.com/anutk11/Microsoft-Store-Offline/actions/workflows/installer.yml), choose a successful run, and download the `release-candidate` artifact. It contains one universal ZIP supporting x64, x86 and ARM64. The browser estimates the current Windows architecture locally, shows the selected target, and permits manual override for another computer. Verify SHA-256 against the accompanying checksums, extract and import the included userscript into Tampermonkey on Chrome or Edge. The raw source userscript does not include native engines. See [START-HERE](docs/START-HERE.md) for instructions in English and Hebrew.
 
@@ -40,3 +42,39 @@ The user-reported 0.5.15 Calculator deployment reused five existing frameworks. 
 ## Development
 
 Node 22: `node --test tests/*.test.cjs`. Native builds require MSVC and the Windows SDK plus Python for resource generation. See [installer documentation](installer/README.md), [archive format](docs/ARCHIVE.md), [roadmap](docs/ROADMAP.md), [offline acceptance](docs/OFFLINE_TEST.md) and [Tampermonkey acceptance](docs/TAMPERMONKEY_TEST.md). Live CI publishes reports only, not Store app payloads. Diagnostic native binaries are never embedded or distributed in candidate ZIPs.
+
+## Optional Winget cross-check
+
+After Store discovery, explicitly request a search of Microsoft’s community `microsoft/winget-pkgs` repository. Anonymous GitHub code search is unavailable, so discovery is bounded to exact candidate directory paths (package family and publisher/name), with optional case-sensitive manual PackageIdentifier. Only numeric versions and supported multi-file installer manifests are considered; no exhaustive catalog search. Exact PFN, ProductId or exact normalized publisher + package name from the default en-US locale are required; ambiguous results are suppressed. HTTPS links and manifest SHA-256 are shown, not downloaded or verified against bytes. Win32 installer type is not proof of publisher provenance or full offline operation. MSIX/Appx signature kind and entitlement remain unknown until checked by Windows; the UI never promises ClipSVC independence for them. Verify the downloaded file and its publisher signature before running it. Requests are anonymous, restricted to the official repository, pinned to a commit, bounded, on demand, and cached for eight hours (including no match); rate limits fail quietly. Tampermonkey uses private GM storage, MV3 uses extension-origin storage and a restricted worker. Store packaging is unchanged.
+
+Branch CI also uploads an explicitly named `storepack-offline-mv3-preview` artifact for testing; main retains the existing release-candidate artifacts. No stable release is created.
+
+## License
+
+StorePack Offline source code is licensed under the [MIT License](LICENSE). Third-party Store packages retain their own licenses; this license does not grant rights to those packages.
+
+## Version source
+
+`VERSION` is canonical. Run `python tools/sync_version.py` after changing it; CI rejects drift in the checked-in userscript header, panel, manifest and README. Native resources and distribution builders read or validate against VERSION.
+
+GitHub permissions declare only the Winget repository paths, and extension CSP and both transport validators enforce the repository/path allowlist. Chromium ignores path components of host permissions, so they are not a path-level security boundary by themselves. Tampermonkey's @connect is host-level; the shared Winget endpoint validator restricts every request and rejects unexpected redirects.
+
+## Offline installation versus first launch
+
+Offline refers to transferring and installing verified local packages and available dependencies, not a promise of offline activation. A Store-signed app may need a brief online entitlement check at first launch without a cached/OEM license. In a user-reported clean Windows Sandbox with networking disabled, Media Player (Microsoft.ZuneMusic 11.2610.5.0) and four dependencies registered successfully with Status Ok; first launch failed with PLM `0xD0000272`, then ReactiveLicensing `0x800704cf`. Record deployment PASS and launch FAIL separately. Never disable ClipSVC, LicenseManager, TLS or signing policy. See [offline acceptance](docs/OFFLINE_TEST.md).
+
+עברית: אופליין מתייחס להתקנת החבילות והתלויות המאומתות. הפעלה ראשונה של אפליקציה חתומת Store עשויה לדרוש אינטרנט לבדיקת רישיון. בדיקת Media Player ב-Sandbox מנותק הצליחה בהתקנה ונכשלה בהפעלה הראשונה.
+
+## Verify release provenance
+
+For tagged releases produced by the release workflow, verify the checksums, then use the GitHub CLI with network access:
+
+```powershell
+gh attestation verify .\Microsoft-Store-Offline-0.5.48-rc1.zip --repo anutk11/Microsoft-Store-Offline --signer-workflow anutk11/Microsoft-Store-Offline/.github/workflows/release.yml
+```
+
+Replace the filename with each downloaded release asset and repeat (including `LICENSE` and `SHA256SUMS.txt`). The general syntax is `gh attestation verify <file> --repo anutk11/Microsoft-Store-Offline`. Only tagged releases are attested; branch previews intentionally are not. An optional `--signer-workflow` restriction pins verification to this release workflow. Attestations link a digest to the GitHub workflow; they are not Authenticode signatures and do not establish offline launch, publisher identity or safety of a third-party package. See [GitHub provenance documentation](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations).
+
+## Signing
+
+The generated outer EXE is unsigned by default. See [Signing the EXE](docs/SIGNING.md) for possible future Authenticode options and limitations.

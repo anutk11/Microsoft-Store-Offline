@@ -1,0 +1,195 @@
+name: Release distributions
+on:
+  push:
+    tags: ['v*']
+    branches: ['review/**']
+    paths:
+      - '.github/workflows/release.yml'
+      - 'tools/package_candidate.py'
+      - 'tools/release_checksums.py'
+  pull_request:
+    branches: ['review/winget-crosscheck', 'main']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Validate version and main ancestry
+        shell: bash
+        run: |
+          set -euo pipefail
+          v=$(cat VERSION)
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            python -c 'import os,re,pathlib; v=pathlib.Path("VERSION").read_text().strip(); assert re.fullmatch(r"v"+re.escape(v)+r"(?:-rc[1-9][0-9]*)?",os.environ["GITHUB_REF_NAME"]), "Tag does not match VERSION"'
+            git fetch --no-tags origin main
+            git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD
+          else
+            echo "Branch preview: no publishing and no attestation"
+          fi
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - run: node --check userscript/Microsoft-Store-Offline.user.js
+      - run: node --test tests/*.test.cjs
+      - name: Chromium acceptance
+        run: |
+          python tools/build_extension.py --script userscript/Microsoft-Store-Offline.user.js --out extension-fixture --fixture
+          npm install --no-save --ignore-scripts playwright@1.56.1
+          npx playwright install chromium
+          node tests/extension_browser.cjs extension-fixture/StorePack-Offline
+      - name: Browser regression fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          for entry in browser:BROWSER_XML_PASS dependencies:DEPENDENCY_FIXTURES_PASS range_browser:RANGE_BROWSER_PASS panel_browser:PANEL_BROWSER_PASS; do
+            file="${entry%:*}"; marker="${entry#*:}"
+            google-chrome --headless --no-sandbox --disable-gpu --virtual-time-budget=10000 --dump-dom "file://$PWD/tests/$file.html" > "/tmp/$file.html"
+            grep -q "<body>$marker</body>" "/tmp/$file.html"
+          done
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [manifest, archive]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Sanitized native parser acceptance
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          set -euo pipefail
+          python3 installer/tests/fuzz_seeds.py fuzz-corpus
+          flags=()
+          if [[ "${{ matrix.target }}" == archive ]]; then flags+=(-DMSO_FUZZ_ARCHIVE); fi
+          clang++ -std=c++17 -O1 -g -fno-omit-frame-pointer -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all "${flags[@]}" installer/tests/fuzz_parser.cpp -o fuzz-parser
+          ./fuzz-parser "fuzz-corpus/${{ matrix.target }}" -runs=50000 -max_len=65536 -timeout=5 -rss_limit_mb=1024 -seed=20261210
+  build:
+    needs: [validate, fuzz]
+    runs-on: windows-2022
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Compile all native engines and verify
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          foreach ($entry in @(@('x64','x64'),@('x86','Win32'),@('arm64','ARM64'))) {
+            $arch=$entry[0]; $platform=$entry[1]
+            cmake -S installer -B "build-$arch" -A $platform -DMSO_BUILD_DIAGNOSTICS=ON
+            cmake --build "build-$arch" --config Release
+            ./installer/tests/resources.ps1 -Exe "build-$arch/Release/StoreOfflineInstaller.exe"
+            if ($arch -ne 'arm64') {
+              python installer/tests/cli_stdio.py "build-$arch/Release/StoreOfflineInstallerDiagnostics.exe" --diagnostics
+              python installer/tests/cli_stdio.py "build-$arch/Release/StoreOfflineInstaller.exe"
+            }
+          }
+          $x64='build-x64/Release/StoreOfflineInstaller.exe'
+          $x86='build-x86/Release/StoreOfflineInstaller.exe'
+          $arm='build-arm64/Release/StoreOfflineInstaller.exe'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$dumpbin) { throw 'dumpbin not found' }
+          foreach ($exe in @($x64,$x86,$arm)) {
+            $imports = & $dumpbin.FullName /dependents $exe
+            if (($imports -join "`n") -match '(?i)(VCRUNTIME|MSVCP|MSVCR)[0-9_]+.*\.dll') { throw 'Dynamic VC runtime dependency' }
+          }
+          python installer/tests/archive_fixtures.py $x64
+          $makeappx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$makeappx) { throw 'makeappx not found' }
+          python installer/tests/embedded_fixtures.py $x64 $makeappx.FullName
+          ./installer/tests/offline_harness.ps1 -Exe $x64
+          node tests/write_overlay.cjs $x64 build-x64/test-overlay.exe
+          python -c "import subprocess; p=subprocess.run(['build-x64/Release/StoreOfflineInstaller.exe','--archive-check','build-x64/test-overlay.exe'],capture_output=True,text=True,timeout=30); print(p.stdout,p.stderr); assert p.returncode==0 and 'ARCHIVE_CHECK_PASS' in p.stdout"
+          python tools/embed_stub.py userscript/Microsoft-Store-Offline.user.js $x64 dist/Microsoft-Store-Offline.user.js --x86 $x86 --arm64 $arm
+          node --check dist/Microsoft-Store-Offline.user.js
+          node tests/verify_stubs.cjs dist/Microsoft-Store-Offline.user.js "x64=$x64" "x86=$x86" "arm64=$arm"
+          python tools/build_extension.py --script dist/Microsoft-Store-Offline.user.js --out extension-dist
+          Get-ChildItem extension-dist/StorePack-Offline/*.js | ForEach-Object { node --check $_.FullName }
+          node tests/verify_extension.cjs extension-dist/StorePack-Offline dist/Microsoft-Store-Offline.user.js "x64=$x64" "x86=$x86" "arm64=$arm"
+          $env:STOREPACK_TEST_ENGINE='extension-dist/StorePack-Offline/engine.js'
+          node --test tests/protocol.test.cjs tests/winget.test.cjs
+          Remove-Item Env:STOREPACK_TEST_ENGINE
+          $tagArgs=@()
+          if ($env:GITHUB_REF_TYPE -eq 'tag') { $tagArgs=@('--release-tag',$env:GITHUB_REF_NAME) }
+          python tools/package_candidate.py --source userscript/Microsoft-Store-Offline.user.js --multi dist/Microsoft-Store-Offline.user.js --guide docs/START-HERE.md --commit "$env:GITHUB_SHA" --run-id "$env:GITHUB_RUN_ID" --out candidate @tagArgs
+          New-Item -ItemType Directory -Path release | Out-Null
+          Copy-Item candidate/*.zip release/
+          Copy-Item extension-dist/*.zip release/
+          Copy-Item dist/Microsoft-Store-Offline.user.js release/
+          Copy-Item LICENSE release/
+          python tools/release_checksums.py release
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tagged-release
+          path: release/
+          if-no-files-found: error
+  attest:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: tagged-release
+          path: release
+      - name: Verify release asset checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release
+          sha256sum --strict --check SHA256SUMS.txt
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: release/*
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: attest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: tagged-release
+          path: release
+      - name: Verify and publish tagged release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd release
+          sha256sum --strict --check SHA256SUMS.txt
+          args=()
+          if [[ "$GITHUB_REF_NAME" == *-rc* ]]; then args+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "StorePack Offline $GITHUB_REF_NAME" --notes "Verified CI distribution. Outer installer is unsigned; offline first launch is not guaranteed." "${args[@]}" -- *.zip *.user.js LICENSE SHA256SUMS.txt

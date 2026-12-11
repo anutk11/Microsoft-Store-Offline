@@ -15,9 +15,13 @@
       (u.hostname==='storeedgefd.dsx.mp.microsoft.com'&&/^\/v9\.0\/(?:products|packageManifests)\/[A-Z0-9]{12,16}$/i.test(u.pathname)));
     const payload=u.protocol==='https:'&&(/\.(?:delivery\.mp\.microsoft\.com|download\.windowsupdate\.com)$/.test(u.hostname));
     const http=u.protocol==='http:'&&/^(?:[a-z0-9-]+\.)*dl\.delivery\.mp\.microsoft\.com$/.test(u.hostname)&&/^\/filestreamingservice\/files\/[a-z0-9-]+$/i.test(u.pathname);
+    const github=u.protocol==='https:'&&((u.hostname==='api.github.com'&&(u.pathname==='/repos/microsoft/winget-pkgs/git/ref/heads/master'&&!u.search||/^\/repos\/microsoft\/winget-pkgs\/contents\/manifests\/[a-z0-9](?:\/[A-Za-z0-9][A-Za-z0-9.-]{0,119}){0,9}$/.test(u.pathname)&&/^\?ref=[a-f0-9]{40}$/.test(u.search)))||(u.hostname==='raw.githubusercontent.com'&&/^\/microsoft\/winget-pkgs\/[a-f0-9]{40}\/manifests\/[a-z0-9](?:\/[A-Za-z0-9][A-Za-z0-9.-]{0,119}){2,10}\.yaml$/.test(u.pathname)&&!u.search));
     let cap=LIMIT;
     if(soap){
       if(method!=='POST'||typeof o.data!=='string'||o.data.length>1024*1024||!headers.get('content-type')?.startsWith('application/soap+xml')||o.responseType)throw Error('Invalid SOAP request');
+    }else if(github){
+      if(method!=='GET'||o.data||o.responseType||[...headers].some(([k])=>k!=='accept'))throw Error('Invalid Winget request');
+      cap=2*1024*1024;
     }else if(catalog){
       if(method!=='GET'||o.data||o.responseType)throw Error('Invalid catalog request');
     }else if(payload||http){
@@ -33,7 +37,7 @@
     for(const [k] of headers)if(!['accept','content-type','range','accept-encoding'].includes(k))throw Error('Disallowed header');
     // Browser controls Accept-Encoding; shared parser rejects encoded ranges.
     headers.delete('accept-encoding');
-    return {url:u.href,method,headers,cap,http};
+    return {url:u.href,method,headers,cap,http,github};
   }
   async function boundedBody(response,cap,progress){
     if(!response.body)return new Uint8Array();
@@ -83,6 +87,8 @@
   }
   if(typeof module==='object'&&module.exports)module.exports={validateRequest,boundedBody,request};
   else{
+    Object.defineProperty(globalThis,'StorePackValidateRequest',{value:validateRequest,writable:false,configurable:false});
+    Object.defineProperty(globalThis,'StorePackWingetFetch',{value:async url=>{const result=await chrome.runtime.sendMessage({type:'winget-fetch',url});if(!result?.ok)throw Error('Winget network unavailable');return {status:result.status,text:result.text};},writable:false,configurable:false});
     Object.defineProperty(globalThis,'GM_xmlhttpRequest',{value:request,writable:false,configurable:false});
     Object.defineProperty(globalThis,'StorePackOriginalHttpMode',{value:()=>true,writable:false,configurable:false});
     Object.defineProperty(globalThis,'StorePackLoadStub',{value:async(resource,size)=>{

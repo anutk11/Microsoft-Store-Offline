@@ -18,6 +18,8 @@ const hint={file:'main.msix',identity:'Example.App_1.0.0.0_x64__0000000000000',s
 assert.deepEqual(f.archiveManifest([hint]),u.archiveManifest([hint]));
 assert.equal(f.archiveManifest([hint]).version,3);
 console.log('MV3_SHARED_LICENSING_PASS');
+for(const key of ['parseWingetYaml','wingetInstallerRows','wingetEndpoint','lookupWinget','wingetHashCommand'])assert.equal(typeof f[key],'function');
+assert.equal(f.wingetHashCommand('a'.repeat(64)),u.wingetHashCommand('a'.repeat(64)));
 const load=async(resource,size)=>{
  const b=fs.readFileSync(path.join(root,resource));assert.equal(b.length,size);
  return new Uint8Array(b);

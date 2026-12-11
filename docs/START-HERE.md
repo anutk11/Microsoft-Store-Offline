@@ -39,3 +39,9 @@ Repository: https://github.com/anutk11/Microsoft-Store-Offline
 For an original signed app bundle, the graphical consent dialog offers an unchecked option to install all languages and display resources included in the bundle. The standard Windows applicability selection remains the default. Selecting the option uses Windows DeploymentOptions.InstallAllResources and may use more disk space; it does not download missing files or override signing/licensing policy. Standard CLI deployment retains the default behavior; the explicit bundle-only --cli-all-resources option is available for acceptance testing and still requires INSTALL consent. Independently delivered resource packages are still inventory-only; they are not passed as framework dependencies. This option needs a real offline bundle deployment and registration check.
 
 בחבילות Bundle ניתן לסמן בחלון ההתקנה התקנת כל השפות ומשאבי התצוגה הכלולים בחבילה. האפשרות כבויה כברירת מחדל, ו-Windows ממשיך לבדוק חתימות ורישוי. חבילות משאבים חיצוניות עדיין אינן מותקנות במסלול זה.
+
+## Public release downloads
+
+Use https://github.com/anutk11/Microsoft-Store-Offline/releases for tagged releases; assets are public and do not require signing in. Until a tag has been published, CI artifacts remain the preview download route. Verify `SHA256SUMS.txt` against the downloaded assets. Do not treat an RC as a stable release.
+
+עברית: קובצי Releases זמינים להורדה ללא חשבון GitHub לאחר פרסום תג. לפני השימוש בדקו SHA-256; גרסת RC אינה גרסה יציבה.

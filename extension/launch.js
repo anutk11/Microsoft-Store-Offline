@@ -15,9 +15,19 @@
   document.getElementById('empty').hidden=!!id;
   // Only a validated ID is handed to the existing application engine.
   Object.defineProperty(globalThis,'StorePackProductUrl',{value:()=>id?'https://apps.microsoft.com/detail/'+id:'',writable:false,configurable:false});
+  let translateShell=value=>value;
+  const shellLanguage=document.getElementById('shellLanguage');
+  Object.defineProperty(globalThis,'StorePackLocalizeShell',{value:(lang,translate,onLanguage)=>{
+    translateShell=translate;document.documentElement.lang=lang;document.documentElement.dir=lang==='he'?'rtl':'ltr';
+    for(const el of document.querySelectorAll('[data-i18n]'))el.textContent=translate(el.dataset.i18n);
+    document.getElementById('shellLanguageLabel').hidden=!!id;shellLanguage.value=lang;
+    shellLanguage.onchange=()=>onLanguage(shellLanguage.value);
+    const status=document.getElementById('formStatus');
+    if(status.textContent)status.textContent=translate('יש להזין קישור תקין מחנות Microsoft או מזהה מוצר.');
+  },writable:false,configurable:false});
   form.addEventListener('submit',e=>{
     e.preventDefault();const next=parseProduct(product.value);
-    if(!next){document.getElementById('formStatus').textContent='יש להזין קישור תקין מחנות Microsoft או מזהה מוצר.';return;}
+    if(!next){document.getElementById('formStatus').textContent=translateShell('יש להזין קישור תקין מחנות Microsoft או מזהה מוצר.');return;}
     if(next===id)return;
     location.href=chrome.runtime.getURL('app.html')+'?id='+encodeURIComponent(next);
   });
