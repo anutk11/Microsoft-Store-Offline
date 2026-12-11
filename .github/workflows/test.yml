@@ -46,6 +46,15 @@ jobs:
           node-version: '22'
       - name: Install pinned development tools without lifecycle scripts
         run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify version synchronization and generated userscript
+        shell: bash
+        run: |
+          python tools/sync_version.py
+          git diff --exit-code
+          npm run build -- --check
+          npm run build
+          git diff --exit-code -- userscript/Microsoft-Store-Offline.user.js
+          git hash-object userscript/Microsoft-Store-Offline.user.js
       - run: npm run lint
       - run: npm run format:check
       - run: npm test

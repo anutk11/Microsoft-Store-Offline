@@ -1,0 +1,34 @@
+  function unsupportedDependencyMessage(m){
+    if(m.hostRequirements?.length)return 'HostRuntimeDependency requires a separate host application deployment plan: '+m.hostRequirements.map(x=>x.name+' >= '+x.min).join(', ');
+    if(m.unsupported?.length)return 'Unsupported dependency types: '+[...new Set(m.unsupported)].join(', ');
+    return '';
+  }
+  function targetCompatible(m,arch,os){
+    return !m.resource&&!m.unsupported.length&&(m.architecture===arch||m.architecture==='neutral')&&m.families.some(f=>['Windows.Desktop','Windows.Universal'].includes(f.name)&&compareVersion(os,f.min)>=0);
+  }
+  const familyKey=m=>m.name.toLowerCase()+'\0'+m.publisher;
+  function solveDependencies(main,candidates,arch,os){
+    need(['x64','x86','arm64'].includes(arch),'Invalid target architecture');version(os);
+    need(!main.manifest.framework&&targetCompatible(main.manifest,arch,os),unsupportedDependencyMessage(main.manifest)||'Main application not compatible with target');
+    let steps=0;
+    const eligible=candidates.filter(c=>c.manifest.framework&&targetCompatible(c.manifest,arch,os));
+    function search(pending,selected,edges){
+      need(++steps<=4096,'Dependency search limit exceeded');
+      if(!pending.length)return selected;
+      const [next,...rest]=pending,dep=next.dep,key=familyKey(dep);
+      if(dep.optional)return search(rest,selected,edges);
+      const options=selected.has(key)?[selected.get(key)]:eligible.filter(c=>familyKey(c.manifest)===key).sort((a,b)=>compareVersion(b.manifest.version,a.manifest.version)||Number(b.manifest.architecture===arch)-Number(a.manifest.architecture===arch));
+      for(const option of options){
+        if(compareVersion(option.manifest.version,dep.min)<0)continue;
+        if(next.ancestors.includes(key))continue;
+        if(selected.has(key)){const r=search(rest,selected,edges);if(r)return r;continue;}
+        const s=new Map(selected);s.set(key,option);
+        const more=option.manifest.requirements.map(d=>({dep:d,ancestors:[...next.ancestors,key]}));
+        const r=search([...more,...rest],s,edges);if(r)return r;
+      }
+      return null;
+    }
+    const chosen=search(main.manifest.requirements.map(dep=>({dep,ancestors:[familyKey(main.manifest)]})),new Map(),[]);
+    need(chosen,'Missing, conflicting, or cyclic required framework dependencies');
+    return {main,dependencies:[...chosen.values()],status:'manifest-plan-unverified'};
+  }

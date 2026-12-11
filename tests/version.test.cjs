@@ -9,6 +9,8 @@ test("VERSION is canonical and all checked-in mirrors agree", () => {
   const script = read("userscript/Microsoft-Store-Offline.user.js");
   assert.equal(script.match(/^\/\/ @version\s+(\S+)$/m)?.[1], v);
   assert.equal(script.match(/StorePack Offline · (\d+\.\d+\.\d+) · Windows/)?.[1], v);
+  assert.equal(read("src/header.jsfrag").match(/^\/\/ @version\s+(\S+)$/m)?.[1], v);
+  assert.equal(read("src/ui/panel.jsfrag").match(/StorePack Offline · (\d+\.\d+\.\d+) · Windows/)?.[1], v);
   assert.equal(JSON.parse(read("extension/manifest.json")).version, v);
   const pkg = JSON.parse(read("package.json"));
   assert.equal(pkg.version, v);

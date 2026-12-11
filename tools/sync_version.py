@@ -8,6 +8,8 @@ if not re.fullmatch(r"\d+\.\d+\.\d+",v):
     raise ValueError("Invalid VERSION")
 for path,patterns in {
     "userscript/Microsoft-Store-Offline.user.js":[(r"(?m)^(// @version\s+)\d+\.\d+\.\d+$",r"\g<1>"+v),(r"(StorePack Offline · )\d+\.\d+\.\d+( · Windows)",r"\g<1>"+v+r"\g<2>")],
+    "src/header.jsfrag":[(r"(?m)^(// @version\s+)\d+\.\d+\.\d+$",r"\g<1>"+v)],
+    "src/ui/panel.jsfrag":[(r"(StorePack Offline · )\d+\.\d+\.\d+( · Windows)",r"\g<1>"+v+r"\g<2>")],
     "extension/manifest.json":[(r'("version": ")\d+\.\d+\.\d+(")',r"\g<1>"+v+r"\g<2>")],
     "package.json":[(r'(?m)^(  "version": ")\d+\.\d+\.\d+(")',r"\g<1>"+v+r"\g<2>")],
     "README.md":[(r"(?m)^(\*\*)\d+\.\d+\.\d+( RC1 —)",r"\g<1>"+v+r"\g<2>")]

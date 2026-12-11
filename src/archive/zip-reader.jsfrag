@@ -1,0 +1,70 @@
+  function zip64Extra(extra,values){
+    let p=0,found=null;
+    while(p<extra.length){
+      need(p+4<=extra.length,'Truncated ZIP extra');
+      const id=u16(extra,p),n=u16(extra,p+2);p+=4;need(n<=extra.length-p,'Truncated ZIP extra payload');
+      if(id===1){need(!found,'Duplicate ZIP64 extra');found=extra.subarray(p,p+n);}p+=n;
+    }
+    let q=0;return values.map(v=>{if(v!==0xffffffff)return v;need(found&&q+8<=found.length,'Missing ZIP64 extra value');const x=u64(found,q);q+=8;return x;});
+  }
+  async function zipDirectory(source){
+    need(source.size>=22,'Not a ZIP archive');
+    const n=Math.min(source.size,65557),tail=await readExact(source,source.size-n,n);
+    let e=-1;
+    for(let p=n-22;p>=0;p--)if(u32(tail,p)===0x06054b50&&p+22+u16(tail,p+20)===n){e=p;break;}
+    need(e>=0,'ZIP end not found');
+    const eAbs=source.size-n+e;
+    need(u16(tail,e+4)===0&&u16(tail,e+6)===0&&u16(tail,e+8)===u16(tail,e+10),'Multi-disk ZIP unsupported');
+    let count=u16(tail,e+10),size=u32(tail,e+12),offset=u32(tail,e+16),end=eAbs;
+    if(count===65535||size===0xffffffff||offset===0xffffffff){
+      const l=await readExact(source,eAbs-20,20);need(u32(l,0)===0x07064b50&&u32(l,4)===0&&u32(l,16)===1,'Invalid ZIP64 locator');
+      const z=u64(l,8),r=await readExact(source,z,56);
+      need(u32(r,0)===0x06064b50&&u64(r,4)===44&&z+56===eAbs-20&&u32(r,16)===0&&u32(r,20)===0&&u64(r,24)===u64(r,32),'Invalid ZIP64 end');
+      const nc=u64(r,32),ns=u64(r,40),no=u64(r,48);
+      need((count===65535||count===nc)&&(size===0xffffffff||size===ns)&&(offset===0xffffffff||offset===no),'ZIP64 end mismatch');
+      count=nc;size=ns;offset=no;end=z;
+    }
+    need(count>0&&count<=30000&&size<=zipLimit&&offset<=end&&size===end-offset,'ZIP central directory exceeds limits or is malformed');
+    const b=await readExact(source,offset,size),entries=new Map();
+    let p=0;
+    for(let i=0;i<count;i++){
+      need(p+46<=b.length&&u32(b,p)===0x02014b50,'Invalid central ZIP entry');
+      const flags=u16(b,p+8),method=u16(b,p+10),crc=u32(b,p+16);
+      const n=u16(b,p+28),x=u16(b,p+30),c=u16(b,p+32);
+      need(n>0&&n<=4096&&p+46+n+x+c<=b.length&&u16(b,p+34)===0,'Invalid ZIP entry fields');
+      const name=decodeZipText(textDecoder,b.subarray(p+46,p+46+n));
+      const [uncompressed,compressed,local]=zip64Extra(b.subarray(p+46+n,p+46+n+x),[u32(b,p+24),u32(b,p+20),u32(b,p+42)]);
+      need(local<offset&&compressed<=offset-local,'ZIP entry outside data area');
+      const key=name.toLowerCase();need(!entries.has(key),'Duplicate ZIP entry');
+      entries.set(key,{name,flags,method,crc,uncompressed,compressed,local,central:offset});p+=46+n+x+c;
+    }
+    need(p===b.length,'Trailing ZIP central data');return entries;
+  }
+  async function entrySource(source,entry){
+    need(entry&&!(entry.flags&~0x80e)&&[0,8].includes(entry.method),'Unsupported ZIP entry flags or method');
+    const h=await readExact(source,entry.local,30);
+    need(u32(h,0)===0x04034b50&&u16(h,6)===entry.flags&&u16(h,8)===entry.method,'ZIP local header mismatch');
+    const n=u16(h,26),x=u16(h,28);need(n>0&&n<=4096&&x<=65535,'Invalid local name or extra');
+    const name=decodeZipText(textDecoder,await readExact(source,entry.local+30,n));
+    need(name===entry.name,'ZIP local filename mismatch');
+    const data=entry.local+30+n+x;
+    need(data<=entry.central&&entry.compressed<=entry.central-data,'ZIP entry crosses central directory');
+    return subSource(source,data,entry.compressed);
+  }
+  async function manifestEntry(source,entry){
+    need(entry&&entry.uncompressed>0&&entry.uncompressed<=manifestLimit&&entry.compressed>0&&entry.compressed<=manifestLimit,'Missing or oversized manifest');
+    const region=await entrySource(source,entry),b=await readExact(region,0,region.size);
+    let out=b;
+    if(entry.method===8){
+      const reader=new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+      const chunks=[];let total=0;
+      try{for(;;){const {done,value}=await reader.read();if(done)break;total+=value.length;need(total<=entry.uncompressed&&total<=manifestLimit,'Manifest inflate limit exceeded');chunks.push(value);}}
+      catch(e){await reader.cancel().catch(()=>{});throw e;}
+      finally{reader.releaseLock();}
+      out=new Uint8Array(total);let off=0;for(const chunk of chunks){out.set(chunk,off);off+=chunk.length;}
+    }
+    need(out.length===entry.uncompressed&&crc32(out)===entry.crc,'Manifest size or CRC mismatch');
+    // XML in Windows packages may be UTF-8 or UTF-16 with a BOM.
+    const encoding=out[0]===255&&out[1]===254?'utf-16le':out[0]===254&&out[1]===255?'utf-16be':'utf-8';
+    return decodeZipText(new TextDecoder(encoding,{fatal:true}),out);
+  }

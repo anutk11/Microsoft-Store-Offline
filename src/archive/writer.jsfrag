@@ -1,0 +1,104 @@
+  const shaK=Uint32Array.from([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
+  const rotr=(x,n)=>(x>>>n)|(x<<(32-n));
+  class Sha256{
+    constructor(){this.h=Uint32Array.from([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);this.buf=new Uint8Array(64);this.used=0;this.bytes=0n;this.w=new Uint32Array(64);this.finished=false;}
+    block(b,off){
+      const w=this.w,d=new DataView(b.buffer,b.byteOffset+off,64);
+      for(let i=0;i<16;i++)w[i]=d.getUint32(i*4);
+      for(let i=16;i<64;i++){const a=w[i-15],z=w[i-2];w[i]=(w[i-16]+(rotr(a,7)^rotr(a,18)^(a>>>3))+w[i-7]+(rotr(z,17)^rotr(z,19)^(z>>>10)))>>>0;}
+      let [a,c,e,g,j,k,l,m]=this.h;
+      for(let i=0;i<64;i++){
+        const t1=(m+(rotr(j,6)^rotr(j,11)^rotr(j,25))+((j&k)^(~j&l))+shaK[i]+w[i])>>>0;
+        const t2=((rotr(a,2)^rotr(a,13)^rotr(a,22))+((a&c)^(a&e)^(c&e)))>>>0;
+        m=l;l=k;k=j;j=(g+t1)>>>0;g=e;e=c;c=a;a=(t1+t2)>>>0;
+      }
+      const v=[a,c,e,g,j,k,l,m];for(let i=0;i<8;i++)this.h[i]=(this.h[i]+v[i])>>>0;
+    }
+    update(b){
+      need(!this.finished&&b instanceof Uint8Array,'Invalid hash update');this.bytes+=BigInt(b.length);
+      let p=0;
+      if(this.used){const n=Math.min(64-this.used,b.length);this.buf.set(b.subarray(0,n),this.used);this.used+=n;p+=n;if(this.used===64){this.block(this.buf,0);this.used=0;}}
+      while(p+64<=b.length){this.block(b,p);p+=64;}
+      if(p<b.length){this.buf.set(b.subarray(p),0);this.used=b.length-p;}return this;
+    }
+    finish(){
+      need(!this.finished,'Hash already finished');const bits=this.bytes*8n;need(bits<2n**64n,'Hash length overflow');
+      const pad=new Uint8Array(this.used<56?64-this.used:128-this.used);pad[0]=128;new DataView(pad.buffer).setBigUint64(pad.length-8,bits);this.update(pad);this.finished=true;
+      return Array.from(this.h,x=>x.toString(16).padStart(8,'0')).join('');
+    }
+  }
+  const enc=new TextEncoder();
+  function record(n,fill){const b=new Uint8Array(n);fill(new DataView(b.buffer),b);return b;}
+  function crcUpdate(c,b){for(const x of b)c=(c>>>8)^zipCrcTable[(c^x)&255];return c>>>0;}
+  function validArchiveName(n){return n==='manifest.json'||/^(?:main|dep-\d{3})\.(?:appx|msix|appxbundle|msixbundle)$/.test(n);}
+  function validFullName(n){return typeof n==='string'&&/^[A-Za-z0-9.-]{3,50}_\d{1,5}(?:\.\d{1,5}){3}_(?:x64|x86|arm64|arm|neutral)_(?:[A-Za-z0-9.-]*|~)_[a-z0-9]{13}$/i.test(n);}
+  class ZipWriter{
+    constructor(sink,prefixLength=0){need(Number.isSafeInteger(prefixLength)&&prefixLength>=0,'Invalid prefix size');this.sink=sink;this.base=BigInt(prefixLength);this.pos=0n;this.entries=[];this.names=new Set();this.done=false;this.failed=false;}
+    async write(b){await this.sink.write(b);this.pos+=BigInt(b.length);}
+    async add(name,size,source,expected){
+      need(!this.done&&!this.failed&&this.entries.length<129&&validArchiveName(name)&&!this.names.has(name),'Invalid or duplicate archive entry');
+      need(Number.isSafeInteger(size)&&size>0&&/^[a-f0-9]{64}$/.test(expected),'Invalid entry size or SHA-256');
+      this.failed=true;const n=enc.encode(name),local=this.pos,z=BigInt(size);
+      const header=record(30+n.length+20,(d,b)=>{
+        d.setUint32(0,0x04034b50,true);d.setUint16(4,45,true);d.setUint16(6,0x808,true);
+        d.setUint32(18,0xffffffff,true);d.setUint32(22,0xffffffff,true);d.setUint16(26,n.length,true);d.setUint16(28,20,true);b.set(n,30);
+        let p=30+n.length;d.setUint16(p,1,true);d.setUint16(p+2,16,true);d.setBigUint64(p+4,z,true);d.setBigUint64(p+12,z,true);
+      });
+      await this.write(header);
+      let received=0,crc=0xffffffff;const sha=new Sha256();
+      for await(const b of source){
+        need(b instanceof Uint8Array&&b.length>0&&b.length<=zipLimit&&b.length<=size-received,'Invalid download chunk size');
+        received+=b.length;sha.update(b);crc=crcUpdate(crc,b);await this.write(b);
+      }
+      need(received===size,'Download size mismatch');need(sha.finish()===expected,'Download SHA-256 mismatch');
+      crc=(crc^0xffffffff)>>>0;
+      await this.write(record(24,d=>{d.setUint32(0,0x08074b50,true);d.setUint32(4,crc,true);d.setBigUint64(8,z,true);d.setBigUint64(16,z,true);}));
+      this.entries.push({n,local,z,crc});this.names.add(name);this.failed=false;
+    }
+    async finish(){
+      need(!this.done&&!this.failed&&this.names.has('manifest.json')&&[...this.names].filter(n=>n.startsWith('main.')).length===1,'Invalid archive contents');
+      this.done=true;const cd=this.pos;
+      for(const {n,local,z,crc} of this.entries){
+        await this.write(record(46+n.length+28,(d,b)=>{
+          d.setUint32(0,0x02014b50,true);d.setUint16(4,45,true);d.setUint16(6,45,true);d.setUint16(8,0x808,true);d.setUint32(16,crc,true);
+          d.setUint32(20,0xffffffff,true);d.setUint32(24,0xffffffff,true);d.setUint16(28,n.length,true);d.setUint16(30,28,true);d.setUint32(42,0xffffffff,true);b.set(n,46);
+          const p=46+n.length;d.setUint16(p,1,true);d.setUint16(p+2,24,true);d.setBigUint64(p+4,z,true);d.setBigUint64(p+12,z,true);d.setBigUint64(p+20,local,true);
+        }));
+      }
+      const cdSize=this.pos-cd,e64=this.pos,count=BigInt(this.entries.length);
+      await this.write(record(56,d=>{d.setUint32(0,0x06064b50,true);d.setBigUint64(4,44n,true);d.setUint16(12,45,true);d.setUint16(14,45,true);d.setBigUint64(24,count,true);d.setBigUint64(32,count,true);d.setBigUint64(40,cdSize,true);d.setBigUint64(48,cd,true);}));
+      await this.write(record(20,d=>{d.setUint32(0,0x07064b50,true);d.setBigUint64(8,e64,true);d.setUint32(16,1,true);}));
+      const length=this.pos+46n;
+      await this.write(record(46,(d,b)=>{d.setUint32(0,0x06054b50,true);d.setUint16(8,0xffff,true);d.setUint16(10,0xffff,true);d.setUint32(12,0xffffffff,true);d.setUint32(16,0xffffffff,true);d.setUint16(20,24,true);b.set(enc.encode('MSOZIP01'),22);d.setBigUint64(30,this.base,true);d.setBigUint64(38,length,true);}));
+      return this.pos;
+    }
+  }
+  function publisherId(publisher){
+    // Windows publisher ID: first 64 SHA-256 bits of UTF-16LE, encoded with Windows base32.
+    const b=new Uint8Array(publisher.length*2),d=new DataView(b.buffer);
+    for(let i=0;i<publisher.length;i++)d.setUint16(i*2,publisher.charCodeAt(i),true);
+    const hex=new Sha256().update(b).finish().slice(0,16);
+    let value=BigInt('0x'+hex)<<1n,out='';const alphabet='0123456789abcdefghjkmnpqrstvwxyz';
+    for(let i=12;i>=0;i--)out+=alphabet[Number((value>>BigInt(i*5))&31n)];
+    return out;
+  }
+  function packagePlan(plan){
+    need(plan?.status==='manifest-plan-unverified','Missing dependency plan');
+    need(!plan.warnings?.length,'Uninspected candidates; review before packaging');
+    const chosen=[plan.main,...plan.dependencies],identities=new Set();
+    need(chosen.length<=128,'Too many packages');
+    return chosen.map(({file,manifest,ranges=[],allowHttp=false},i)=>{
+      const ext=file.name.split('.').pop().toLowerCase(),identity=file.identifier;
+      need(['appx','msix','appxbundle','msixbundle'].includes(ext)&&file.kind==='msix'&&payloadUrl(file,allowHttp),'Unsupported package candidate');
+      need(validFullName(identity),'Missing exact FE3 package full name');
+      const [name,v,arch,resource,publisher]=identity.split('_'),bundle=ext.endsWith('bundle');
+      need(name.toLowerCase()===manifest.name.toLowerCase()&&compareVersion(v,bundle?manifest.bundleVersion:manifest.version)===0&&publisher.toLowerCase()===publisherId(manifest.publisher),'FE3/manifest identity mismatch');
+      need(bundle?arch==='neutral'&&resource==='~':arch===manifest.architecture&&!resource,'Unexpected bundle/resource identity');
+      const digest=file.sha256;
+      need(typeof digest==='string'&&/^[a-f0-9]{64}$/.test(digest),'No SHA-256 in FE3 metadata; cannot create verified archive');
+      need(Number.isSafeInteger(file.size)&&file.size>0,'Missing package size');
+      need(!identities.has(identity.toLowerCase()),'Duplicate package identity');identities.add(identity.toLowerCase());
+      need(!allowHttp||!originalHttpCdn(file.httpUrl)||ranges.length>0,'HTTP export requires recorded manifest ranges');
+      return {file:(i===0?'main':'dep-'+String(i).padStart(3,'0'))+'.'+ext,sha256:digest,identity,url:file.url,httpUrl:file.httpUrl,allowHttp,ranges,size:file.size,kind:'msix',updateId:file.updateId,revision:file.revision,digest:file.digest,origin:file.origin,...(i===0&&plan.targetArch?{targetArch:plan.targetArch,...(file.origin?{mainKind:'store-msix'}:{}),displayName:safeDisplayName(plan.displayName)||safeDisplayName(manifest.displayName)||manifest.name}: {})};
+    });
+  }

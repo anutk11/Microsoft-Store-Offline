@@ -9,10 +9,10 @@
   },
   "scripts": {
     "test": "node --test tests/*.test.cjs",
-    "lint": "eslint userscript/Microsoft-Store-Offline.user.js extension/*.js tests/*.cjs eslint.config.mjs",
-    "format": "prettier --write package.json eslint.config.mjs .prettierrc.json extension/*.js tests/*.cjs",
-    "build": "node --check userscript/Microsoft-Store-Offline.user.js",
-    "format:check": "prettier --check package.json eslint.config.mjs .prettierrc.json extension/*.js tests/*.cjs"
+    "lint": "eslint userscript/Microsoft-Store-Offline.user.js extension/*.js tests/*.cjs eslint.config.mjs tools/*.mjs",
+    "format": "prettier --write package.json eslint.config.mjs .prettierrc.json extension/*.js tests/*.cjs tools/*.mjs",
+    "build": "node tools/build.mjs",
+    "format:check": "prettier --check package.json eslint.config.mjs .prettierrc.json extension/*.js tests/*.cjs tools/*.mjs"
   },
   "devDependencies": {
     "esbuild": "0.25.12",
