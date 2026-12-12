@@ -1,0 +1,14 @@
+  // Dependency planning POC: bounded metadata reads, no package installation or signature claim.
+  const zipLimit=4*1024*1024, manifestLimit=1024*1024;
+  function need(ok,message){if(!ok)throw Error(message);}
+  const dv=b=>new DataView(b.buffer,b.byteOffset,b.byteLength);
+  const u16=(b,p)=>dv(b).getUint16(p,true),u32=(b,p)=>dv(b).getUint32(p,true);
+  function u64(b,p){const v=dv(b).getBigUint64(p,true);need(v<=BigInt(Number.MAX_SAFE_INTEGER),'ZIP64 value exceeds safe range');return Number(v);}
+  const textDecoder=new TextDecoder('utf-8',{fatal:true});
+  function decodeZipText(decoder,bytes){
+    try{return decoder.decode(bytes);}
+    catch(e){if(e instanceof TypeError)throw Error('Invalid ZIP text encoding');throw e;}
+  }
+  const zipCrcTable=Uint32Array.from({length:256},(_,i)=>{for(let j=0;j<8;j++)i=(i>>>1)^((i&1)?0xedb88320:0);return i>>>0;});
+  function crc32(b){let c=0xffffffff;for(const x of b)c=(c>>>8)^zipCrcTable[(c^x)&255];return (c^0xffffffff)>>>0;}
+  function validSpan(size,offset,length){need(Number.isSafeInteger(size)&&Number.isSafeInteger(offset)&&Number.isSafeInteger(length)&&offset>=0&&length>=0&&offset<=size&&length<=size-offset,'Invalid ZIP span');}

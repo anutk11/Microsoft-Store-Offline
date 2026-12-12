@@ -1,0 +1,149 @@
+  // Use authenticated FE3 identity hints only for ranking. Manifest and complete
+  // package validation remain mandatory; never infer a missing identity.
+  function rankMainCandidates(files,expectedName,arch){
+    need(/^[A-Za-z0-9.-]{3,50}(?:_[a-hj-km-np-tv-z0-9]{13})?$/i.test(expectedName)&&['x64','x86','arm64'].includes(arch),'Invalid main selection target');
+    const result=[];
+    for(const [index,file] of files.entries()){
+      if(file.kind!=='msix'||!file.url||!file.sha256||!validFullName(file.identifier))continue;
+      const [name,v,a,r]=file.identifier.split('_');
+      if(!matchesFamily(file.identifier,expectedName))continue;
+      const bundle=file.name.toLowerCase().endsWith('bundle');
+      if(bundle?(a!=='neutral'||r!=='~'):(!!r||![arch,'neutral'].includes(a)))continue;
+      try{version(v);}catch{continue;}
+      result.push({index,version:v,bundle,architecture:a,updateDate:fe3Date(file.updateDate)});
+    }
+    // Use one consistent ordering for the entire candidate set. Pairwise
+    // mixed date/version comparisons can create non-transitive cycles.
+    const dated=result.length>0&&result.every(x=>x.updateDate);
+    return result.sort((a,b)=>(dated?b.updateDate.slice(0,10).localeCompare(a.updateDate.slice(0,10)):0)||compareVersion(b.version,a.version)||Number(b.bundle)-Number(a.bundle)||Number(b.architecture===arch)-Number(a.architecture===arch)||a.index-b.index);
+  }
+  const testedProducts=Object.freeze({
+    '9WZDNCRFJ3PT':'Microsoft.ZuneMusic',
+    '9WZDNCRFHVN5':'Microsoft.WindowsCalculator',
+    '9PCFS5B6T72H':'Microsoft.Paint'
+  });
+  function knownProductFamily(id){return Object.hasOwn(testedProducts,id)?testedProducts[id]:null;}
+  function mainChoices(files,family,arch){
+    if(family)return rankMainCandidates(files,family,arch).map(x=>x.index);
+    return files.map((f,index)=>({f,index})).filter(({f})=>f.kind==='msix'&&f.url).map(x=>x.index);
+  }
+  async function autoPlan(files,expected,arch,os,notify=()=>{},allowHttp=false,planner=planCandidates){
+    const ranked=rankMainCandidates(files,expected,arch),failures=[];
+    need(ranked.length>0,'No compatible main package identified');
+    for(const candidate of ranked.slice(0,5)){
+      notify('Checking version '+candidate.version+(candidate.updateDate?' ('+candidate.updateDate.slice(0,7)+')':'')+'…');
+      try{
+        const plan=await planner(files,candidate.index,arch,os,notify,allowHttp);
+        need(matchesFamily(plan.main.file.identifier,expected)&&plan.main.manifest.name.toLowerCase()===expected.split('_')[0].toLowerCase(),'Main package identity mismatch');
+        need(!plan.warnings.length,'Uninspected framework candidates');
+        const items=packagePlan(plan);
+        return {plan,items,candidate,failures};
+      }catch(e){failures.push({version:candidate.version,error:e.message});}
+    }
+    throw Error('No verified candidate plan: '+failures.map(x=>x.version+': '+x.error).join('; '));
+  }
+  // Prefer newer exact-publisher standalone frameworks. Only inspect a
+  // candidate when the dependency graph needs it; backtrack on conflicts.
+  function safeInspectReason(value){
+    const msg=String(value||'');
+    // Only known diagnostics, never raw request URLs, tokens or response bodies.
+    if(/^Range (?:timeout|aborted|network error|request failed)(?: \((?:https?:\/\/[a-z0-9.-]+)(?:; (?:status \d{1,3}|[A-Z0-9_]{1,64}|TLS error|permission denied|mixed content|redirect|network error|fetch failed))*\))?$/i.test(msg))return msg;
+    if(/^(?:HTTP \d{3}|Metadata budget exhausted|Invalid ZIP text encoding|Invalid or oversized XML|Server did not honor HTTP Range(?: \(status \d{3}\))?|Content-Range mismatch|Unsupported framework bundle candidate|Download cancelled)$/.test(msg))return msg;
+    return 'Manifest inspection or validation failed (details withheld)';
+  }
+  async function lazyDependencyPlan(main,pool,arch,os,inspect){
+    need(!main.manifest.framework&&targetCompatible(main.manifest,arch,os),unsupportedDependencyMessage(main.manifest)||'Main application not compatible with target');
+    const cache=new Map(),catalog=new Map(),failures=new Map(),rejections=new Set();
+    const explain=(dep,reason)=>{if(rejections.size<24)rejections.add(dep.name+' >= '+dep.min+': '+reason);};
+    let steps=0;
+    function options(dep){
+      const key=familyKey(dep);
+      if(catalog.has(key))return catalog.get(key);
+      const name=dep.name.toLowerCase(),publisher=publisherId(dep.publisher),out=[],bad=[];
+      for(const file of pool){
+        if(!file.identifier?.toLowerCase().startsWith(name+'_')&&file.packageIdentity?.toLowerCase()!==name)continue;
+        if(validFullName(file.identifier)){
+          const [n,v,a,r,p]=file.identifier.split('_');
+          if(n.toLowerCase()!==name||p.toLowerCase()!==publisher)continue;
+          const bundle=file.name.toLowerCase().endsWith('bundle');
+          if(!bundle&&(![arch,'neutral'].includes(a)||r))continue;
+          // Native deployment accepts standalone framework dependencies only.
+          if(bundle){bad.push({file:file.identifier,error:'Unsupported framework bundle candidate'});continue;}
+          try{version(v);}catch{bad.push({file:file.identifier,error:'Unparseable framework candidate version'});continue;}
+          out.push({file,version:v,architecture:a});
+        }else{
+          // Unknown identity is not silently treated as an older candidate.
+          if(!['unknown','neutral',arch,undefined].includes(file.architecture)&&!file.name.toLowerCase().endsWith('bundle'))continue;
+          bad.push({file:file.identifier||file.name,error:'Unparseable framework candidate identity'});
+        }
+      }
+      out.sort((a,b)=>compareVersion(b.version,a.version)||Number(b.architecture===arch)-Number(a.architecture===arch));
+      const entry={out,bad};catalog.set(key,entry);return entry;
+    }
+    async function get(candidate,key){
+      if(!cache.has(candidate.file)){
+        try{cache.set(candidate.file,await inspect(candidate.file));}
+        catch(e){
+          if(e?.message==='Too many matching manifest candidates'||e?.message==='Metadata budget exhausted')throw e;
+          cache.set(candidate.file,null);
+          if(!failures.has(key))failures.set(key,[]);
+          failures.get(key).push({file:candidate.file.identifier,error:safeInspectReason(e.message),version:candidate.version});
+        }
+      }
+      return cache.get(candidate.file);
+    }
+    async function search(pending,chosen){
+      need(++steps<=4096,'Dependency search limit exceeded');
+      if(!pending.length)return chosen;
+      const [{dep,ancestors},...rest]=pending,key=familyKey(dep);
+      if(dep.optional)return search(rest,chosen);
+      if(ancestors.includes(key)){explain(dep,'Cyclic dependency');return null;}
+      if(chosen.has(key)){
+        const current=chosen.get(key).manifest.version;
+        if(compareVersion(current,dep.min)<0){explain(dep,'Selected version '+current+' is below minimum');return null;}
+        return search(rest,chosen);
+      }
+      const opts=options(dep);
+      if(!opts.out.length){
+        if(opts.bad.length)for(const b of opts.bad.slice(0,4))explain(dep,b.error);
+        else explain(dep,'No matching standalone FE3 candidate for publisher and architecture '+arch);
+      }else if(compareVersion(opts.out[0].version,dep.min)<0)explain(dep,'Highest FE3 version '+opts.out[0].version+' is below minimum');
+      for(const candidate of opts.out){
+        if(compareVersion(candidate.version,dep.min)<0)break;
+        const entry=await get(candidate,key);
+        if(!entry){explain(dep,'Inspect '+candidate.version+' failed: '+safeInspectReason(failures.get(key)?.find(x=>x.file===candidate.file.identifier)?.error));continue;}
+        const m=entry.manifest;
+        if(!m.framework||m.resource){explain(dep,'Candidate '+candidate.version+' is not a standalone framework');continue;}
+        if(familyKey(m)!==key){explain(dep,'Manifest publisher or family mismatch');continue;}
+        if(!targetCompatible(m,arch,os)){
+          const min=m.families.filter(f=>['Windows.Desktop','Windows.Universal'].includes(f.name)).map(f=>f.min).sort(compareVersion)[0];
+          explain(dep,min&&compareVersion(os,min)<0?'Windows MinVersion '+min+' exceeds target '+os:'Manifest incompatible with target '+arch+' / '+os);continue;
+        }
+        if(compareVersion(m.version,dep.min)<0){explain(dep,'Manifest version '+m.version+' below minimum');continue;}
+        const next=new Map(chosen);next.set(key,entry);
+        const more=entry.manifest.requirements.map(d=>({dep:d,ancestors:[...ancestors,key]}));
+        const result=await search([...more,...rest],next);
+        if(result)return result;
+      }
+      return null;
+    }
+    const chosen=await search(main.manifest.requirements.map(dep=>({dep,ancestors:[familyKey(main.manifest)]})),new Map());
+    need(chosen,'Missing, conflicting, or cyclic required framework dependencies'+(rejections.size?': '+[...rejections].join('; '):''));
+    const warnings=[],diagnostics=[];
+    for(const [key,entry] of chosen){
+      warnings.push(...(catalog.get(key)?.bad||[]));
+      for(const failure of failures.get(key)||[]){
+        (compareVersion(failure.version,entry.manifest.version)>=0?warnings:diagnostics).push(failure);
+      }
+    }
+    // A rejected newer branch may have required a different family. If
+    // that family's metadata could not be read, its rejection is uncertain,
+    // not proof of incompatibility. Preserve warnings for attempted families
+    // absent from the final closure; never inspect unrelated catalog families.
+    for(const [key,entry] of catalog){
+      if(chosen.has(key))continue;
+      for(const failure of entry.bad)warnings.push({...failure,error:'Unresolved alternate dependency branch: '+failure.error});
+      for(const failure of failures.get(key)||[])warnings.push({...failure,error:'Unresolved alternate dependency branch: '+failure.error});
+    }
+    return {main,dependencies:[...chosen.values()],status:'manifest-plan-unverified',warnings,diagnostics,inspected:cache.size+1};
+  }

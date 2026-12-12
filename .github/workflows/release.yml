@@ -7,6 +7,13 @@ on:
       - '.github/workflows/release.yml'
       - 'tools/package_candidate.py'
       - 'tools/release_checksums.py'
+      - 'src/**'
+      - 'userscript/**'
+      - 'tools/build.mjs'
+      - 'tools/sync_version.py'
+      - 'package*.json'
+      - 'extension/**'
+      - 'tests/**'
   pull_request:
     branches: ['review/winget-crosscheck', 'main']
   workflow_dispatch:
@@ -39,6 +46,16 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
+      - name: Verify locked source build and version synchronization
+        shell: bash
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          python tools/sync_version.py
+          git diff --exit-code
+          npm run build -- --check
+          npm run build
+          git diff --exit-code -- userscript/Microsoft-Store-Offline.user.js
+          git hash-object userscript/Microsoft-Store-Offline.user.js
       - run: node --check userscript/Microsoft-Store-Offline.user.js
       - run: node --test tests/*.test.cjs
       - name: Chromium acceptance

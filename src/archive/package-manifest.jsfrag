@@ -1,0 +1,140 @@
+  function version(v){
+    need(typeof v==='string'&&/^\d{1,5}(?:\.\d{1,5}){3}$/.test(v),'Invalid package version');
+    const a=v.split('.').map(Number);need(a.every(n=>n<=65535),'Version component out of range');return a;
+  }
+  function compareVersion(a,b){a=version(a);b=version(b);for(let i=0;i<4;i++)if(a[i]!==b[i])return a[i]-b[i];return 0;}
+  const childList=(n,k)=>Array.from(n?.children||[]).filter(x=>x.localName===k);
+  function onlyChild(n,k){const a=childList(n,k);need(a.length===1,'Missing or duplicate '+k);return a[0];}
+  function packageIdentity(n){
+    const name=n.getAttribute('Name')||'',publisher=n.getAttribute('Publisher')||'',v=n.getAttribute('Version')||'';
+    need(/^[A-Za-z0-9.-]{3,50}$/.test(name)&&publisher.length>0&&publisher.length<=8192,'Invalid package identity');
+    version(v);return {name,publisher,version:v};
+  }
+  function parseAppManifest(raw){
+    const root=parseXML(raw).documentElement;
+    need(root.localName==='Package'&&/^http:\/\/schemas\.microsoft\.com\/appx\/(?:manifest\/foundation\/windows10|2010\/manifest|2013\/manifest)$/.test(root.namespaceURI||''),'Unsupported app manifest namespace');
+    const node=onlyChild(root,'Identity'),id=packageIdentity(node);
+    const architecture=node.getAttribute('ProcessorArchitecture')||'neutral';
+    need(['x86','x64','arm','arm64','neutral'].includes(architecture),'Unsupported architecture');
+    const properties=onlyChild(root,'Properties'),deps=onlyChild(root,'Dependencies');
+    const frameworks=childList(properties,'Framework'),resources=childList(properties,'ResourcePackage');
+    const requirements=[],families=[],unsupported=[],hostRequirements=[],otherRequirements=[];
+    for(const d of Array.from(deps.children)){
+      if(d.localName==='TargetDeviceFamily'&&d.namespaceURI===root.namespaceURI){
+        const name=d.getAttribute('Name')||'',min=d.getAttribute('MinVersion')||'';version(min);families.push({name,min});
+      }else if(d.localName==='PackageDependency'&&d.namespaceURI===root.namespaceURI){
+        const name=d.getAttribute('Name')||'',publisher=d.getAttribute('Publisher')||id.publisher,min=d.getAttribute('MinVersion')||'0.0.0.0';
+        need(/^[A-Za-z0-9.-]{3,50}$/.test(name)&&publisher.length<=8192,'Invalid dependency identity');version(min);
+        const optional=d.getAttributeNS('http://schemas.microsoft.com/appx/manifest/uap/windows10/6','Optional')==='true';
+        requirements.push({name,publisher,min,optional});
+      }else if(d.localName==='HostRuntimeDependency'&&['http://schemas.microsoft.com/appx/manifest/uap/windows10/10','http://schemas.microsoft.com/appx/manifest/uap/windows10/13'].includes(d.namespaceURI)){
+        const name=d.getAttribute('Name')||'',publisher=d.getAttribute('Publisher')||'',min=d.getAttribute('MinVersion')||'';
+        need(/^[A-Za-z0-9.-]{3,50}(?:_[a-hj-km-np-tv-z0-9]{13})?$/i.test(name)&&publisher.length>0&&publisher.length<=8192,'Invalid host runtime identity');version(min);
+        hostRequirements.push({name,publisher,min,kind:'host-runtime',schema:d.namespaceURI.endsWith('/13')?'uap13':'uap10'});
+        unsupported.push('HostRuntimeDependency');
+      }else{
+        // Unknown namespaces cannot masquerade as ordinary or optional
+        // framework dependencies. Keep the unsupported type visible.
+        unsupported.push(d.localName);
+        otherRequirements.push({type:d.localName,namespace:d.namespaceURI||''});
+      }
+    }
+    return {...id,resources:resourceQualifiers(root),displayName:childList(properties,'DisplayName')[0]?.textContent?.trim()||id.name,architecture,framework:frameworks.some(x=>x.textContent.trim()==='true'),resource:resources.some(x=>x.textContent.trim()==='true'),requirements,families,unsupported,hostRequirements,otherRequirements};
+  }
+  // Inventory only: these qualifiers do not authorize additional deployment.
+  function resourceQualifiers(node){
+    const containers=Array.from(node.children).filter(x=>x.localName==='Resources'&&x.namespaceURI===node.namespaceURI);
+    need(containers.length<=1,'Ambiguous resource declarations');
+    const rows=containers.length?Array.from(containers[0].children).filter(x=>x.localName==='Resource'&&x.namespaceURI===node.namespaceURI):[];
+    need(rows.length<=1024,'Too many resource declarations');
+    const languages=new Set(),scales=new Set(),dx=new Set();
+    for(const row of rows){
+      const lang=row.getAttribute('Language'),scale=row.getAttribute('Scale'),level=row.getAttribute('DXFeatureLevel');
+      if(lang&&/^[a-z0-9-]{1,85}$/i.test(lang))languages.add(lang.toLowerCase());
+      if(scale&&/^[0-9]{1,4}$/.test(scale)&&Number(scale)>0)scales.add(Number(scale));
+      if(level&&/^[a-z0-9_.-]{1,32}$/i.test(level))dx.add(level);
+    }
+    return {languages:[...languages].sort(),scales:[...scales].sort((a,b)=>a-b),dx:[...dx].sort()};
+  }
+  function bundleResourceInventory(root){
+    const nodes=childList(onlyChild(root,'Packages'),'Package').filter(p=>p.namespaceURI===root.namespaceURI&&(p.getAttribute('Type')||'resource')==='resource');
+    need(nodes.length<=1024,'Too many bundle resource members');
+    const names=new Set();
+    return nodes.map(p=>{
+      const file=p.getAttribute('FileName')||'';
+      need(/^[A-Za-z0-9_.-]{1,256}\.(?:appx|msix)$/i.test(file)&&!names.has(file.toLowerCase()),'Invalid or duplicate bundle resource member');
+      names.add(file.toLowerCase());
+      return {file,resourceId:p.getAttribute('ResourceId')||'',...resourceQualifiers(p)};
+    });
+  }
+  function resourceInventory(main,files){
+    const m=main.manifest,original=main.file.identifier;
+    const [name,v,, ,pub]=original.split('_');
+    const embedded=(m.bundleResources||[]).filter(x=>x.present);
+    const missing=(m.bundleResources||[]).filter(x=>!x.present);
+    // Same family + exact version is a candidate, not proof of association.
+    const separate=files.filter(f=>{
+      if(f.kind!=='msix'||!validFullName(f.identifier))return false;
+      const [n,ver,a,res,p]=f.identifier.split('_');
+      if(n.toLowerCase()!==name.toLowerCase()||p.toLowerCase()!==pub.toLowerCase()||a!=='neutral'||!res||res==='~')return false;
+      try{return compareVersion(ver,v)===0;}catch{return false;}
+    }).map(f=>({identity:f.identifier,available:!!payloadUrl(f,false)&&/^[a-f0-9]{64}$/.test(f.sha256||'')}));
+    return {embedded,missing,separate,application:m.resources||{languages:[],scales:[],dx:[]}};
+  }
+  function parseBundleManifest(raw,arch){
+    const root=parseXML(raw).documentElement;
+    need(root.localName==='Bundle'&&/^http:\/\/schemas\.microsoft\.com\/appx\/\d{4}\/bundle$/.test(root.namespaceURI||''),'Unsupported bundle namespace');
+    const id=packageIdentity(onlyChild(root,'Identity'));
+    const all=childList(onlyChild(root,'Packages'),'Package').filter(p=>p.getAttribute('Type')==='application');
+    const exact=all.filter(p=>p.getAttribute('Architecture')===arch),neutral=all.filter(p=>(p.getAttribute('Architecture')||'neutral')==='neutral');
+    const chosen=exact.length?exact:neutral;
+    need(chosen.length===1,'Bundle application selection is ambiguous or missing');
+    const p=chosen[0],file=p.getAttribute('FileName')||'';
+    need(/^[A-Za-z0-9_.-]+\.(?:appx|msix)$/i.test(file)&&p.getAttribute('IsStub')!=='true','Unsupported bundle member or stub');
+    return {...id,file,bundleResources:bundleResourceInventory(root),innerArchitecture:p.getAttribute('Architecture')||'neutral',innerVersion:p.getAttribute('Version')||null};
+  }
+  async function innerPackageSource(source,entry){
+    if(entry.method===0){
+      need(entry.uncompressed===entry.compressed,'Stored inner package size mismatch');
+      return entrySource(source,entry);
+    }
+    // A deflated inner package cannot be randomly accessed without inflating
+    // it. Bound both remote bytes and decoded memory; all compressed reads
+    // pass through the original recorded source and its global budget.
+    need(entry.method===8&&entry.compressed>0&&entry.compressed<=16*1024*1024&&entry.uncompressed>0&&entry.uncompressed<=32*1024*1024,'Compressed inner package exceeds bounded inspection limits');
+    const region=await entrySource(source,entry);
+    let offset=0,readError;
+    const compressed=new ReadableStream({
+      async pull(controller){
+        if(offset===region.size){controller.close();return;}
+        try{
+          const b=await readExact(region,offset,Math.min(zipLimit,region.size-offset));
+          offset+=b.length;controller.enqueue(b);
+        }catch(e){readError=e;controller.error(e);}
+      }
+    },{highWaterMark:1});
+    const reader=compressed.pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+    const bytes=new Uint8Array(entry.uncompressed);let pos=0,crc=0xffffffff,done=false;
+    try{
+      for(;;){
+        const result=await reader.read();if(result.done)break;
+        const b=result.value;need(b.length<=bytes.length-pos,'Inner package inflate limit exceeded');
+        bytes.set(b,pos);pos+=b.length;crc=crcUpdate(crc,b);
+      }
+      need(offset===region.size&&pos===bytes.length&&((crc^0xffffffff)>>>0)===entry.crc,'Inner package size or CRC mismatch');
+      done=true;
+      return {size:bytes.length,async read(o,n){validSpan(bytes.length,o,n);return bytes.slice(o,o+n);}};
+    }catch(e){throw readError||e;}
+    finally{if(!done)await reader.cancel().catch(()=>{});reader.releaseLock();}
+  }
+  async function inspectPackage(source,kind,arch){
+    const directory=await zipDirectory(source);
+    if(!kind.endsWith('bundle'))return parseAppManifest(await manifestEntry(source,directory.get('appxmanifest.xml')));
+    const bundle=parseBundleManifest(await manifestEntry(source,directory.get('appxmetadata/appxbundlemanifest.xml')),arch);
+    const entry=directory.get(bundle.file.toLowerCase());
+    need(entry,'Missing inner package');
+    const inner=await innerPackageSource(source,entry),inside=await zipDirectory(inner);
+    const app=parseAppManifest(await manifestEntry(inner,inside.get('appxmanifest.xml')));
+    need(app.name===bundle.name&&app.publisher===bundle.publisher&&app.architecture===bundle.innerArchitecture&&(!bundle.innerVersion||compareVersion(app.version,bundle.innerVersion)===0),'Bundle/inner package identity mismatch');
+    return {...app,bundle:true,bundleVersion:bundle.version,bundleResources:bundle.bundleResources.map(r=>({...r,present:directory.has(r.file.toLowerCase())}))};
+  }

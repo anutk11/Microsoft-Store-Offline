@@ -1,0 +1,183 @@
+  function soapEnvelope(action,body,uuid,now,secured=false){
+    if(!['SyncUpdates','GetExtendedUpdateInfo2'].includes(action))throw Error('Invalid action');
+    const template=cookieEnvelope(uuid,now);
+    const header=template.slice(0,template.indexOf('<s:Body>')).replace(WU+'/GetCookie',WU+'/'+action).replace(FE3+'</a:To>',(secured?FE3_SECURED:FE3)+'</a:To>');
+    return header+'<s:Body><'+action+' xmlns="'+WU+'">'+body+'</'+action+'></s:Body></s:Envelope>';
+  }
+  function cookieXML(cookie){
+    if(!cookie||!Number.isFinite(Date.parse(cookie.expires))||!cookie.data||cookie.data.length>65536)throw Error('Invalid FE3 cookie');
+    return '<cookie><Expiration>'+xmlEscape(cookie.expires)+'</Expiration><EncryptedData>'+xmlEscape(cookie.data)+'</EncryptedData></cookie>';
+  }
+  function tags(name,values,inner){return '<'+name+'>'+values.map(v=>'<'+inner+'>'+xmlEscape(v)+'</'+inner+'>').join('')+'</'+name+'>';}
+  function syncEnvelope(category,cookie,market,uuid,now,arch='x64',os='10.0.26100.0'){
+    if(!guid(category))throw Error('Invalid category');
+    const profile=targetProfile(market,arch,os),attrs=deviceAttributes(market,arch,os);
+    const body=cookieXML(cookie)+'<parameters><ExpressQuery>false</ExpressQuery>'+tags('InstalledNonLeafUpdateIDs',BASELINE,'int')+'<OtherCachedUpdateIDs/><SkipSoftwareSync>false</SkipSoftwareSync><NeedTwoGroupOutOfScopeUpdates>true</NeedTwoGroupOutOfScopeUpdates><FilterAppCategoryIds><CategoryIdentifier><Id>'+category+'</Id></CategoryIdentifier></FilterAppCategoryIds><TreatAppCategoryIdsAsInstalled>true</TreatAppCategoryIdsAsInstalled><AlsoPerformRegularSync>false</AlsoPerformRegularSync><ComputerSpec/><ExtendedUpdateInfoParameters>'+tags('XmlUpdateFragmentTypes',['Core','Extended','Published'],'XmlUpdateFragmentType')+tags('Locales',profile.languages,'string')+'</ExtendedUpdateInfoParameters>'+tags('ClientPreferredLanguages',profile.languages,'string')+'<ProductsParameters><SyncCurrentVersionOnly>false</SyncCurrentVersionOnly><DeviceAttributes>'+xmlEscape(attrs)+'</DeviceAttributes><CallerAttributes>Interactive=1;IsSeeker=0;</CallerAttributes><Products/></ProductsParameters></parameters>';
+    return soapEnvelope('SyncUpdates',body,uuid,now);
+  }
+  function infoEnvelope(update,cookie,market,uuid,now,arch='x64',os='10.0.26100.0'){
+    if(!guid(update.updateId)||!/^\d{1,10}$/.test(String(update.revision)))throw Error('Invalid revision');
+    const body=cookieXML(cookie)+'<updateIDs><UpdateIdentity><UpdateID>'+update.updateId+'</UpdateID><RevisionNumber>'+update.revision+'</RevisionNumber></UpdateIdentity></updateIDs>'+tags('infoTypes',['FileUrl'],'XmlUpdateFragmentType')+'<deviceAttributes>'+xmlEscape(deviceAttributes(market,arch,os))+'</deviceAttributes>';
+    return soapEnvelope('GetExtendedUpdateInfo2',body,uuid,now,true);
+  }
+  function parseXML(raw, fragment=false){
+    if(typeof raw!=='string'||raw.length>16*1024*1024||/<!DOCTYPE|<!ENTITY/i.test(raw))throw Error('Invalid or oversized XML');
+    const d=new DOMParser().parseFromString(fragment?'<root>'+raw+'</root>':raw,'application/xml');
+    if(d.getElementsByTagNameNS('*','parsererror').length||d.getElementsByTagNameNS('*','Fault').length)throw Error('FE3 XML or SOAP fault');
+    return d;
+  }
+  const nodes=(n,k)=>Array.from(n?.getElementsByTagNameNS('*',k)||[]);
+  const first=(n,k)=>nodes(n,k)[0];
+  const val=(n,k)=>first(n,k)?.textContent?.trim()||'';
+  const direct=(n,k)=>Array.from(n?.children||[]).find(x=>x.localName===k);
+  function readCookie(n){
+    const data=val(n,'EncryptedData'),expires=val(n,'Expiration');
+    if(!data||!Number.isFinite(Date.parse(expires)))throw Error('No valid FE3 cookie');
+    return {data,expires};
+  }
+  function digestKey(s){
+    if(typeof s!=='string')return null;
+    s=s.trim();
+    if(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(s))return s.toLowerCase();
+    try{const b=atob(s);if(b.length!==20&&b.length!==32)return null;return Array.from(b,c=>c.charCodeAt(0).toString(16).padStart(2,'0')).join('');}catch{return null;}
+  }
+  function fileSha256(f,digest){
+    const extra=childList(f,'AdditionalDigest').filter(n=>/^sha-?256$/i.test(n.getAttribute('Algorithm')||''));
+    const values=extra.map(n=>digestKey(n.textContent.trim()));
+    if(values.some(x=>x?.length!==64))return null;
+    if(digest?.length===64){
+      const alg=f.getAttribute('DigestAlgorithm');
+      if(alg&&!/^sha-?256$/i.test(alg))return null;
+      values.push(digest);
+    }
+    return new Set(values).size===1?values[0]:null;
+  }
+  // Only FE3 XML timestamps; never infer recency from filenames or version.
+  function fe3Date(value){
+    if(typeof value!=='string')return null;
+    const m=value.match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,7})?(Z|[+-]\d{2}:\d{2})?)?$/);
+    if(!m)return null;
+    const [,y,mo,d,h='00',mi='00',sec='00']=m;
+    if(+y<1990||+y>2100||+mo<1||+mo>12||+d<1||+d>new Date(Date.UTC(+y,+mo,0)).getUTCDate()||+h>23||+mi>59||+sec>59)return null;
+    const normalized=value.length===10?value+'T00:00:00Z':m[7]?value:value+'Z';
+    const t=Date.parse(normalized);
+    if(!Number.isFinite(t)||t>Date.now()+86400000)return null;
+    return new Date(t).toISOString();
+  }
+  function parseSync(raw){
+    const d=parseXML(raw),result=first(d,'SyncUpdatesResult');
+    if(!result)throw Error('Missing SyncUpdatesResult');
+    const core=new Map();
+    for(const n of nodes(first(result,'NewUpdates'),'UpdateInfo')){
+      const id=direct(n,'ID')?.textContent?.trim(),xml=direct(n,'Xml')?.textContent;
+      if(id&&xml){if(core.has(id))throw Error('Duplicate update ID');core.set(id,xml);}
+    }
+    const files=[],warnings=[];
+    for(const n of nodes(first(result,'ExtendedUpdateInfo'),'Update')){
+      const id=direct(n,'ID')?.textContent?.trim(),ext=direct(n,'Xml')?.textContent;
+      if(!id||!ext||!core.has(id))continue;
+      try{
+        const meta=parseXML(core.get(id)+ext,true),identity=first(meta,'UpdateIdentity');
+        const updateId=identity?.getAttribute('UpdateID'),revision=identity?.getAttribute('RevisionNumber');
+        if(!guid(updateId)||!/^\d{1,10}$/.test(revision||''))continue;
+        const packageIdentity=first(meta,'ExtendedProperties')?.getAttribute('PackageIdentityName')||'';
+        const coreMeta=parseXML(core.get(id),true);
+        const creationDate=fe3Date(direct(coreMeta.documentElement,'Properties')?.getAttribute('CreationDate')||first(coreMeta,'Properties')?.getAttribute('CreationDate'));
+        for(const f of nodes(first(meta,'Files'),'File')){
+          const name=f.getAttribute('FileName')||'',kind=packageType(name.split('.').pop()),digest=digestKey(f.getAttribute('Digest'));
+          if(!['encrypted','msix'].includes(kind)||f.getAttribute('PatchingType')==='DynamicMetadata'||/^Abm_/i.test(name)||!digest)continue;
+          const identifier=f.getAttribute('InstallerSpecificIdentifier')||packageIdentity;
+          const architecture=identifier.match(/_(x64|x86|arm64|arm|neutral)_/i)?.[1]?.toLowerCase()||'unknown';
+          const bytes=Number(f.getAttribute('Size'));
+          const sha256=fileSha256(f,digest);
+          files.push({updateId,revision,name,identifier,packageIdentity,architecture,kind,digest,sha256,creationDate,modifiedDate:fe3Date(f.getAttribute('Modified')),updateDate:creationDate||fe3Date(f.getAttribute('Modified')),size:Number.isSafeInteger(bytes)&&bytes>0?bytes:null});
+        }
+      }catch{warnings.push('Unparseable revision '+id);}
+    }
+    const c=first(result,'NewCookie');
+    return {files,warnings,cookie:c?readCookie(c):null};
+  }
+  function safeCdn(s){
+    const url=safeHttps(s);
+    if(!url)return null;
+    const parsed=new URL(url),host=parsed.hostname;
+    if(parsed.port)return null;
+    return host.endsWith('.delivery.mp.microsoft.com')||host.endsWith('.download.windowsupdate.com')?url:null;
+  }
+  // FE3 can advertise HTTP URLs. Upgrade only recognized Microsoft CDN hosts;
+  // the actual download must still succeed over HTTPS. Never fall back to HTTP.
+  function httpsCdnCandidate(raw){
+    try{
+      const u=new URL(raw);
+      if(u.protocol==='http:'&&!u.port&&!u.username&&!u.password)u.protocol='https:';
+      return safeCdn(u.href);
+    }catch{return null;}
+  }
+  // Only exact HTTP payload URLs from the authenticated FE3 response, never
+  // a downgrade of an HTTPS URL, and never used for SOAP/catalog requests.
+  function originalHttpCdn(raw){
+    try{
+      const u=new URL(raw);
+      if(u.protocol!=='http:'||u.username||u.password||u.port||u.hash)return null;
+      if(!/^(?:[a-z0-9-]+\.)*dl\.delivery\.mp\.microsoft\.com$/.test(u.hostname))return null;
+      if(!/^\/filestreamingservice\/files\/[a-z0-9-]+$/i.test(u.pathname))return null;
+      return u.href;
+    }catch{return null;}
+  }
+  function payloadUrl(file,allowHttp=false){
+    if(allowHttp&&file.kind==='msix'&&/^[a-f0-9]{64}$/.test(file.sha256||'')){
+      const original=originalHttpCdn(file.httpUrl);
+      if(original)return original;
+    }
+    return safeCdn(file.url);
+  }
+  function parseLocations(raw){
+    const d=parseXML(raw),r=first(d,'GetExtendedUpdateInfo2Result');
+    if(!r)throw Error('Missing file-location result');
+    return nodes(r,'FileLocation').map(n=>({digest:digestKey(val(n,'FileDigest')),url:httpsCdnCandidate(val(n,'Url')),httpUrl:originalHttpCdn(val(n,'Url'))})).filter(x=>x.digest&&x.url);
+  }
+  function matchLocations(files,locations,now=Date.now()){
+    const byDigest=new Map(),httpByDigest=new Map();
+    for(const loc of locations){
+      const url=safeCdn(loc.url),digest=digestKey(loc.digest);
+      if(!url||!digest)continue;
+      const p=new URL(url).searchParams.get('P1');
+      if(p&&/^\d+$/.test(p)&&Number(p)*1000<=now)continue;
+      if(!byDigest.has(digest)||!loc.httpUrl)byDigest.set(digest,url);
+      const original=originalHttpCdn(loc.httpUrl);
+      if(original&&!urlExpired(original,now,0)&&!httpByDigest.has(digest))httpByDigest.set(digest,original);
+    }
+    return files.map(f=>({...f,url:f.kind==='msix'?byDigest.get(f.digest)||byDigest.get(f.sha256)||null:null,httpUrl:f.kind==='msix'&&/^[a-f0-9]{64}$/.test(f.sha256||'')?httpByDigest.get(f.digest)||httpByDigest.get(f.sha256)||null:null}));
+  }
+  async function resolveFE3(categories,market,arch='x64',os='10.0.26100.0'){
+    targetProfile(market,arch,os);
+    if(!categories.length)return {status:'no-category',files:[],warnings:[]};
+    if(categories.length>4)throw Error('Too many categories; manual review required');
+    const soap=async(url,body)=>requestText(url,'POST',body,'application/soap+xml; charset=utf-8');
+    const uuid=()=>crypto.randomUUID(),now=()=>new Date().toISOString();
+    const doc=parseXML(await soap(FE3,cookieEnvelope(uuid(),now())));
+    let cookie=readCookie(first(doc,'GetCookieResult'));fe3SessionCookie=cookie;
+    const files=[],warnings=[];
+    for(const category of categories){
+      const parsed=parseSync(await soap(FE3,syncEnvelope(category,cookie,market,uuid(),now(),arch,os)));
+      if(parsed.cookie){cookie=parsed.cookie;fe3SessionCookie=cookie;}
+      warnings.push(...parsed.warnings);
+      const groups=new Map();
+      for(const f of parsed.files){
+        if(f.kind==='encrypted'){files.push({...f,url:null});continue;}
+        const key=f.updateId+':'+f.revision;
+        if(!groups.has(key))groups.set(key,[]);
+        groups.get(key).push(f);
+      }
+      if(groups.size>80)throw Error('Too many revisions; manual review required');
+      for(const group of groups.values()){
+        try{
+          const locations=parseLocations(await soap(FE3_SECURED,infoEnvelope(group[0],cookie,market,uuid(),now(),arch,os)));
+          files.push(...matchLocations(group,locations));
+        }catch(e){warnings.push('Revision '+group[0].updateId+': '+e.message);files.push(...group.map(f=>({...f,url:null})));}
+      }
+    }
+    const unique=[...new Map(files.map(f=>[f.updateId+':'+f.revision+':'+f.digest,f])).values()].map(f=>({...f,origin:{categories:[...categories],market,arch,os}}));
+    return {status:unique.some(f=>f.url)?'candidate-links':'no-links',files:unique,warnings,offlineStatus:'unverified'};
+  }
+

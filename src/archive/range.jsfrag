@@ -1,0 +1,92 @@
+  // GM callbacks may supply an ArrayBuffer from another JS realm. Use the
+  // intrinsic brand getter, not instanceof or a spoofable toString tag.
+  const arrayBufferLength=Object.getOwnPropertyDescriptor(ArrayBuffer.prototype,'byteLength').get;
+  function rangeBytes(value,expected){
+    let length;
+    try{length=arrayBufferLength.call(value);}catch{throw Error('Range body is not an ArrayBuffer (expected '+expected+' bytes)');}
+    need(length===expected,'Range body length mismatch: expected '+expected+' bytes, received '+length);
+    try{return new Uint8Array(value);}catch{throw Error('Range body is detached or inaccessible');}
+  }
+  function rangeReply(response,start,end,total,originalHttp=null){
+    need(response.status===206,'Server did not honor HTTP Range'+(Number.isInteger(response.status)&&response.status>=100&&response.status<=599?' (status '+response.status+')':''));
+    need(originalHttp?originalHttpCdn(response.finalUrl)===originalHttp:!!safeCdn(response.finalUrl),'Unexpected range response host or redirect');
+    const h=new Map();
+    for(const line of String(response.responseHeaders||'').split(/\r?\n/)){
+      const p=line.indexOf(':');if(p<0)continue;const k=line.slice(0,p).trim().toLowerCase();
+      if(k==='content-range'||k==='content-encoding'){need(!h.has(k),'Duplicate range header');h.set(k,line.slice(p+1).trim());}
+    }
+    need(!h.has('content-encoding')||h.get('content-encoding').toLowerCase()==='identity','Encoded range response');
+    const m=h.get('content-range')?.match(/^bytes (\d+)-(\d+)\/(\d+)$/i);
+    need(m&&Number(m[1])===start&&Number(m[2])===end&&Number(m[3])===total,'Content-Range mismatch');
+    return rangeBytes(response.response,end-start+1);
+  }
+  function rangeNetworkDetail(r,url){
+    const u=new URL(url),bits=[u.protocol+'//'+u.hostname];
+    if(Number.isInteger(r?.status)&&r.status>=0&&r.status<=599)bits.push('status '+r.status);
+    // Do not print raw error text, signed URLs, headers or response bodies.
+    const raw=[r?.diagnosticCode,r?.error,r?.statusText,r?.message].filter(x=>typeof x==='string').join(' ');
+    const code=raw.match(/\b(?:ERR_[A-Z0-9_]{1,60}|UNABLE_TO_GET_ISSUER_CERT_LOCALLY|ECONNRESET|ETIMEDOUT|ENOTFOUND)\b/)?.[0];
+    if(/not allowed|permission|@connect|denied/i.test(raw))bits.push('permission denied');
+    else if(/mixed.content/i.test(raw))bits.push('mixed content');
+    else if(/redirect/i.test(raw))bits.push('redirect');
+    else if(code)bits.push(code);
+    else if(/certificate|ssl|tls/i.test(raw))bits.push('TLS error');
+    else if(/failed to fetch|networkerror|network error/i.test(raw))bits.push('fetch failed');
+    return bits.join('; ');
+  }
+  async function probePayload(file,allowHttp=false){
+    const results=[];
+    for(const mode of [false,...(allowHttp&&originalHttpCdn(file.httpUrl)?[true]:[])]){
+      const url=payloadUrl(file,mode);
+      if(!url)continue;
+      const u=new URL(url),label=u.protocol+'//'+u.hostname;
+      try{
+        const n=Math.min(4,file.size),bytes=await rangeSource(file,{requests:1,bytes:n},mode).read(0,n);
+        need(bytes.length>=4&&bytes[0]===80&&bytes[1]===75,'Response is not a ZIP header');
+        results.push({transport:label,ok:true,detail:'HTTP 206; ZIP header received'});
+      }catch(e){results.push({transport:label,ok:false,detail:e.message});}
+    }
+    return results;
+  }
+  function rangeSource(file,budget,allowHttp=false,cancelled=()=>false,request=GM_xmlhttpRequest){
+    const url=payloadUrl(file,allowHttp),http=originalHttpCdn(url);
+    need(file.kind==='msix'&&url&&Number.isSafeInteger(file.size)&&file.size>0,'Candidate has no usable payload URL or size');
+    return {size:file.size,async read(offset,length){
+      need(!cancelled(),'Download cancelled');
+      validSpan(file.size,offset,length);need(length>0&&length<=zipLimit,'Range too large');
+      need(budget.requests>0&&budget.bytes>=length,'Metadata budget exhausted');
+      budget.requests--;budget.bytes-=length;
+      return new Promise((resolve,reject)=>{
+        let handle,stopped=false,abortPending=false,timer,poll;
+        const cleanup=()=>{clearTimeout(timer);clearInterval(poll);};
+        const abort=()=>{try{handle?.abort();}catch{}};
+        const stop=msg=>{if(stopped)return;stopped=true;cleanup();abortPending=true;reject(Error(msg));abort();};
+        timer=setTimeout(()=>stop('Range timeout ('+rangeNetworkDetail(null,url)+')'),25000);
+        poll=setInterval(()=>{if(cancelled())stop('Download cancelled');},50);
+        try{handle=request({method:'GET',url,anonymous:true,redirect:'error',timeout:20000,responseType:'arraybuffer',headers:{Range:'bytes='+offset+'-'+(offset+length-1),'Accept-Encoding':'identity'},
+          onreadystatechange:r=>{if(r.readyState===2&&r.status>0&&r.status!==206)stop('Server did not honor HTTP Range (status '+r.status+')');},
+          onprogress:r=>{if(r.loaded>length)stop('Oversized range response');},
+          onload:r=>{
+            if(stopped)return;
+            if(cancelled()){stop('Download cancelled');return;}
+            try{
+              // Extension response wrappers need not enumerate their properties.
+              const reply={status:r.status,finalUrl:r.finalUrl||(!http?url:null),responseHeaders:r.responseHeaders,response:r.response};
+              const bytes=rangeReply(reply,offset,offset+length-1,file.size,http);
+              stopped=true;cleanup();resolve(bytes);
+            }catch(e){stopped=true;cleanup();reject(e);}
+          },
+          onerror:r=>stop('Range network error ('+rangeNetworkDetail(r,url)+')'),ontimeout:()=>stop('Range timeout'),onabort:()=>stop('Range aborted')});}catch(e){stop('Range request failed ('+rangeNetworkDetail(e,url)+')');}
+        if(abortPending)abort();
+      });
+    }};
+  }
+  function subSource(source,offset,size){
+    validSpan(source.size,offset,size);
+    return {size,read(o,n){validSpan(size,o,n);return source.read(offset+o,n);}};
+  }
+  async function readExact(source,o,n){
+    validSpan(source.size,o,n);need(n<=zipLimit,'ZIP read too large');
+    if(!n)return new Uint8Array();
+    const b=await source.read(o,n);need(b instanceof Uint8Array&&b.length===n,'Short ZIP read');return b;
+  }

@@ -1,0 +1,97 @@
+name: Bug report
+description: Report a StorePack Offline compatibility or behavior defect (not a vulnerability).
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For security vulnerabilities use private reporting in SECURITY.md.
+        Do not submit cookies, tokens, personal information or Microsoft Store package payloads.
+  - type: input
+    id: storepack-version
+    attributes:
+      label: StorePack version / commit
+      placeholder: "0.5.48 RC1"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version and build
+      description: Run winver, or specify that the issue is browser-only.
+      placeholder: "Windows 11 25H2, build 26200"
+    validations:
+      required: true
+  - type: dropdown
+    id: architecture
+    attributes:
+      label: Target Windows architecture
+      options:
+        - x64
+        - x86
+        - ARM64
+        - Unknown / browser-only
+    validations:
+      required: true
+  - type: dropdown
+    id: product
+    attributes:
+      label: Distribution
+      options:
+        - Tampermonkey Userscript
+        - Chrome / Edge MV3
+        - Native installer CLI
+        - Native installer GUI
+        - CI / build
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: App name and Microsoft Store product ID
+      placeholder: "Windows Calculator / 9WZDNCRFHVN5 (or N/A)"
+    validations:
+      required: true
+  - type: dropdown
+    id: failed-step
+    attributes:
+      label: Step that failed
+      options:
+        - Catalog / FE3 discovery
+        - Candidate or dependency planning
+        - Winget cross-check
+        - Download / RangeReplay / SHA-256
+        - EXE generation / archive
+        - Native preflight / staging
+        - Windows deployment
+        - First launch / licensing
+        - Browser UI
+        - Build / distribution verification
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: error-code
+    attributes:
+      label: Error code (including HRESULT, if shown)
+      placeholder: "0x800704CF, UND_ERR_CONNECT_TIMEOUT, or none"
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction, expected and actual behavior
+      description: Include online/offline status, clean VM or existing installation, and whether the app had previously launched.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized diagnostic logs
+      description: Remove cookies, signed payload URL queries, tokens and personal data.
+      render: text
+  - type: checkboxes
+    id: confirmation
+    attributes:
+      label: Confirmation
+      options:
+        - label: This is not a security vulnerability and my report contains no credentials or private data.
+          required: true

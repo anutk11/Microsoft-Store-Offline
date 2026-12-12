@@ -1,0 +1,22 @@
+{
+  "name": "storepack-offline",
+  "version": "0.5.48",
+  "private": true,
+  "description": "Standalone offline installer builder for supported Microsoft Store packages",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.cjs",
+    "lint": "eslint userscript/Microsoft-Store-Offline.user.js extension/*.js tests/*.cjs eslint.config.mjs tools/*.mjs",
+    "format": "prettier --write package.json eslint.config.mjs .prettierrc.json extension/*.js tests/*.cjs tools/*.mjs",
+    "build": "node tools/build.mjs",
+    "format:check": "prettier --check package.json eslint.config.mjs .prettierrc.json extension/*.js tests/*.cjs tools/*.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "eslint": "10.0.0",
+    "prettier": "3.6.2"
+  }
+}

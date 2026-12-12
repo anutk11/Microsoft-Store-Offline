@@ -1,0 +1,10 @@
+node_modules/
+__pycache__/
+*.pyc
+/build/
+/build-*/
+/dist/
+/extension-dist/
+/extension-fixture/
+/candidate/
+/release/

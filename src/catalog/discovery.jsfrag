@@ -1,0 +1,83 @@
+  const guid = x => typeof x==='string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(x);
+  function catalogCategories(body) {
+    const product=body?.Product;
+    if(!product || !Array.isArray(product.DisplaySkuAvailabilities)) throw Error('Unexpected DisplayCatalog schema');
+    const categories=new Set();
+    function collect(data) {
+      if(typeof data==='string'){try{data=JSON.parse(data);}catch{return;}}
+      if(guid(data?.WuCategoryId)) categories.add(data.WuCategoryId.toLowerCase());
+    }
+    for(const {Sku:sku} of product.DisplaySkuAvailabilities){
+      collect(sku?.Properties?.FulfillmentData);
+      for(const p of arr(sku?.Properties?.Packages)){collect(p?.FulfillmentData);collect(p);}
+    }
+    return [...categories];
+  }
+  function edgeCategories(body){
+    const skus=body?.Payload?.Skus;
+    need(Array.isArray(skus),'Unexpected StoreEdge product schema');
+    const out=new Set();
+    for(const sku of skus){
+      let d=sku?.FulfillmentData;
+      if(typeof d==='string'){try{d=JSON.parse(d);}catch{continue;}}
+      if(guid(d?.WuCategoryId))out.add(d.WuCategoryId.toLowerCase());
+    }
+    return [...out];
+  }
+  function catalogFamilies(body,source){
+    const entries=source==='DisplayCatalog'
+      ?arr(body?.Product?.DisplaySkuAvailabilities).map(x=>x?.Sku?.Properties?.FulfillmentData)
+      :arr(body?.Payload?.Skus).map(x=>x?.FulfillmentData);
+    const out=new Set();
+    for(let d of entries){
+      if(typeof d==='string'){try{d=JSON.parse(d);}catch{continue;}}
+      if(!guid(d?.WuCategoryId)||typeof d.PackageFamilyName!=='string')continue;
+      if(/^[A-Za-z0-9.-]{3,50}_[a-hj-km-np-tv-z0-9]{13}$/i.test(d.PackageFamilyName))out.add(d.PackageFamilyName.toLowerCase());
+    }
+    return [...out];
+  }
+  function selectProductBinding(id,families){
+    const known=knownProductFamily(id);
+    if(families.length>1)return {family:null,source:'ambiguous'};
+    if(families.length===1){
+      if(known&&families[0]!==known.toLowerCase()+'_8wekyb3d8bbwe')return {family:null,source:'conflict'};
+      return {family:families[0],source:'catalog'};
+    }
+    return {family:known?known+'_8wekyb3d8bbwe':null,source:known?'tested':'unknown'};
+  }
+  function matchesFamily(full,expected){
+    if(!validFullName(full))return false;
+    const [name,,,,publisher]=full.split('_');
+    return expected.includes('_')?(name+'_'+publisher).toLowerCase()===expected.toLowerCase():name.toLowerCase()===expected.toLowerCase();
+  }
+  function safeDisplayName(value){
+    const name=typeof value==='string'?value.trim():'';
+    return name&&!/^ms-resource:/i.test(name)&&name.length<=256&&enc.encode(name).length<=512&&!/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u.test(name)?name:'';
+  }
+  function catalogTitle(body,source){
+    const p=source==='DisplayCatalog'?body?.Product:body?.Payload;
+    return arr(p?.LocalizedProperties).map(x=>safeDisplayName(x?.ProductTitle)).find(Boolean)||safeDisplayName(p?.Title)||safeDisplayName(p?.ProductTitle);
+  }
+  function namedPlan(plan,catalog,expected){
+    // Catalog labels are untrusted display metadata, never an identity proof.
+    return expected&&matchesFamily(plan.main.file.identifier,expected)&&safeDisplayName(catalog)
+      ?{...plan,displayName:safeDisplayName(catalog)}:plan;
+  }
+  function installerFileName(item,arch){
+    const [identity,version]=item.identity.split('_');
+    const label=(safeDisplayName(item.displayName)||identity).replace(/[<>:"/\\|?*]/g,'-').replace(/^[. ]+|[. ]+$/g,'').slice(0,80).replace(/[. ]+$/g,'')||identity;
+    return label+'-'+version+'-'+arch+'.exe';
+  }
+  async function discoverCatalog(id,market,fetchJSON=getJSON){
+    const urls=endpoints(id,market),errors=[];
+    try{
+      const body=await fetchJSON(urls.catalog),categories=catalogCategories(body),packages=parseCatalog(body);
+      if(categories.length)return {source:'DisplayCatalog',categories,packages,errors,families:catalogFamilies(body,'DisplayCatalog'),title:catalogTitle(body,'DisplayCatalog'),publisher:catalogPublisher(body,'DisplayCatalog')};
+      errors.push('DisplayCatalog: no package category');
+    }catch(e){errors.push('DisplayCatalog: '+e.message);}
+    try{
+      const body=await fetchJSON(urls.edgeCatalog),categories=edgeCategories(body);
+      return {source:'StoreEdge products',categories,packages:[],errors,families:catalogFamilies(body,'StoreEdge'),title:catalogTitle(body,'StoreEdge'),publisher:catalogPublisher(body,'StoreEdge')};
+    }catch(e){errors.push('StoreEdge products: '+e.message);}
+    throw Error(errors.join('; '));
+  }

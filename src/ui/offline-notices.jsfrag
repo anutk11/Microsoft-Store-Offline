@@ -1,0 +1,14 @@
+  function officialCompatibility(item,arch){
+    const a=String(item.architecture||'').toLowerCase();
+    const normalized=({amd64:'x64',x64:'x64',x86:'x86',arm64:'arm64',aarch64:'arm64',neutral:'neutral'})[a];
+    return !normalized?'unknown':normalized===arch||normalized==='neutral'?'match':'different';
+  }
+  const STORE_OFFLINE_INFO='ההתקנה והתלויות מתבצעות באופליין מלא מהקבצים המקומיים. באפליקציות Store חדשות במחשב ללא רישיון מקומי/OEM קודם (כמו Windows Sandbox או LTSC), ייתכן ש-Windows ידרוש חיבור קצר וחד-פעמי לרשת בהפעלה הראשונה לאימות רישיון חינמי; אין צורך בחשבון מיקרוסופט בתרחיש שנבדק.';
+  const WIN32_LICENSE_INFO='ללא תלות ברישוי Microsoft Store (ClipSVC). אופליין מלא אפשרי אם המתקין עצמאי ולא Web Bootstrapper; קישור זה לא נארז או אומת כאן.';
+  function renderOfflineNotice(offers,store,win32,recommendation,lang='he'){
+    store.hidden=!offers.compatible;store.textContent=store.hidden?'':uiText(STORE_OFFLINE_INFO,lang);
+    win32.hidden=!offers.official.length;win32.textContent=win32.hidden?'':uiText(WIN32_LICENSE_INFO,lang);
+    recommendation.hidden=!(offers.compatible&&offers.official.some(x=>x.compatibility==='match'));
+    recommendation.textContent=recommendation.hidden?'':uiText('למחשב מנותק לחלוטין: העדף מתקין Win32 עצמאי התואם ליעד, אם זמין.',lang);
+  }
+

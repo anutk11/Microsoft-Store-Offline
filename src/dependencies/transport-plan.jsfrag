@@ -1,0 +1,53 @@
+  function eligibleHttpFallback(error){
+    const msg=String(error?.message||'');
+    if(transientRangeError(error))return true;
+    // HTTP is an explicitly authorized original transport, not a TLS bypass
+    // for the authenticated metadata endpoints. Never downgrade on bad bytes,
+    // redirect, permission denial, or HTTP response validation failures.
+    return /^Range network error \(https:\/\/[^;)]+(?:; status 0)?; (?:ERR_TLS_CERT_ALTNAME_INVALID|ERR_CERT_COMMON_NAME_INVALID|ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR|ERR_CONNECTION_REFUSED|ERR_SSL_PROTOCOL_ERROR|ERR_SSL_VERSION_OR_CIPHER_MISMATCH|TLS error)\)$/.test(msg);
+  }
+  async function choosePayloadTransport(file,budget,consent,makeSource=rangeSource,hostCache=new Map()) {
+    if(!consent||!originalHttpCdn(file.httpUrl)||!safeCdn(file.url)||!/^[a-f0-9]{64}$/.test(file.sha256||''))return false;
+    // Extension fetch cannot reliably expose certificate/permission error codes.
+    // An explicit original-HTTP mode is not an automatic downgrade.
+    if(typeof globalThis.StorePackOriginalHttpMode==='function'&&globalThis.StorePackOriginalHttpMode())return true;
+    const host=new URL(file.url).hostname,originalHost=new URL(file.httpUrl).hostname;
+    // Cache only refused TCP or timeout during this plan; never cache TLS, policy or HTTP validation errors.
+    if(host===originalHost&&(hostCache.get(host)||0)>Date.now())return true;
+    try{
+      const b=await makeSource(file,budget,false).read(0,4);
+      need(b.length===4&&b[0]===80&&b[1]===75&&b[2]===3&&b[3]===4,'HTTPS probe is not a ZIP local header');
+      return false;
+    }catch(e){
+      if(!eligibleHttpFallback(e))throw e;
+      if(host===originalHost&&(/^Range timeout(?:$| \(https:\/\/[a-z0-9.-]+\)$)/.test(e.message)||/^Range network error \(https:\/\/[^;)]+(?:; status 0)?; ERR_CONNECTION_REFUSED\)$/.test(e.message)))hostCache.set(host,Date.now()+30000);
+      return true;
+    }
+  }
+  async function planCandidates(files,mainIndex,arch,os,notify=()=>{},allowHttp=false,inspectOverride){
+    need(Number.isInteger(mainIndex)&&files[mainIndex]?.kind==='msix','Select a main candidate');
+    version(os);need(['x64','x86','arm64'].includes(arch),'Invalid architecture');
+    const selected=files[mainIndex],pool=files.filter((f,i)=>i!==mainIndex&&f.kind==='msix'&&f.url);
+    const budget={requests:400,bytes:48*1024*1024},hostCache=new Map();let count=0;
+    async function inspect(file){
+      need(count<40,'Too many matching manifest candidates');count++;
+      notify('Inspecting '+count+' manifests…');
+      const kind=file.name.split('.').pop().toLowerCase(),ranges=[];
+      const useHttp=inspectOverride?allowHttp:await choosePayloadTransport(file,budget,allowHttp,rangeSource,hostCache);
+      const manifest=inspectOverride?await inspectOverride(file):await inspectPackage(recordedSource(rangeSource(file,budget,useHttp),ranges),kind,arch);
+      const entry={file,manifest,ranges,allowHttp:useHttp};
+      const unsupported=unsupportedDependencyMessage(manifest);
+      need(!unsupported,unsupported);
+      // Authenticate the identity binding and eligibility before using any
+      // candidate in the dependency graph, not only after choosing a plan.
+      packagePlan({status:'manifest-plan-unverified',main:entry,dependencies:[]});
+      return entry;
+    }
+    let main;
+    try{main=await inspect(selected);}catch(e){throw Error('Main manifest: '+e.message);}
+    const result=await lazyDependencyPlan(main,pool,arch,os,inspect);
+    return {...result,resourceInventory:resourceInventory(main,files),targetArch:arch,bytesRead:48*1024*1024-budget.bytes,requests:400-budget.requests,
+      offlineStatus:'unverified',note:'Required manifest frameworks only. Optional/resource/language/external content and licensing not proven. Candidate set may be incomplete.'};
+  }
+
+

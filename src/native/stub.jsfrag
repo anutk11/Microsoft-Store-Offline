@@ -1,0 +1,43 @@
+  // Native Window methods require a genuine Window receiver, not the
+  // Tampermonkey sandbox proxy. Call synchronously from the user's click.
+  function savePicker(pageWindow,options){
+    need(pageWindow&&typeof pageWindow.showSaveFilePicker==='function','Chrome/Edge save picker required');
+    return Reflect.apply(pageWindow.showSaveFilePicker,pageWindow,[options]);
+  }
+  const stubMachines={x64:[0x8664,0x20b],x86:[0x14c,0x10b],arm64:[0xaa64,0x20b]};
+  function stubAvailable(arch,entries=EMBEDDED_STUB){
+    return Object.hasOwn(stubMachines,arch)&&!!entries&&Object.hasOwn(entries,arch)&&entries[arch]?.encoding==='deflate-raw';
+  }
+  function verifyStubMachine(bytes,arch){
+    need(Object.hasOwn(stubMachines,arch)&&bytes.length>=64&&bytes[0]===77&&bytes[1]===90,'Invalid native stub');
+    const d=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),p=d.getUint32(60,true);
+    need(p>=64&&p<=bytes.length-26&&d.getUint32(p,true)===0x4550,'Invalid native PE header');
+    const [machine,magic]=stubMachines[arch];
+    need(d.getUint16(p+4,true)===machine&&d.getUint16(p+24,true)===magic,'Native stub architecture mismatch');
+  }
+  async function nativeStub(arch='x64',entries=EMBEDDED_STUB,load=globalThis.StorePackLoadStub){
+    need(stubAvailable(arch,entries),'Install a CI-built userscript containing the '+arch+' native stub');
+    const e=entries[arch];
+    need(Number.isInteger(e.size)&&e.size>=64&&e.size<8*1024*1024&&/^[a-f0-9]{64}$/.test(e.sha256||'') ,'Invalid native stub metadata');
+    let packed;
+    if(typeof e.base64==='string'){
+      need(e.base64.length<=12*1024*1024,'Invalid native stub metadata');
+      packed=Uint8Array.from(atob(e.base64),c=>c.charCodeAt(0));
+    }else{
+      need(typeof load==='function'&&e.resource==='engines/'+arch+'.deflate'&&Number.isInteger(e.packedSize)&&e.packedSize>0&&e.packedSize<=8*1024*1024,'Invalid native stub resource');
+      packed=await load(e.resource,e.packedSize);
+      need(packed instanceof Uint8Array&&packed.length===e.packedSize,'Invalid native stub resource length');
+    }
+    const reader=new Blob([packed]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+    const b=new Uint8Array(e.size);let p=0,done=false;
+    try{
+      for(;;){
+        const chunk=await reader.read();if(chunk.done)break;
+        need(chunk.value.length<=b.length-p,'Native stub decompression limit exceeded');
+        b.set(chunk.value,p);p+=chunk.value.length;
+      }
+      need(p===b.length&&new Sha256().update(b).finish()===e.sha256,'Native stub SHA-256 or size mismatch');
+      verifyStubMachine(b,arch);done=true;return b;
+    }finally{if(!done)await reader.cancel().catch(()=>{});reader.releaseLock();}
+  }
+

@@ -1,0 +1,580 @@
+  const UI_STRINGS=[
+    [
+      "יצירת מתקין אופליין",
+      "Create offline installer"
+    ],
+    [
+      "מתקין אופליין",
+      "Offline installer"
+    ],
+    [
+      "סגור",
+      "Close"
+    ],
+    [
+      "יצירת קובץ EXE אחד עם החבילות הנדרשות. התאימות והרישוי תלויים באפליקציה.",
+      "Create one EXE with the required packages. Compatibility and licensing depend on the app."
+    ],
+    [
+      "איתור האפליקציה",
+      "Find the app"
+    ],
+    [
+      "מזהה את סוג מחשב היעד…",
+      "Detecting target architecture…"
+    ],
+    [
+      "אתר חבילות בחנות",
+      "Find Store packages"
+    ],
+    [
+      "מתקינים מקוריים לפי נתוני החנות",
+      "Original installers from Store metadata"
+    ],
+    [
+      "חפש מתקין עצמאי מהמפתח (Winget)",
+      "Find standalone developer installer (Winget)"
+    ],
+    [
+      "מזהה Winget ידני (לא חובה)",
+      "Manual Winget identifier (optional)"
+    ],
+    [
+      "החיפוש מוגבל לנתיבים מדויקים במאגר הרשמי; גם מזהה ידני מחייב התאמה למטא־דאטה של החנות.",
+      "Search is limited to exact repository paths; a manual identifier still requires a match to Store metadata."
+    ],
+    [
+      "הגדרות ופרטי איתור",
+      "Settings and discovery details"
+    ],
+    [
+      "שוק",
+      "Market"
+    ],
+    [
+      "ארצות הברית (US)",
+      "United States (US)"
+    ],
+    [
+      "ישראל (IL)",
+      "Israel (IL)"
+    ],
+    [
+      "בריטניה (GB)",
+      "United Kingdom (GB)"
+    ],
+    [
+      "קנדה (CA)",
+      "Canada (CA)"
+    ],
+    [
+      "אוסטרליה (AU)",
+      "Australia (AU)"
+    ],
+    [
+      "גרמניה (DE)",
+      "Germany (DE)"
+    ],
+    [
+      "צרפת (FR)",
+      "France (FR)"
+    ],
+    [
+      "ארכיטקטורת מחשב היעד (ניתן לשנות למחשב אחר)",
+      "Target architecture (can select another PC)"
+    ],
+    [
+      "גרסת Windows",
+      "Windows version"
+    ],
+    [
+      "גרסה מותאמת אישית",
+      "Custom version"
+    ],
+    [
+      "מספר גרסת Windows",
+      "Windows version number"
+    ],
+    [
+      "בחירת גרסה ותלויות",
+      "Select version and dependencies"
+    ],
+    [
+      "אפשר מעבר ל-HTTP מקורי ממיקרוסופט אם HTTPS נכשל בתעבורה. HTTP אינו מוצפן; אימות SHA-256 חובה.",
+      "Allow original Microsoft HTTP only if HTTPS transport fails. HTTP is unencrypted; SHA-256 verification is required."
+    ],
+    [
+      "השתמש בקישורי HTTP מקוריים שפורסמו על ידי Microsoft, כאשר קיימים. HTTP אינו מוצפן; אימות SHA-256 חובה. נדרשת הרשאת דפדפן נפרדת.",
+      "Use original HTTP links published by Microsoft when available. HTTP is unencrypted; SHA-256 verification is required. Separate browser permission is required."
+    ],
+    [
+      "בחר גרסה ותלויות אוטומטית",
+      "Select version and dependencies automatically"
+    ],
+    [
+      "בחר גרסה מתאימה כדי להמשיך.",
+      "Select a compatible version to continue."
+    ],
+    [
+      "בחירה ידנית ואבחון מתקדם",
+      "Manual selection and advanced diagnostics"
+    ],
+    [
+      "חבילה ראשית",
+      "Main package"
+    ],
+    [
+      "בדוק תלויות",
+      "Check dependencies"
+    ],
+    [
+      "בדיקת חיבור",
+      "Test connection"
+    ],
+    [
+      "הורדה בזרם רציף (ניסיוני; מעבר למקטעים אם אינו נתמך)",
+      "Streaming download (experimental; chunk fallback if unsupported)"
+    ],
+    [
+      "שמירת המתקין",
+      "Save installer"
+    ],
+    [
+      "הורד קובץ EXE",
+      "Download EXE"
+    ],
+    [
+      "ביטול",
+      "Cancel"
+    ],
+    [
+      "המתקין החיצוני אינו חתום. Windows מבצע את בדיקות החתימה והמדיניות של החבילות.",
+      "The outer installer is unsigned. Windows enforces package signatures and policy."
+    ],
+    [
+      "מחפש במאגר Winget…",
+      "Searching Winget repository…"
+    ],
+    [
+      "מהמטמון · ",
+      "Cached · "
+    ],
+    [
+      "נמצאה התאמה לפי מזהים מדויקים.",
+      "Exact identity match found."
+    ],
+    [
+      "לא נמצאה חלופה חד-משמעית בחיפוש המוגבל. ניתן לנסות מזהה Winget מדויק.",
+      "No unambiguous alternative found in the bounded search. Try an exact Winget identifier."
+    ],
+    [
+      "גרסת מפתח אפשרית (Winget) — סוג החתימה והרישוי לא אומתו",
+      "Possible developer version (Winget) — signature and licensing not verified"
+    ],
+    [
+      "גרסת מפתח לפי Winget — מתקין Win32, ללא תלות ברישוי Microsoft Store (ClipSVC) בשלב ההתקנה",
+      "Developer version listed by Winget — Win32 installer, no Store (ClipSVC) licensing dependency for installation"
+    ],
+    [
+      "MSIX/Appx: יש לבדוק חתימה ורישוי ב-Windows; אין הבטחת אופליין.",
+      "MSIX/Appx: verify signature and licensing in Windows; offline operation is not guaranteed."
+    ],
+    [
+      "גם מתקיני MSI/Inno/Nullsoft עשויים להוריד רכיבים. EXE/Burn עשוי להיות Web Bootstrapper. רישוי האפליקציה עצמה לא אומת.",
+      "MSI/Inno/Nullsoft may also fetch components. EXE/Burn may be web bootstrappers. App licensing is unverified."
+    ],
+    [
+      "קישור HTTPS למתקין לפי המניפסט",
+      "HTTPS installer link from manifest"
+    ],
+    [
+      "הועתק",
+      "Copied"
+    ],
+    [
+      "העתקה נכשלה",
+      "Copy failed"
+    ],
+    [
+      "מניפסט Winget · commit ",
+      "Winget manifest · commit "
+    ],
+    [
+      " · התאמה: ",
+      " · Match: "
+    ],
+    [
+      "SHA-256 מתוך מניפסט המאגר, לא אומת מול הקובץ שהורד. בדוק חתימת יצרן לפני הפעלה.",
+      "Expected SHA-256 from the repository manifest, not verified against downloaded bytes. Verify the publisher signature before running."
+    ],
+    [
+      "העתק SHA-256",
+      "Copy SHA-256"
+    ],
+    [
+      "העתק פקודת PowerShell",
+      "Copy PowerShell command"
+    ],
+    [
+      "מכסת GitHub מוגבלת כעת. אפשר לנסות מאוחר יותר; הורדת Store אינה מושפעת.",
+      "GitHub rate limit reached. Try later; Store downloads are unaffected."
+    ],
+    [
+      "חיפוש Winget אינו זמין או שהמניפסט אינו נתמך. הורדת Store אינה מושפעת.",
+      "Winget search unavailable or manifest unsupported. Store downloads are unaffected."
+    ],
+    [
+      "יש לבדוק את הגרסה והתלויות לפני יצירת EXE.",
+      "Check version and dependencies before creating an EXE."
+    ],
+    [
+      "מוכן ליצירת מתקין · ",
+      "Ready to create installer · "
+    ],
+    [
+      " חבילות · ",
+      " packages · "
+    ],
+    [
+      " חבילות משאבים בתוך ה-Bundle; ניתן לבחור בהתקנת כל המשאבים בחלון ההתקנה",
+      " resource packages in the bundle; install-all-resources is available in the installer"
+    ],
+    [
+      " · שפות שזוהו: ",
+      " · Detected languages: "
+    ],
+    [
+      " · משאבים חיצוניים או חסרים אינם מותקנים בגרסה זו; ייתכן שחסרה שפה או תצוגה.",
+      " · External or missing resources are not installed; a language or display resource may be missing."
+    ],
+    [
+      "השוק השתנה. יש לאתר חבילות מחדש.",
+      "Market changed. Find packages again."
+    ],
+    [
+      "זיהוי משפחה חסר — בחירה ידנית.",
+      "Package family unknown — manual selection."
+    ],
+    [
+      "מיון לפי תאריך עדכון FE3 ולאחר מכן מספר גרסה.",
+      "Sorted by FE3 update date, then version."
+    ],
+    [
+      "חסרים תאריכי FE3 — מיון לפי מספר גרסה.",
+      "FE3 dates missing — sorted by version."
+    ],
+    [
+      "לא נמצאה חבילה ראשית מתאימה לארכיטקטורה שנבחרה.",
+      "No compatible main package for selected architecture."
+    ],
+    [
+      "יעד Windows השתנה. יש לאתר חבילות מחדש.",
+      "Windows target changed. Find packages again."
+    ],
+    [
+      "בחירה ידנית",
+      "Manual selection"
+    ],
+    [
+      "זוהה אוטומטית",
+      "Automatically detected"
+    ],
+    [
+      "זיהוי משוער",
+      "Estimated"
+    ],
+    [
+      "ברירת מחדל — נא לוודא התאמה",
+      "Default — verify compatibility"
+    ],
+    [
+      "מחשב היעד: ",
+      "Target PC: "
+    ],
+    [
+      ". אפשר לשנות בהגדרות.",
+      ". Change in settings."
+    ],
+    [
+      "לא נמצא מנוע התקנה מתאים בבנייה זו.",
+      "No compatible installer engine in this build."
+    ],
+    [
+      "בודק 4 בתים מכל מסלול מורשה…",
+      "Checking four bytes from each allowed route…"
+    ],
+    [
+      "מבטל את ההורדה…",
+      "Cancelling download…"
+    ],
+    [
+      " MiB/s בממוצע",
+      " MiB/s average"
+    ],
+    [
+      "מסיים שמירה…",
+      "Finalizing save…"
+    ],
+    [
+      "קובץ ההתקנה נשמר. Windows יבדוק את החתימות, הרישוי והתאימות.",
+      "Installer saved. Windows will check signatures, licensing and compatibility."
+    ],
+    [
+      "השמירה בוטלה. לא נשמר מתקין חדש.",
+      "Save cancelled. No new installer saved."
+    ],
+    [
+      "השמירה נכשלה: ",
+      "Save failed: "
+    ],
+    [
+      "קורא את נתוני החבילות…",
+      "Reading package metadata…"
+    ],
+    [
+      "המתקין מוכן ליצירה. התאימות והרישוי ייבדקו ב-Windows.",
+      "Installer ready to create. Windows will check compatibility and licensing."
+    ],
+    [
+      "לא ניתן ליצור מתקין: ",
+      "Cannot create installer: "
+    ],
+    [
+      "בדיקת התלויות נכשלה: ",
+      "Dependency check failed: "
+    ],
+    [
+      "המתקין מוכן ליצירה. התקנה ללא אינטרנט טרם אומתה.",
+      "Installer ready to create. Offline deployment has not been verified."
+    ],
+    [
+      "בחירה אוטומטית נכשלה: ",
+      "Automatic selection failed: "
+    ],
+    [
+      "מאתר חבילות במיקרוסופט…",
+      "Finding Microsoft packages…"
+    ],
+    [
+      "בודק את שרתי Microsoft…",
+      "Checking Microsoft endpoints…"
+    ],
+    [
+      "ההורדה בוטלה",
+      "Download cancelled"
+    ],
+    [
+      "מתקין ",
+      "Installer "
+    ],
+    [
+      "לא ידוע",
+      "Unknown"
+    ],
+    [
+      "גרסה לא ידועה",
+      "Unknown version"
+    ],
+    [
+      "תואם לארכיטקטורת היעד",
+      "Matches target architecture"
+    ],
+    [
+      "תאימות לא ידועה",
+      "Compatibility unknown"
+    ],
+    [
+      "ארכיטקטורה אחרת",
+      "Different architecture"
+    ],
+    [
+      "SHA-256 (להעתקה ידנית)",
+      "SHA-256 (copy manually)"
+    ],
+    [
+      " · אין SHA-256 בקטלוג",
+      " · No SHA-256 in catalog"
+    ],
+    [
+      "נמצאו חבילות מועמדות ליצירת מתקין.",
+      "Installer package candidates found."
+    ],
+    [
+      "נמצאו קישורים למתקינים מקוריים.",
+      "Original installer links found."
+    ],
+    [
+      "לא ניתן ליצור מתקין עבור החבילות המוצפנות.",
+      "Cannot create an installer for encrypted packages."
+    ],
+    [
+      "איתור חבילות נכשל. אפשר לעיין בפרטי האיתור.",
+      "Package discovery failed. See discovery details."
+    ],
+    [
+      "לא נמצאו חבילות מתאימות ליצירת מתקין.",
+      "No compatible installer packages found."
+    ],
+    [
+      "לא זוהתה משפחת חבילות חד-משמעית (",
+      "No unambiguous package family ("
+    ],
+    [
+      "). יש לבחור ידנית.",
+      "). Select manually."
+    ],
+    [
+      "איתור החבילות נכשל: ",
+      "Package discovery failed: "
+    ],
+    [
+      "למחשב מנותק לחלוטין: העדף מתקין Win32 עצמאי התואם ליעד, אם זמין.",
+      "For a fully disconnected PC, prefer a compatible standalone Win32 installer if available."
+    ],
+    [
+      "נמצאו חבילות מוצפנות של האפליקציה, ללא חבילה גלויה מתאימה ליעד. אין יצירת EXE עבורן. ייתכן שנדרש רישיון או התקנה דרך החנות.",
+      "Encrypted app packages found without a compatible unencrypted package. EXE creation is unavailable. A license or Store installation may be needed."
+    ],
+    [
+      "נמצאו גם חבילות מוצפנות שאינן כלולות במתקין.",
+      "Additional encrypted packages are excluded from the installer."
+    ],
+    [
+      "הרשאת HTTP לא ניתנה. ההורדה תשתמש ב-HTTPS בלבד.",
+      "HTTP permission denied. Downloads will use HTTPS only."
+    ],
+    [
+      "בקשת הרשאת HTTP נכשלה.",
+      "HTTP permission request failed."
+    ],
+    [
+      "שפה / Language",
+      "Language / שפה"
+    ],
+    [
+      "שינוי שפה מאפס את תוצאות האיתור.",
+      "Changing language resets discovery results."
+    ],
+    [
+      "הורדה פעילה; לא ניתן להחליף שפה כעת.",
+      "An operation is active; language cannot be changed now."
+    ],
+    [
+      "בודק גרסה ",
+      "Checking version "
+    ],
+    [
+      "קורא ",
+      "Inspecting "
+    ],
+    [
+      " מניפסטים…",
+      " manifests…"
+    ],
+    [
+      "מוריד ",
+      "Downloading "
+    ],
+    [
+      "אומת ",
+      "Verified "
+    ],
+    [
+      "מסיים יצירת EXE…",
+      "Finalizing EXE…"
+    ],
+    [
+      "Windows installer",
+      "Windows installer"
+    ],
+    [
+      "חידוש כתובת",
+      "Renewing URL"
+    ],
+    [
+      "הזרמה",
+      "Streaming"
+    ],
+    [
+      "הזרמה לא זמינה; מעבר למקטעים",
+      "Stream unavailable; Range fallback"
+    ],
+    [
+      "חיבור מחדש לזרם",
+      "Reconnecting stream"
+    ],
+    [
+      "מקטעי Range",
+      "Range chunks"
+    ],
+    [
+      "ההתקנה והתלויות מתבצעות באופליין מלא מהקבצים המקומיים. באפליקציות Store חדשות במחשב ללא רישיון מקומי/OEM קודם (כמו Windows Sandbox או LTSC), ייתכן ש-Windows ידרוש חיבור קצר וחד-פעמי לרשת בהפעלה הראשונה לאימות רישיון חינמי; אין צורך בחשבון מיקרוסופט בתרחיש שנבדק.",
+      "Installation and included dependencies use local files offline. A new Store app on a PC without cached/OEM entitlement (e.g. Sandbox or LTSC) may need an online license check at first launch. No Microsoft account was needed in the tested scenario."
+    ],
+    [
+      "ללא תלות ברישוי Microsoft Store (ClipSVC). אופליין מלא אפשרי אם המתקין עצמאי ולא Web Bootstrapper; קישור זה לא נארז או אומת כאן.",
+      "No Microsoft Store licensing dependency (ClipSVC) for installation. Full offline use depends on a standalone installer rather than a web bootstrapper; this link is not packaged or verified here."
+    ],
+    [
+      "יצירת מתקין עצמאי לאפליקציות נתמכות מחנות Microsoft",
+      "Create a standalone installer for supported Microsoft Store apps"
+    ],
+    [
+      "קישור לדף האפליקציה או מזהה מוצר",
+      "App page URL or product ID"
+    ],
+    [
+      "פתח אפליקציה",
+      "Open app"
+    ],
+    [
+      "אפשר גם לפתוח דף אפליקציה בחנות וללחוץ על סמל התוסף. אין צורך ב־Tampermonkey.",
+      "You can also open a Store app page and click the extension icon. Tampermonkey is not required."
+    ],
+    [
+      "פתיחת Microsoft Store",
+      "Open Microsoft Store"
+    ],
+    [
+      "איך זה עובד?",
+      "How does it work?"
+    ],
+    [
+      "בחרו אפליקציה, אתרו חבילות, בדקו תלויות ושמרו מתקין EXE אחד. אין שרת צד שלישי ואין איסוף היסטוריית גלישה. Windows בודק חתימות, רישוי ותאימות; לא כל אפליקציה נתמכת.",
+      "Select an app, find packages, check dependencies and save one EXE. No third-party server or browsing-history collection. Windows enforces signatures, licensing and compatibility; not every app is supported."
+    ],
+    [
+      "פרויקט עצמאי, ללא קשר רשמי ל־Microsoft. גרסת מועמדת לבדיקות.",
+      "Independent project, not affiliated with Microsoft. Release candidate for testing."
+    ],
+    [
+      "יש להזין קישור תקין מחנות Microsoft או מזהה מוצר.",
+      "Enter a valid Microsoft Store link or product ID."
+    ]
+  ];
+
+  const uiLookup=new Map(UI_STRINGS.flatMap(pair=>[[pair[0],pair],[pair[1],pair]]));
+  function uiText(value,lang='he'){
+    return uiLookup.get(value)?.[lang==='en'?1:0]??value;
+  }
+  function uiLanguage(browserLanguage,stored){
+    return stored==='he'||stored==='en'?stored:/^he(?:-|$)/i.test(browserLanguage||'')?'he':'en';
+  }
+  function uiDiagnostic(value,lang){
+    const msg=String(value);
+    if(uiLookup.has(msg))return uiText(msg,lang);
+    for(const prefix of ['Checking version ','Inspecting ','Downloading ','Verified '])
+      if(msg.startsWith(prefix))return uiText(prefix,lang)+msg.slice(prefix.length).replace(/ manifests…$/,uiText(' manifests…',lang));
+    return msg;
+  }
+  function localizeStatic(root,lang){
+    const walker=root.ownerDocument.createTreeWalker(root,4);
+    for(let node=walker.nextNode();node;node=walker.nextNode()){
+      if(node.parentElement?.closest('style,script,pre'))continue;
+      const value=node.nodeValue.trim(),translated=uiText(value,lang);
+      if(value!==translated)node.nodeValue=node.nodeValue.replace(value,translated);
+    }
+    for(const el of root.querySelectorAll('[aria-label]'))el.setAttribute('aria-label',uiText(el.getAttribute('aria-label'),lang));
+  }
+  let uiPreference=null;
+
