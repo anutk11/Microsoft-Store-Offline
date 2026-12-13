@@ -43,7 +43,7 @@ jobs:
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: |
           ./fuzz-parser "fuzz-corpus/${{ matrix.target }}" -runs=50000 -max_len=65536 -timeout=5 -rss_limit_mb=1024 -seed=20261210 -artifact_prefix=fuzz-crashes/
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: fuzz-repro-${{ matrix.target }}
