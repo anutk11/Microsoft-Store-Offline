@@ -28,12 +28,12 @@
     return files.map((f,index)=>({f,index})).filter(({f})=>f.kind==='msix'&&f.url).map(x=>x.index);
   }
   async function autoPlan(files,expected,arch,os,notify=()=>{},allowHttp=false,planner=planCandidates){
-    const ranked=rankMainCandidates(files,expected,arch),failures=[];
+    const ranked=rankMainCandidates(files,expected,arch),failures=[],terminalFailures=new Map();
     need(ranked.length>0,'No compatible main package identified');
     for(const candidate of ranked.slice(0,5)){
       notify('Checking version '+candidate.version+(candidate.updateDate?' ('+candidate.updateDate.slice(0,7)+')':'')+'…');
       try{
-        const plan=await planner(files,candidate.index,arch,os,notify,allowHttp);
+        const plan=await planner(files,candidate.index,arch,os,notify,allowHttp,undefined,terminalFailures);
         need(matchesFamily(plan.main.file.identifier,expected)&&plan.main.manifest.name.toLowerCase()===expected.split('_')[0].toLowerCase(),'Main package identity mismatch');
         need(!plan.warnings.length,'Uninspected framework candidates');
         const items=packagePlan(plan);

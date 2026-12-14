@@ -851,12 +851,12 @@ SOFTWARE.
     return files.map((f,index)=>({f,index})).filter(({f})=>f.kind==='msix'&&f.url).map(x=>x.index);
   }
   async function autoPlan(files,expected,arch,os,notify=()=>{},allowHttp=false,planner=planCandidates){
-    const ranked=rankMainCandidates(files,expected,arch),failures=[];
+    const ranked=rankMainCandidates(files,expected,arch),failures=[],terminalFailures=new Map();
     need(ranked.length>0,'No compatible main package identified');
     for(const candidate of ranked.slice(0,5)){
       notify('Checking version '+candidate.version+(candidate.updateDate?' ('+candidate.updateDate.slice(0,7)+')':'')+'…');
       try{
-        const plan=await planner(files,candidate.index,arch,os,notify,allowHttp);
+        const plan=await planner(files,candidate.index,arch,os,notify,allowHttp,undefined,terminalFailures);
         need(matchesFamily(plan.main.file.identifier,expected)&&plan.main.manifest.name.toLowerCase()===expected.split('_')[0].toLowerCase(),'Main package identity mismatch');
         need(!plan.warnings.length,'Uninspected framework candidates');
         const items=packagePlan(plan);
@@ -1033,7 +1033,7 @@ SOFTWARE.
       }
     }
   }
-  async function planCandidates(files,mainIndex,arch,os,notify=()=>{},allowHttp=false,inspectOverride){
+  async function planCandidates(files,mainIndex,arch,os,notify=()=>{},allowHttp=false,inspectOverride,terminalFailures=new Map()){
     need(Number.isInteger(mainIndex)&&files[mainIndex]?.kind==='msix','Select a main candidate');
     version(os);need(['x64','x86','arm64'].includes(arch),'Invalid architecture');
     const selected=files[mainIndex],pool=files.filter((f,i)=>i!==mainIndex&&f.kind==='msix'&&f.url);
@@ -1041,7 +1041,17 @@ SOFTWARE.
     async function inspect(file){
       need(count<40,'Too many matching manifest candidates');count++;
       notify('Inspecting '+count+' manifests…');
-      const entry=inspectOverride?{file,manifest:await inspectOverride(file),ranges:[],allowHttp}:await inspectManifestWithRecovery(file,budget,allowHttp,arch,hostCache);
+      // A terminal 403 after exact-revision recovery remains a blocking
+      // failure for this exact FE3 object throughout one automatic selection.
+      // No host-wide negative cache, no persistence, no skipping other candidates.
+      if(terminalFailures.has(file))throw terminalFailures.get(file);
+      let entry;
+      try{
+        entry=inspectOverride?{file,manifest:await inspectOverride(file),ranges:[],allowHttp}:await inspectManifestWithRecovery(file,budget,allowHttp,arch,hostCache);
+      }catch(e){
+        if(/^Server did not honor HTTP Range \(status 403\) \[https?:\/\/[a-z0-9.-]+; renewal attempted\](?:; exact-revision renewal failed)?$/.test(String(e?.message||'')))terminalFailures.set(file,e);
+        throw e;
+      }
       const {manifest}=entry;
       const unsupported=unsupportedDependencyMessage(manifest);
       need(!unsupported,unsupported);

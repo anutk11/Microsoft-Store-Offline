@@ -1494,3 +1494,41 @@ test("timeout host cache is short lived and never bypasses explicit consent", as
   assert.equal(calls, 2);
   assert.equal(f.targetProfile("IL").os, "10.0.26100.0");
 });
+
+test("auto selection avoids repeating a terminal 403 for the same dependency", async () => {
+  const { dep, entry, os } = lazyFixture();
+  const first = entry("Example.App", "3.0.0.0", [dep("Example.Lib")], false);
+  const second = entry("Example.App", "2.0.0.0", [dep("Example.Lib")], false);
+  const third = entry("Example.App", "1.0.0.0", [dep("Other.Lib")], false);
+  const blocked = entry("Example.Lib", "1.0.0.0");
+  const other = entry("Other.Lib", "1.0.0.0");
+  const entries = [first, second, third, blocked, other];
+  for (const item of entries) Object.assign(item.file, { sha256: "a".repeat(64), size: 100 });
+  const files = entries.map((item) => item.file);
+  const calls = [];
+  const failure =
+    "Server did not honor HTTP Range (status 403) [https://tlu.dl.delivery.mp.microsoft.com; renewal attempted]";
+  const planner = (rows, index, arch, target, notify, http, unused, failures) =>
+    f.planCandidates(
+      rows,
+      index,
+      arch,
+      target,
+      notify,
+      http,
+      async (file) => {
+        calls.push(file);
+        if (file === blocked.file) throw Error(failure);
+        return entries.find((item) => item.file === file).manifest;
+      },
+      failures,
+    );
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const result = await f.autoPlan(files, "Example.App", "x64", os, () => {}, false, planner);
+    assert.equal(result.candidate.version, "1.0.0.0");
+    assert.equal(result.failures.length, 2);
+    assert.ok(result.failures.every((row) => row.error.includes(failure)));
+    assert.equal(calls.filter((file) => file === blocked.file).length, attempt);
+    assert.equal(calls.filter((file) => file === other.file).length, attempt);
+  }
+});
