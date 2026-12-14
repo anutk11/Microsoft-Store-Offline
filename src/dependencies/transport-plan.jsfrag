@@ -24,6 +24,33 @@
       return true;
     }
   }
+  // Inspection is transactional: discard all recorded ranges on renewal.
+  // Only the existing authenticated exact-revision renewal path is allowed.
+  async function inspectManifestWithRecovery(file,budget,consent,arch,hostCache=new Map(),options={}){
+    const makeSource=options.makeSource||rangeSource,inspect=options.inspect||inspectPackage;
+    const kind=file.name.split('.').pop().toLowerCase();
+    let current=file,mode,renewed=false;
+    for(;;){
+      const ranges=[];
+      try{
+        if(mode===undefined)mode=await choosePayloadTransport(current,budget,consent,makeSource,hostCache);
+        const source=makeSource(current,budget,mode);
+        const retrySource={size:source.size,read:(offset,length)=>readWithRetry(()=>source.read(offset,length),()=>false,options.wait)};
+        const manifest=await inspect(recordedSource(retrySource,ranges),kind,arch);
+        return {file:current,manifest,ranges,allowHttp:mode};
+      }catch(e){
+        if(renewed||!renewalError(e))throw e;
+        const item={...current,identity:current.identifier,file:current.name,allowHttp:mode===true};
+        if(!renewable(item))throw e;
+        renewed=true;
+        const next=await renewPayload(item,options.locationsFor||revisionLocations);
+        // Preserve the chosen scheme. A renewed URL is not authorization
+        // to downgrade HTTPS, and missing original HTTP must fail closed.
+        if(mode===true)need(originalHttpCdn(next.httpUrl)&&next.allowHttp===true,'Renewed original HTTP URL unavailable');
+        current={...current,url:next.url,httpUrl:next.httpUrl};
+      }
+    }
+  }
   async function planCandidates(files,mainIndex,arch,os,notify=()=>{},allowHttp=false,inspectOverride){
     need(Number.isInteger(mainIndex)&&files[mainIndex]?.kind==='msix','Select a main candidate');
     version(os);need(['x64','x86','arm64'].includes(arch),'Invalid architecture');
@@ -32,10 +59,8 @@
     async function inspect(file){
       need(count<40,'Too many matching manifest candidates');count++;
       notify('Inspecting '+count+' manifests…');
-      const kind=file.name.split('.').pop().toLowerCase(),ranges=[];
-      const useHttp=inspectOverride?allowHttp:await choosePayloadTransport(file,budget,allowHttp,rangeSource,hostCache);
-      const manifest=inspectOverride?await inspectOverride(file):await inspectPackage(recordedSource(rangeSource(file,budget,useHttp),ranges),kind,arch);
-      const entry={file,manifest,ranges,allowHttp:useHttp};
+      const entry=inspectOverride?{file,manifest:await inspectOverride(file),ranges:[],allowHttp}:await inspectManifestWithRecovery(file,budget,allowHttp,arch,hostCache);
+      const {manifest}=entry;
       const unsupported=unsupportedDependencyMessage(manifest);
       need(!unsupported,unsupported);
       // Authenticate the identity binding and eligibility before using any

@@ -996,6 +996,33 @@ SOFTWARE.
       return true;
     }
   }
+  // Inspection is transactional: discard all recorded ranges on renewal.
+  // Only the existing authenticated exact-revision renewal path is allowed.
+  async function inspectManifestWithRecovery(file,budget,consent,arch,hostCache=new Map(),options={}){
+    const makeSource=options.makeSource||rangeSource,inspect=options.inspect||inspectPackage;
+    const kind=file.name.split('.').pop().toLowerCase();
+    let current=file,mode,renewed=false;
+    for(;;){
+      const ranges=[];
+      try{
+        if(mode===undefined)mode=await choosePayloadTransport(current,budget,consent,makeSource,hostCache);
+        const source=makeSource(current,budget,mode);
+        const retrySource={size:source.size,read:(offset,length)=>readWithRetry(()=>source.read(offset,length),()=>false,options.wait)};
+        const manifest=await inspect(recordedSource(retrySource,ranges),kind,arch);
+        return {file:current,manifest,ranges,allowHttp:mode};
+      }catch(e){
+        if(renewed||!renewalError(e))throw e;
+        const item={...current,identity:current.identifier,file:current.name,allowHttp:mode===true};
+        if(!renewable(item))throw e;
+        renewed=true;
+        const next=await renewPayload(item,options.locationsFor||revisionLocations);
+        // Preserve the chosen scheme. A renewed URL is not authorization
+        // to downgrade HTTPS, and missing original HTTP must fail closed.
+        if(mode===true)need(originalHttpCdn(next.httpUrl)&&next.allowHttp===true,'Renewed original HTTP URL unavailable');
+        current={...current,url:next.url,httpUrl:next.httpUrl};
+      }
+    }
+  }
   async function planCandidates(files,mainIndex,arch,os,notify=()=>{},allowHttp=false,inspectOverride){
     need(Number.isInteger(mainIndex)&&files[mainIndex]?.kind==='msix','Select a main candidate');
     version(os);need(['x64','x86','arm64'].includes(arch),'Invalid architecture');
@@ -1004,10 +1031,8 @@ SOFTWARE.
     async function inspect(file){
       need(count<40,'Too many matching manifest candidates');count++;
       notify('Inspecting '+count+' manifests…');
-      const kind=file.name.split('.').pop().toLowerCase(),ranges=[];
-      const useHttp=inspectOverride?allowHttp:await choosePayloadTransport(file,budget,allowHttp,rangeSource,hostCache);
-      const manifest=inspectOverride?await inspectOverride(file):await inspectPackage(recordedSource(rangeSource(file,budget,useHttp),ranges),kind,arch);
-      const entry={file,manifest,ranges,allowHttp:useHttp};
+      const entry=inspectOverride?{file,manifest:await inspectOverride(file),ranges:[],allowHttp}:await inspectManifestWithRecovery(file,budget,allowHttp,arch,hostCache);
+      const {manifest}=entry;
       const unsupported=unsupportedDependencyMessage(manifest);
       need(!unsupported,unsupported);
       // Authenticate the identity binding and eligibility before using any
@@ -2314,7 +2339,7 @@ SOFTWARE.
 
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,fe3Date,safeInspectReason,encryptedVisibility,renderEncryptedNotice,renderOfflineNotice,officialCompatibility,marketLanguages,safeDisplayName,catalogTitle,namedPlan,installerFileName,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,parseWingetYaml,wingetMatch,wingetInstallerRows,wingetCandidateIds,wingetEndpoint,lookupWinget,wingetHashCommand,catalogPublisher,uiText,uiLanguage,uiDiagnostic,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,inspectManifestWithRecovery,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,fe3Date,safeInspectReason,encryptedVisibility,renderEncryptedNotice,renderOfflineNotice,officialCompatibility,marketLanguages,safeDisplayName,catalogTitle,namedPlan,installerFileName,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,parseWingetYaml,wingetMatch,wingetInstallerRows,wingetCandidateIds,wingetEndpoint,lookupWinget,wingetHashCommand,catalogPublisher,uiText,uiLanguage,uiDiagnostic,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     const lang=uiLanguage(document.defaultView?.navigator?.language,uiPreference||wingetStorage.get('ui-language-v1'));
