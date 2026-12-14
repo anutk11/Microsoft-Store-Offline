@@ -59,16 +59,13 @@ test("manifest HTTP fallback renews a 403 once and discards earlier range proofs
   assert.equal(renewals, 1);
   assert.equal(result.file.url, location.url);
   assert.equal(result.allowHttp, true);
-  assert.deepEqual(
-    calls,
-    [
-      [file.url, false, 0],
-      [file.url, true, 10],
-      [file.url, true, 20],
-      [location.url, true, 10],
-      [location.url, true, 20],
-    ],
-  );
+  assert.deepEqual(calls, [
+    [file.url, false, 0],
+    [file.url, true, 10],
+    [file.url, true, 20],
+    [location.url, true, 10],
+    [location.url, true, 20],
+  ]);
   assert.deepEqual(
     result.ranges.map((r) => [r.offset, r.sha256]),
     [10, 20].map((offset) => [offset, new f.Sha256().update(new Uint8Array(4).fill(2)).finish()]),
@@ -99,7 +96,7 @@ test("manifest renewal is bounded and never authorizes HTTP without consent", as
   assert.deepEqual(modes, [false, false]);
 });
 
-test("manifest renewal rejects unrelated digests and does not retry validation errors", async () => {
+test("renewal rejects unrelated digests and validation errors", async () => {
   for (const message of [denied, "Content-Range mismatch"]) {
     let renewals = 0;
     await assert.rejects(
@@ -122,7 +119,7 @@ test("manifest renewal rejects unrelated digests and does not retry validation e
   }
 });
 
-test("manifest inspection retries transient range failure without renewing or recording failed reads", async () => {
+test("inspection retries transient failures without recording failed reads", async () => {
   let reads = 0;
   const result = await f.inspectManifestWithRecovery(file, {}, false, "x64", new Map(), {
     makeSource: (candidate) => ({
