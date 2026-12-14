@@ -113,7 +113,7 @@ test("renewal rejects unrelated digests and validation errors", async () => {
           return [{ ...location, digest: "c".repeat(40) }];
         },
       }),
-      message === denied ? /unavailable|exact original/ : /Content-Range mismatch/,
+      message === denied ? /exact-revision renewal failed/ : /Content-Range mismatch/,
     );
     assert.equal(renewals, message === denied ? 1 : 0);
   }
@@ -137,4 +137,31 @@ test("inspection retries transient failures without recording failed reads", asy
   });
   assert.equal(reads, 2);
   assert.equal(result.ranges.length, 1);
+});
+
+test("terminal dependency errors expose scheme and host but no signed URL", async () => {
+  const candidate = { ...file, url: file.url + "?P1=9999999999&secret=hidden" };
+  await assert.rejects(
+    f.inspectManifestWithRecovery(candidate, {}, false, "x64", new Map(), {
+      makeSource: (row) => ({
+        size: row.size,
+        async read() {
+          throw Error(denied);
+        },
+      }),
+      inspect: (source) => source.read(10, 4),
+      locationsFor: async () => {
+        throw Error("private token must not escape");
+      },
+    }),
+    (error) => {
+      assert.match(error.message, /https:\/\/tlu\.dl\.delivery\.mp\.microsoft\.com/);
+      assert.match(error.message, /renewal attempted/);
+      assert.match(error.message, /exact-revision renewal failed/);
+      assert.doesNotMatch(error.message, /P1=|secret|private token|filestreamingservice/);
+      assert.equal(f.safeInspectReason(error.message), error.message);
+      assert.match(f.safeInspectReason(error.message + "?secret=hidden"), /withheld/);
+      return true;
+    },
+  );
 });

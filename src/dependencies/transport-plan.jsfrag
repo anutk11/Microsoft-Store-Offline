@@ -30,6 +30,13 @@
     const makeSource=options.makeSource||rangeSource,inspect=options.inspect||inspectPackage;
     const kind=file.name.split('.').pop().toLowerCase();
     let current=file,mode,renewed=false;
+    const describeFailure=error=>{
+      if(!renewalError(error))return error;
+      const url=payloadUrl(current,mode===true);
+      if(!url)return error;
+      const u=new URL(url);
+      return Error(error.message+' ['+u.protocol+'//'+u.hostname+'; renewal '+(renewed?'attempted':'unavailable')+']');
+    };
     for(;;){
       const ranges=[];
       try{
@@ -39,11 +46,13 @@
         const manifest=await inspect(recordedSource(retrySource,ranges),kind,arch);
         return {file:current,manifest,ranges,allowHttp:mode};
       }catch(e){
-        if(renewed||!renewalError(e))throw e;
+        if(renewed||!renewalError(e))throw describeFailure(e);
         const item={...current,identity:current.identifier,file:current.name,allowHttp:mode===true};
-        if(!renewable(item))throw e;
+        if(!renewable(item))throw describeFailure(e);
         renewed=true;
-        const next=await renewPayload(item,options.locationsFor||revisionLocations);
+        let next;
+        try{next=await renewPayload(item,options.locationsFor||revisionLocations);}
+        catch{throw Error(describeFailure(e).message+'; exact-revision renewal failed');}
         // Preserve the chosen scheme. A renewed URL is not authorization
         // to downgrade HTTPS, and missing original HTTP must fail closed.
         if(mode===true)need(originalHttpCdn(next.httpUrl)&&next.allowHttp===true,'Renewed original HTTP URL unavailable');

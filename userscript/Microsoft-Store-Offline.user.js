@@ -870,6 +870,7 @@ SOFTWARE.
   function safeInspectReason(value){
     const msg=String(value||'');
     // Only known diagnostics, never raw request URLs, tokens or response bodies.
+    if(/^Server did not honor HTTP Range \(status (?:401|403|404|410)\) \[https?:\/\/[a-z0-9.-]+; renewal (?:attempted|unavailable)\](?:; exact-revision renewal failed)?$/.test(msg))return msg;
     if(/^Range (?:timeout|aborted|network error|request failed)(?: \((?:https?:\/\/[a-z0-9.-]+)(?:; (?:status \d{1,3}|[A-Z0-9_]{1,64}|TLS error|permission denied|mixed content|redirect|network error|fetch failed))*\))?$/i.test(msg))return msg;
     if(/^(?:HTTP \d{3}|Metadata budget exhausted|Invalid ZIP text encoding|Invalid or oversized XML|Server did not honor HTTP Range(?: \(status \d{3}\))?|Content-Range mismatch|Unsupported framework bundle candidate|Download cancelled)$/.test(msg))return msg;
     return 'Manifest inspection or validation failed (details withheld)';
@@ -1002,6 +1003,13 @@ SOFTWARE.
     const makeSource=options.makeSource||rangeSource,inspect=options.inspect||inspectPackage;
     const kind=file.name.split('.').pop().toLowerCase();
     let current=file,mode,renewed=false;
+    const describeFailure=error=>{
+      if(!renewalError(error))return error;
+      const url=payloadUrl(current,mode===true);
+      if(!url)return error;
+      const u=new URL(url);
+      return Error(error.message+' ['+u.protocol+'//'+u.hostname+'; renewal '+(renewed?'attempted':'unavailable')+']');
+    };
     for(;;){
       const ranges=[];
       try{
@@ -1011,11 +1019,13 @@ SOFTWARE.
         const manifest=await inspect(recordedSource(retrySource,ranges),kind,arch);
         return {file:current,manifest,ranges,allowHttp:mode};
       }catch(e){
-        if(renewed||!renewalError(e))throw e;
+        if(renewed||!renewalError(e))throw describeFailure(e);
         const item={...current,identity:current.identifier,file:current.name,allowHttp:mode===true};
-        if(!renewable(item))throw e;
+        if(!renewable(item))throw describeFailure(e);
         renewed=true;
-        const next=await renewPayload(item,options.locationsFor||revisionLocations);
+        let next;
+        try{next=await renewPayload(item,options.locationsFor||revisionLocations);}
+        catch{throw Error(describeFailure(e).message+'; exact-revision renewal failed');}
         // Preserve the chosen scheme. A renewed URL is not authorization
         // to downgrade HTTPS, and missing original HTTP must fail closed.
         if(mode===true)need(originalHttpCdn(next.httpUrl)&&next.allowHttp===true,'Renewed original HTTP URL unavailable');

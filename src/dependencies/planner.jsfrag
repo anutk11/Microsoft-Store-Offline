@@ -47,6 +47,7 @@
   function safeInspectReason(value){
     const msg=String(value||'');
     // Only known diagnostics, never raw request URLs, tokens or response bodies.
+    if(/^Server did not honor HTTP Range \(status (?:401|403|404|410)\) \[https?:\/\/[a-z0-9.-]+; renewal (?:attempted|unavailable)\](?:; exact-revision renewal failed)?$/.test(msg))return msg;
     if(/^Range (?:timeout|aborted|network error|request failed)(?: \((?:https?:\/\/[a-z0-9.-]+)(?:; (?:status \d{1,3}|[A-Z0-9_]{1,64}|TLS error|permission denied|mixed content|redirect|network error|fetch failed))*\))?$/i.test(msg))return msg;
     if(/^(?:HTTP \d{3}|Metadata budget exhausted|Invalid ZIP text encoding|Invalid or oversized XML|Server did not honor HTTP Range(?: \(status \d{3}\))?|Content-Range mismatch|Unsupported framework bundle candidate|Download cancelled)$/.test(msg))return msg;
     return 'Manifest inspection or validation failed (details withheld)';
