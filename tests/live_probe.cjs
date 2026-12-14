@@ -64,6 +64,40 @@ async function transport(o){
    };
   });
   await page.addScriptTag({path:path.resolve('userscript/Microsoft-Store-Offline.user.js')});
+  if(process.env.MSO_PROFILE_COMPARE==='1'){
+   // Same product, market, architecture and transport policy. Change only OS.
+   // No full package downloads, no deployment and no raw signed URLs in reports.
+   const result=await page.evaluate(async()=>{
+    const f=module.exports,id='9WZDNCRFHVN5',market='IL',arch='x64';
+    const profiles=['10.0.22621.0','10.0.26100.0'],rows=[];
+    const catalog=await f.discoverCatalog(id,market);
+    const binding=f.selectProductBinding(id,catalog.families||[]);
+    if(binding.family?.toLowerCase()!=='microsoft.windowscalculator_8wekyb3d8bbwe'||!catalog.categories.length)throw Error('Calculator product binding unavailable');
+    for(const os of profiles){
+     const row={os,market,arch,status:'failed'};
+     rows.push(row);
+     try{
+      const resolved=await f.resolveFE3(catalog.categories,market,arch,os);
+      row.count=resolved.files.length;row.warningCount=resolved.warnings.length;
+      row.xaml=resolved.files.filter(x=>x.kind==='msix'&&/^Microsoft\.UI\.Xaml\.2\.8_/i.test(x.identifier||'')&&/_(x64|neutral)_/i.test(x.identifier)).map(x=>({identity:x.identifier,hasUrl:!!x.url,hasOriginalHttp:!!x.httpUrl,hasSha256:!!x.sha256,revision:String(x.revision)}));
+      row.top=f.rankMainCandidates(resolved.files,binding.family,arch).slice(0,5).map(x=>({version:x.version,date:x.updateDate,identity:resolved.files[x.index].identifier}));
+      const result=await f.autoPlan(resolved.files,binding.family,arch,os,()=>{},true);
+      row.selected=result.candidate.version;
+      row.packages=result.items.map(x=>({identity:x.identity,bytes:x.size,transport:x.allowHttp?'original-http':'https'}));
+      row.status='passed';
+     }catch(e){
+      // Preserve only bounded, known-safe failure classes; never emit a raw URL.
+      const message=String(e?.message||'');
+      row.errorClass=/status 403/.test(message)?'range-403':/status 408|Range timeout/.test(message)?'transport-timeout':/Missing, conflicting, or cyclic/.test(message)?'dependency-plan':/No verified candidate plan/.test(message)?'candidate-plan':'other';
+     }
+    }
+    return rows;
+   });
+   fs.writeFileSync('live-profile-report.json',JSON.stringify(result,null,2));
+   console.log(JSON.stringify(result));
+   if(result.length!==2||result.some(x=>x.status!=='passed'))process.exitCode=1;
+   return;
+  }
   if(process.env.MSO_REAL_OVERLAY==='1'){
    const target=products.find(x=>x[1]===(process.env.MSO_PRODUCT_ID||'9WZDNCRFHVN5'));
    if(!target)throw Error('Unknown integration target');
