@@ -290,8 +290,8 @@ test("renewal does not reset the original range budget", async () => {
   let renewals = 0;
   await assert.rejects(
     f.inspectManifestWithRecovery(file, budget, false, "x64", new Map(), {
-      makeSource: (candidate, shared) =>
-        f.rangeSource(candidate, shared, false, () => false, (o) => {
+      makeSource: (candidate, shared) => {
+        const request = (o) => {
           if (candidate.url === file.url) {
             o.onreadystatechange({ readyState: 2, status: 403 });
           } else {
@@ -303,7 +303,9 @@ test("renewal does not reset the original range budget", async () => {
             });
           }
           return { abort() {} };
-        }),
+        };
+        return f.rangeSource(candidate, shared, false, () => false, request);
+      },
       inspect: async (source) => {
         await source.read(10, 4);
         await source.read(10, 4);
