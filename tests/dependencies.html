@@ -1,4 +1,4 @@
-<!doctype html><meta charset="utf-8"><title>Dependency fixtures</title><body>WAITING<script>window.module={exports:{}};</script><script src="../userscript/Microsoft-Store-Offline.user.js"></script><script>
+<!doctype html><meta charset="utf-8"><title>Dependency fixtures</title><body>WAITING<script>window.module={exports:{}};</script><script src="../extension/transport.js"></script><script>window.mv3Adapter=module.exports;module.exports={};</script><script src="../userscript/Microsoft-Store-Offline.user.js"></script><script>
 (async()=>{
  const f=module.exports,te=new TextEncoder(),assert=(v,m)=>{if(!v)throw Error(m)};
  const crc=b=>{let c=0xffffffff;for(const x of b){c^=x;for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0);}return(c^0xffffffff)>>>0;};
@@ -64,6 +64,60 @@
  const optional=xml.replace('<Package xmlns=','<Package xmlns:uap6="http://schemas.microsoft.com/appx/manifest/uap/windows10/6" xmlns:fake="urn:fake" xmlns=');
  assert(f.parseAppManifest(optional.replace('<PackageDependency ','<PackageDependency uap6:Optional="true" ')).requirements[0].optional,'official optional attribute');
  assert(!f.parseAppManifest(optional.replace('<PackageDependency ','<PackageDependency fake:Optional="true" ')).requirements[0].optional,'untrusted optional attribute cannot suppress dependency');
+ // Exercise the real DOMParser, ZIP reader, range budget, replay and both
+ // transport adapters. Only the network and revision lookup are simulated.
+ const frameworkXml=xml.replace('Example.App','Microsoft.UI.Xaml.2.8').replace('1.2.3.4','8.2501.31001.0')
+   .replace('<Framework>false','<Framework>true').replace(/<PackageDependency [^>]+\/>/,'');
+ const payload=pack([['AppxManifest.xml',te.encode(frameworkXml)]]);
+ const previous=payload.slice();previous[0]^=1;
+ const base='https://tlu.dl.delivery.mp.microsoft.com/filestreamingservice/files/';
+ const address=id=>({url:base+id,httpUrl:base.replace('https:','http:')+id});
+ const item={...address('old'),name:'framework.appx',kind:'msix',size:payload.length,
+   identifier:'Microsoft.UI.Xaml.2.8_8.2501.31001.0_x64__'+pub,
+   updateId:'11111111-1111-4111-8111-111111111111',revision:'1',digest:'a'.repeat(40),
+   sha256:new f.Sha256().update(payload).finish(),
+   origin:{categories:['22222222-2222-4222-8222-222222222222'],market:'IL',arch:'x64',os:'10.0.26100.0'}};
+ const fresh=address('new');
+ for(const adapter of ['gm','mv3']){
+   let attempts=0,renewals=0,spent=0;
+   const budget={requests:40,bytes:100000},calls=[];
+   function serve(url,header){
+     const [,start,end]=/^bytes=(\d+)-(\d+)$/.exec(header).map(Number);
+     spent+=end-start+1;calls.push([url,start,end]);
+     const status=url===item.url?408:url===item.httpUrl&&++attempts===2?403:206;
+     const data=url===item.httpUrl?previous:payload;
+     return {status,finalUrl:url,responseHeaders:'Content-Range: bytes '+start+'-'+end+'/'+payload.length,
+       response:data.slice(start,end+1).buffer};
+   }
+   window.GM_xmlhttpRequest=adapter==='gm'?o=>{
+     const reply=serve(o.url,o.headers.Range);
+     queueMicrotask(()=>{
+       if(reply.status===403){o.onerror({status:403,statusText:'Forbidden',finalUrl:o.url});o.onload(reply);}
+       else o.onload(reply);
+     });
+     return {abort(){o.onabort?.()}};
+   }:o=>window.mv3Adapter.request(o,async(url,init)=>{
+     const r=serve(url,init.headers.get('range'));
+     const response=new Response(r.response,{status:r.status,headers:{'Content-Range':r.responseHeaders.slice(15)}});
+     Object.defineProperty(response,'url',{value:url});
+     return response;
+   },async()=>true);
+   const recovered=await f.inspectManifestWithRecovery(item,budget,true,'x64',new Map(),{
+     locationsFor:async current=>{
+       renewals++;
+       assert(current.revision===item.revision&&current.updateId===item.updateId&&current.sha256===item.sha256,'revision binding');
+       return [{...fresh,digest:item.digest}];
+     }
+   });
+   assert(renewals===1&&attempts===2&&calls[0][0]===item.url&&calls.slice(3).every(x=>x[0]===fresh.httpUrl),'bounded renewal '+adapter);
+   assert(calls.length>3&&calls[1].slice(1).join()===calls[3].slice(1).join(),'restart at first range');
+   assert(budget.requests===40-calls.length&&budget.bytes===100000-spent,'budget across renewal');
+   assert(recovered.manifest.name==='Microsoft.UI.Xaml.2.8'&&recovered.allowHttp&&recovered.file.httpUrl===fresh.httpUrl,'framework recovery');
+   assert(recovered.ranges.length===calls.length-3,'discard earlier proof');
+   const proof=new f.RangeReplay(recovered.ranges,payload.length);
+   proof.add(payload);proof.finish();
+   delete window.GM_xmlhttpRequest;
+ }
  document.body.textContent='DEPENDENCY_FIXTURES_PASS';
 })().catch(e=>{document.body.textContent='DEPENDENCY_FIXTURES_FAIL '+e.message;});
 </script>

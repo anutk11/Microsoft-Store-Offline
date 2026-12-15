@@ -177,7 +177,7 @@
           onloadstart:startStream,
           onreadystatechange:r=>{if(!opened&&r.readyState===2&&r.status>0&&r.status!==206&&!(start===0&&r.status===200))fail(Error('Server did not honor HTTP Range (status '+r.status+')'));},
           onload:()=>{if(!opened)fail(Error('Stream initialization unavailable'));},
-          onerror:r=>fail(Error('Stream network error ('+rangeNetworkDetail(r,url)+')')),
+          onerror:r=>fail(Error(opened?'Stream network error ('+rangeNetworkDetail(r,url)+')':payloadNetworkError('Stream',r,url))),
           ontimeout:()=>fail(Error('Stream idle timeout')),
           onabort:()=>{if(!closed)fail(Error('Stream interrupted'));}});
       }catch(e){fail(Error('Stream initialization unavailable'));}

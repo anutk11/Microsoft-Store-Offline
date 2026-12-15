@@ -503,6 +503,19 @@ SOFTWARE.
     else if(/failed to fetch|networkerror|network error/i.test(raw))bits.push('fetch failed');
     return bits.join('; ');
   }
+  // Some GM implementations report an HTTP rejection through onerror
+  // without readyState 2. Only an unambiguous response for this exact
+  // request can trigger the existing bounded exact-revision renewal.
+  function payloadNetworkError(prefix,r,url){
+    const status=r?.status;
+    if(status!=null&&(!Number.isInteger(status)||status<0||status>599))return prefix+' invalid network status';
+    if([401,403,404,410].includes(status)&&r.finalUrl===url&&!r.redirected&&
+       !r.error&&!r.message&&!r.diagnosticCode&&
+       (!r.statusText||/^(?:Unauthorized|Forbidden|Not Found|Gone)$/i.test(r.statusText))){
+      return 'Server did not honor HTTP Range (status '+status+')';
+    }
+    return prefix+' network error ('+rangeNetworkDetail(r,url)+')';
+  }
   async function probePayload(file,allowHttp=false){
     const results=[];
     for(const mode of [false,...(allowHttp&&originalHttpCdn(file.httpUrl)?[true]:[])]){
@@ -545,7 +558,7 @@ SOFTWARE.
               stopped=true;cleanup();resolve(bytes);
             }catch(e){stopped=true;cleanup();reject(e);}
           },
-          onerror:r=>stop('Range network error ('+rangeNetworkDetail(r,url)+')'),ontimeout:()=>stop('Range timeout'),onabort:()=>stop('Range aborted')});}catch(e){stop('Range request failed ('+rangeNetworkDetail(e,url)+')');}
+          onerror:r=>stop(payloadNetworkError('Range',r,url)),ontimeout:()=>stop('Range timeout'),onabort:()=>stop('Range aborted')});}catch(e){stop('Range request failed ('+rangeNetworkDetail(e,url)+')');}
         if(abortPending)abort();
       });
     }};
@@ -1387,7 +1400,7 @@ SOFTWARE.
           onloadstart:startStream,
           onreadystatechange:r=>{if(!opened&&r.readyState===2&&r.status>0&&r.status!==206&&!(start===0&&r.status===200))fail(Error('Server did not honor HTTP Range (status '+r.status+')'));},
           onload:()=>{if(!opened)fail(Error('Stream initialization unavailable'));},
-          onerror:r=>fail(Error('Stream network error ('+rangeNetworkDetail(r,url)+')')),
+          onerror:r=>fail(Error(opened?'Stream network error ('+rangeNetworkDetail(r,url)+')':payloadNetworkError('Stream',r,url))),
           ontimeout:()=>fail(Error('Stream idle timeout')),
           onabort:()=>{if(!closed)fail(Error('Stream interrupted'));}});
       }catch(e){fail(Error('Stream initialization unavailable'));}

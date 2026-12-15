@@ -320,3 +320,37 @@ test("renewal does not reset the original range budget", async () => {
   assert.equal(renewals, 1);
   assert.deepEqual(budget, { requests: 0, bytes: 0 });
 });
+
+test("GM error callback preserves exact HTTP failures before range and stream reads", async () => {
+  for (const [fields, renewable] of [
+    [{}, true],
+    [{ status: 410, statusText: "Gone" }, true],
+    [{ status: 0 }, false],
+    [{ status: "403" }, false],
+    [{ finalUrl: undefined }, false],
+    [{ finalUrl: file.url + "?secret=hidden" }, false],
+    [{ redirected: true }, false],
+    [{ error: "permission denied" }, false],
+    [{ statusText: "mixed content" }, false],
+    [{ diagnosticCode: "ERR_CERT_COMMON_NAME_INVALID" }, false],
+  ]) {
+    const request = (o) => {
+      o.onerror({ status: 403, finalUrl: o.url, statusText: "Forbidden", ...fields });
+      return { abort: () => o.onabort() };
+    };
+    const budget = { requests: 1, bytes: 4 };
+    const source = f.rangeSource(file, budget, false, () => false, request);
+    for (const action of [
+      () => source.read(0, 4),
+      () => f.openRangeStream(file, 0, () => false, request),
+    ]) {
+      await assert.rejects(action, (error) => {
+        assert.equal(f.renewalError(error), renewable);
+        assert.doesNotMatch(error.message, /hidden|filestreamingservice/);
+        const transient = fields.status === 0 && error.message.startsWith("Range network");
+        assert.equal(f.eligibleHttpFallback(error), transient, error.message);
+        return true;
+      });
+    }
+  }
+});
