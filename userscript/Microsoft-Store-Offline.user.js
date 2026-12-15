@@ -2070,6 +2070,10 @@ SOFTWARE.
       "Date unknown"
     ],
     [
+      "העתק דוח אבחון",
+      "Copy sanitized diagnostic report"
+    ],
+    [
       "מבטל את בדיקת החבילות…",
       "Cancelling package inspection…"
     ],
@@ -2392,9 +2396,33 @@ SOFTWARE.
   }
   let uiPreference=null;
 
+  // Diagnostic output is an allowlist, never a serialized FE3 response or plan.
+  function diagnosticPlan(plan){
+    const entries=[plan.main,...plan.dependencies];
+    const packages=entries.map(({file,manifest,allowHttp})=>{
+      need(validFullName(file.identifier)&&Number.isSafeInteger(file.size)&&file.size>0,'Invalid diagnostic package');
+      return {identity:file.identifier,version:manifest.version,architecture:manifest.architecture,updateDate:fe3Date(file.updateDate),bytes:file.size,transport:allowHttp&&originalHttpCdn(file.httpUrl)?'original-http':'https'};
+    });
+    return {status:'manifest-plan-unverified',targetArchitecture:plan.targetArch,packages,totalBytes:packages.reduce((sum,x)=>sum+x.bytes,0),warningCount:plan.warnings?.length||0,offlineStatus:'unverified'};
+  }
+  function diagnosticDiscovery(id,target,results){
+    const count=(result,field)=>result.status==='fulfilled'&&Array.isArray(result.value[field])?result.value[field].length:0;
+    const resolved=results[2],files=resolved.status==='fulfilled'?resolved.value.files:[];
+    return {productId:id,market:target.market,targetArchitecture:target.arch,windows:target.os,
+      catalog:{status:results[0].status,categories:count(results[0],'categories')},
+      originalInstallers:{status:results[1].status,count:results[1].status==='fulfilled'&&Array.isArray(results[1].value)?results[1].value.length:0},
+      fe3:{status:resolved.status,candidates:files.length,withUrl:files.filter(x=>x.url).length,withSha256:files.filter(x=>/^[a-f0-9]{64}$/.test(x.sha256||'')).length,warningCount:count(resolved,'warnings')},offlineStatus:'unverified'};
+  }
+  function diagnosticFailure(value){
+    const msg=String(value||'');
+    // Extract only numeric status and known failure classes; no raw error text.
+    const codes=[...new Set(Array.from(msg.matchAll(/\bstatus (401|403|404|408|410|429|500|502|503|504)\b/g),m=>Number(m[1])))];
+    const errorClass=/Download cancelled/.test(msg)?'cancelled':/Mixed FE3 update dates/.test(msg)?'mixed-dates':/status 403/.test(msg)?'range-403':/status 408|Range timeout/.test(msg)?'transport-timeout':/Missing, conflicting, or cyclic/.test(msg)?'dependency-plan':'inspection-or-validation';
+    return {errorClass,statusCodes:codes,renewalAttempted:/renewal attempted/.test(msg),renewalFailed:/exact-revision renewal failed/.test(msg)};
+  }
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,rankingDatePolicy,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,inspectManifestWithRecovery,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,fe3Date,safeInspectReason,encryptedVisibility,renderEncryptedNotice,renderOfflineNotice,officialCompatibility,marketLanguages,safeDisplayName,catalogTitle,namedPlan,installerFileName,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,parseWingetYaml,wingetMatch,wingetInstallerRows,wingetCandidateIds,wingetEndpoint,lookupWinget,wingetHashCommand,catalogPublisher,uiText,uiLanguage,uiDiagnostic,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,rankingDatePolicy,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,inspectManifestWithRecovery,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,fe3Date,safeInspectReason,encryptedVisibility,renderEncryptedNotice,renderOfflineNotice,officialCompatibility,marketLanguages,safeDisplayName,catalogTitle,namedPlan,installerFileName,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,parseWingetYaml,wingetMatch,wingetInstallerRows,wingetCandidateIds,wingetEndpoint,lookupWinget,wingetHashCommand,catalogPublisher,uiText,uiLanguage,uiDiagnostic,diagnosticPlan,diagnosticDiscovery,diagnosticFailure,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     const lang=uiLanguage(document.defaultView?.navigator?.language,uiPreference||wingetStorage.get('ui-language-v1'));
@@ -2480,7 +2508,7 @@ SOFTWARE.
             
             
             <div class="actions"><button id="plan" class="secondary">בדוק תלויות</button><button id="probe" class="secondary">בדיקת חיבור</button></div>
-            <label><input type="checkbox" id="useStream"> הורדה בזרם רציף (ניסיוני; מעבר למקטעים אם אינו נתמך)</label><pre id="probeResult"></pre><pre id="planResult"></pre>
+            <label><input type="checkbox" id="useStream"> הורדה בזרם רציף (ניסיוני; מעבר למקטעים אם אינו נתמך)</label><pre id="probeResult"></pre><pre id="planResult"></pre><button id="copyDiagnostic" class="secondary" title="Copy sanitized diagnostic report">העתק דוח אבחון</button><small id="copyDiagnosticStatus" role="status"></small>
           </details>
         </div>
         <div class="step"><div class="stepTitle"><span class="num">3</span> שמירת המתקין</div>
@@ -2545,8 +2573,9 @@ SOFTWARE.
       next.querySelector('#os').value=os;next.querySelector('#os').dispatchEvent(new Event('change'));
       if(manual){next.querySelector('#arch').value=arch;next.querySelector('#arch').dispatchEvent(new Event('change'));}
     };
-    const invalidate=()=>{revision++;ready=null;save.disabled=true;planSummary.textContent=t('יש לבדוק את הגרסה והתלויות לפני יצירת EXE.');downloadStatus.textContent='';progressPanel.hidden=true;};
+    const invalidate=()=>{revision++;ready=null;reportPlan=null;reportFailure=null;reportProbe=null;save.disabled=true;planSummary.textContent=t('יש לבדוק את הגרסה והתלויות לפני יצירת EXE.');downloadStatus.textContent='';progressPanel.hidden=true;};
     const showReady=(plan)=>{planSummary.textContent=t('מוכן ליצירת מתקין · ')+ready.length+t(' חבילות · ')+(ready.reduce((a,x)=>a+x.size,0)/1048576).toFixed(1)+' MiB';
+      if(plan?.main?.manifest)planSummary.textContent+=' · '+plan.main.manifest.version+' · '+plan.targetArch+(fe3Date(plan.main.file.updateDate)?' · '+fe3Date(plan.main.file.updateDate).slice(0,10):'');
       const inv=plan?.resourceInventory;
       if(inv){
         const langs=[...new Set([...inv.application.languages,...inv.embedded.flatMap(x=>x.languages)])].sort();
@@ -2555,7 +2584,15 @@ SOFTWARE.
         if(inv.missing.length||inv.separate.length)planSummary.textContent+=t(' · משאבים חיצוניים או חסרים אינם מותקנים בגרסה זו; ייתכן שחסרה שפה או תצוגה.');
       }
     };
-    const planNotice=msg=>{planSummary.textContent=uiDiagnostic(msg,lang);planResult.textContent=msg;};
+    let reportDiscovery=null,reportPlan=null,reportProbe=null,reportFailure=null;
+    const copyDiagnostic=shadow.querySelector('#copyDiagnostic'),copyDiagnosticStatus=shadow.querySelector('#copyDiagnosticStatus');
+    copyDiagnostic.title=t('העתק דוח אבחון');
+    copyDiagnostic.onclick=async()=>{
+      const value=JSON.stringify({productId:id,discovery:reportDiscovery,plan:reportPlan,probe:reportProbe,failure:reportFailure},null,2);
+      try{await document.defaultView.navigator.clipboard.writeText(value);copyDiagnosticStatus.textContent=t('הועתק');}
+      catch{planResult.textContent=value;copyDiagnosticStatus.textContent=t('העתקה נכשלה');}
+    };
+    const planNotice=msg=>{planSummary.textContent=uiDiagnostic(msg,lang);};
     for(const el of [planSelect,shadow.querySelector('#arch'),shadow.querySelector('#os'),shadow.querySelector('#allowHttp')])el.addEventListener('change',invalidate);
     shadow.querySelector('#market').addEventListener('change',()=>{invalidate();clearOffers();candidates=[];family=null;planPanel.hidden=true;catalogStatus.textContent=t('השוק השתנה. יש לאתר חבילות מחדש.');});
     function refreshChoices(){
@@ -2607,8 +2644,8 @@ SOFTWARE.
       try{
         const selected=candidates[Number(planSelect.value)];
         const result=await probePayload(selected,shadow.querySelector('#allowHttp').checked);
-        probeResult.textContent=JSON.stringify(result,null,2);
-      }catch(e){probeResult.textContent=e.message;}
+        reportProbe=result;probeResult.textContent=JSON.stringify(result,null,2);
+      }catch(e){reportFailure=diagnosticFailure(e.message);probeResult.textContent=JSON.stringify(reportFailure,null,2);}
       finally{busy=false;probeButton.disabled=false;check.disabled=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;}
     };
     cancel.onclick=()=>{cancelled=true;cancel.disabled=true;downloadStatus.textContent=t(planning?'מבטל את בדיקת החבילות…':'מבטל את ההורדה…');};
@@ -2656,9 +2693,9 @@ SOFTWARE.
         const plan=await planCandidates(candidates,selection.index,selection.arch,selection.os,planNotice,selection.http,undefined,undefined,()=>cancelled||revision!==attempt||!host.isConnected);
         if(family)need(matchesFamily(plan.main.file.identifier,family)&&plan.main.manifest.name.toLowerCase()===family.split('_')[0].toLowerCase(),'Main package identity mismatch');
         need(revision===attempt&&host.isConnected&&productId(location.href)===id&&selection.index===Number(planSelect.value)&&selection.arch===shadow.querySelector('#arch').value&&selection.os===shadow.querySelector('#os').value&&selection.http===shadow.querySelector('#allowHttp').checked,'Selection changed during inspection; repeat the check');
-        planResult.textContent=JSON.stringify(plan,null,2);
+        reportPlan=diagnosticPlan(plan);reportFailure=null;planResult.textContent=JSON.stringify(reportPlan,null,2);
         try{need(stubAvailable(selection.arch),'Native installer for this target is not included in this build');need(!plan.warnings.length,'Uninspected candidates; review before packaging');ready=packagePlan(namedPlan(plan,productTitle,family));save.disabled=false;showReady(plan);downloadStatus.textContent=t('המתקין מוכן ליצירה. התאימות והרישוי ייבדקו ב-Windows.');}catch(e){downloadStatus.textContent=t('לא ניתן ליצור מתקין: ')+uiDiagnostic(e.message,lang);}
-      }catch(e){planNotice(t('בדיקת התלויות נכשלה: ')+e.message);advanced.open=true;}
+      }catch(e){reportPlan=null;reportFailure=diagnosticFailure(e.message);planResult.textContent=JSON.stringify(reportFailure,null,2);planNotice(t('בדיקת התלויות נכשלה: ')+e.message);advanced.open=true;}
       finally{planning=false;cancel.disabled=true;busy=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;check.disabled=false;}
     };
     auto.onclick=async()=>{
@@ -2672,9 +2709,9 @@ SOFTWARE.
         need(revision===attempt&&host.isConnected&&productId(location.href)===id&&arch.value===target.arch&&os.value===target.os&&http.checked===target.http&&planSelect.value===target.main&&market.value===target.market,'Selection changed; repeat the check');
         planSelect.value=String(result.candidate.index);
         ready=packagePlan(namedPlan(result.plan,productTitle,family));save.disabled=false;showReady(result.plan);
-        planResult.textContent=JSON.stringify({version:result.candidate.version,packages:ready.map(x=>({identity:x.identity,size:x.size})),totalBytes:ready.reduce((a,x)=>a+x.size,0),rejectedCandidates:result.failures,offlineStatus:'unverified'},null,2);
+        reportPlan=diagnosticPlan(result.plan);reportFailure=null;planResult.textContent=JSON.stringify(reportPlan,null,2);
         downloadStatus.textContent=t('המתקין מוכן ליצירה. התקנה ללא אינטרנט טרם אומתה.');
-      }catch(e){planNotice(t('בחירה אוטומטית נכשלה: ')+e.message);advanced.open=true;}
+      }catch(e){reportPlan=null;reportFailure=diagnosticFailure(e.message);planResult.textContent=JSON.stringify(reportFailure,null,2);planNotice(t('בחירה אוטומטית נכשלה: ')+e.message);advanced.open=true;}
       finally{planning=false;cancel.disabled=true;busy=false;auto.disabled=false;planButton.disabled=!planSelect.options.length;check.disabled=false;}
     };
     check.onclick=async()=>{
@@ -2686,8 +2723,8 @@ SOFTWARE.
         const catalog=discoverCatalog(id,market);
         const r=await Promise.allSettled([catalog,getJSON(urls.manifest).then(parseManifest),catalog.then(c=>resolveFE3(c.categories,market,target.arch,target.os))]);
         if(revision!==attempt||!host.isConnected||current!==id||shadow.querySelector('#market').value!==market)return;
-        const value=x=>x.status==='fulfilled'?x.value:{error:String(x.reason)};
-        out.textContent=JSON.stringify({productId:id,offlineStatus:'unverified',catalog:value(r[0]),installers:value(r[1]),fe3:value(r[2])},null,2);
+        reportDiscovery=diagnosticDiscovery(id,target,r);reportPlan=null;reportProbe=null;reportFailure=null;
+        out.textContent=JSON.stringify(reportDiscovery,null,2);
         const binding=selectProductBinding(id,r[0].status==='fulfilled'?r[0].value.families||[]:[]);
         family=binding.family;productTitle=family&&r[0].status==='fulfilled'?r[0].value.title||'':'';
         const offers=classifyOffers(r[1].status==='fulfilled'?r[1].value:[],r[2].status==='fulfilled'?r[2].value.files:[],family,target.arch);
@@ -2723,7 +2760,7 @@ SOFTWARE.
           if(!f.url)continue;
           const a=document.createElement('a');a.href=f.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=(f.identifier||f.name)+' – candidate, not verified for offline install';links.append(a,document.createElement('br'));
         }
-      }catch(e){out.textContent=String(e);catalogStatus.textContent=t('איתור החבילות נכשל: ')+uiDiagnostic(e.message,lang);}finally{busy=false;check.disabled=false;planButton.disabled=!planSelect.options.length;}
+      }catch(e){reportFailure=diagnosticFailure(e.message);out.textContent=JSON.stringify(reportFailure,null,2);catalogStatus.textContent=t('איתור החבילות נכשל: ')+uiDiagnostic(e.message,lang);}finally{busy=false;check.disabled=false;planButton.disabled=!planSelect.options.length;}
     };
     document.documentElement.append(host);
     if(manualTargetArch&&available(manualTargetArch))applyTarget({arch:manualTargetArch,source:'manual'});
