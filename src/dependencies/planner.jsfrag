@@ -12,10 +12,16 @@
       try{version(v);}catch{continue;}
       result.push({index,version:v,bundle,architecture:a,updateDate:fe3Date(file.updateDate)});
     }
-    // Use one consistent ordering for the entire candidate set. Pairwise
-    // mixed date/version comparisons can create non-transitive cycles.
-    const dated=result.length>0&&result.every(x=>x.updateDate);
-    return result.sort((a,b)=>(dated?b.updateDate.slice(0,10).localeCompare(a.updateDate.slice(0,10)):0)||compareVersion(b.version,a.version)||Number(b.bundle)-Number(a.bundle)||Number(b.architecture===arch)-Number(a.architecture===arch)||a.index-b.index);
+    // Separate dated and undated groups; their relative recency is unknown.
+    // Within each group compare fixed keys, never pairwise date availability.
+    // The undated group is displayed last, not asserted to be older.
+    const cmp=(a,b)=>a<b?-1:a>b?1:0;
+    const key=c=>JSON.stringify(['identifier','sha256','updateId','revision','digest','name','size'].map(k=>String(files[c.index][k]??'')));
+    return result.sort((a,b)=>Number(!!b.updateDate)-Number(!!a.updateDate)||cmp(b.updateDate||'',a.updateDate||'')||compareVersion(b.version,a.version)||Number(b.bundle)-Number(a.bundle)||Number(b.architecture===arch)-Number(a.architecture===arch)||cmp(key(a),key(b))||a.index-b.index);
+  }
+  function rankingDatePolicy(ranked){
+    const dated=ranked.filter(x=>x.updateDate).length;
+    return dated===0?'version-only':dated===ranked.length?'chronological':'manual-mixed';
   }
   const testedProducts=Object.freeze({
     '9WZDNCRFJ3PT':'Microsoft.ZuneMusic',
@@ -30,6 +36,7 @@
   async function autoPlan(files,expected,arch,os,notify=()=>{},allowHttp=false,planner=planCandidates){
     const ranked=rankMainCandidates(files,expected,arch),failures=[],terminalFailures=new Map();
     need(ranked.length>0,'No compatible main package identified');
+    need(rankingDatePolicy(ranked)!=='manual-mixed','Mixed FE3 update dates; choose a main package manually');
     for(const candidate of ranked.slice(0,5)){
       notify('Checking version '+candidate.version+(candidate.updateDate?' ('+candidate.updateDate.slice(0,7)+')':'')+'…');
       try{

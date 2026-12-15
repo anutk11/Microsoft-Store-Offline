@@ -260,8 +260,20 @@
       "Sorted by FE3 update date, then version."
     ],
     [
-      "חסרים תאריכי FE3 — מיון לפי מספר גרסה.",
-      "FE3 dates missing — sorted by version."
+      "חסרים תאריכי FE3 — מיון לפי מספר גרסה; סדר העדכניות אינו ידוע.",
+      "FE3 dates missing — sorted by version; recency not established."
+    ],
+    [
+      "חלק מתאריכי FE3 חסרים. לא ניתן לקבוע מהי הגרסה החדשה ביותר; בחר חבילה ידנית.",
+      "Some FE3 dates are missing. The newest package cannot be determined; choose manually."
+    ],
+    [
+      "תאריך לא ידוע",
+      "Date unknown"
+    ],
+    [
+      "Mixed FE3 update dates; choose a main package manually",
+      "Mixed FE3 update dates; choose a main package manually"
     ],
     [
       "לא נמצאה חבילה ראשית מתאימה לארכיטקטורה שנבחרה.",

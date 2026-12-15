@@ -835,10 +835,16 @@ SOFTWARE.
       try{version(v);}catch{continue;}
       result.push({index,version:v,bundle,architecture:a,updateDate:fe3Date(file.updateDate)});
     }
-    // Use one consistent ordering for the entire candidate set. Pairwise
-    // mixed date/version comparisons can create non-transitive cycles.
-    const dated=result.length>0&&result.every(x=>x.updateDate);
-    return result.sort((a,b)=>(dated?b.updateDate.slice(0,10).localeCompare(a.updateDate.slice(0,10)):0)||compareVersion(b.version,a.version)||Number(b.bundle)-Number(a.bundle)||Number(b.architecture===arch)-Number(a.architecture===arch)||a.index-b.index);
+    // Separate dated and undated groups; their relative recency is unknown.
+    // Within each group compare fixed keys, never pairwise date availability.
+    // The undated group is displayed last, not asserted to be older.
+    const cmp=(a,b)=>a<b?-1:a>b?1:0;
+    const key=c=>JSON.stringify(['identifier','sha256','updateId','revision','digest','name','size'].map(k=>String(files[c.index][k]??'')));
+    return result.sort((a,b)=>Number(!!b.updateDate)-Number(!!a.updateDate)||cmp(b.updateDate||'',a.updateDate||'')||compareVersion(b.version,a.version)||Number(b.bundle)-Number(a.bundle)||Number(b.architecture===arch)-Number(a.architecture===arch)||cmp(key(a),key(b))||a.index-b.index);
+  }
+  function rankingDatePolicy(ranked){
+    const dated=ranked.filter(x=>x.updateDate).length;
+    return dated===0?'version-only':dated===ranked.length?'chronological':'manual-mixed';
   }
   const testedProducts=Object.freeze({
     '9WZDNCRFJ3PT':'Microsoft.ZuneMusic',
@@ -853,6 +859,7 @@ SOFTWARE.
   async function autoPlan(files,expected,arch,os,notify=()=>{},allowHttp=false,planner=planCandidates){
     const ranked=rankMainCandidates(files,expected,arch),failures=[],terminalFailures=new Map();
     need(ranked.length>0,'No compatible main package identified');
+    need(rankingDatePolicy(ranked)!=='manual-mixed','Mixed FE3 update dates; choose a main package manually');
     for(const candidate of ranked.slice(0,5)){
       notify('Checking version '+candidate.version+(candidate.updateDate?' ('+candidate.updateDate.slice(0,7)+')':'')+'…');
       try{
@@ -2039,8 +2046,20 @@ SOFTWARE.
       "Sorted by FE3 update date, then version."
     ],
     [
-      "חסרים תאריכי FE3 — מיון לפי מספר גרסה.",
-      "FE3 dates missing — sorted by version."
+      "חסרים תאריכי FE3 — מיון לפי מספר גרסה; סדר העדכניות אינו ידוע.",
+      "FE3 dates missing — sorted by version; recency not established."
+    ],
+    [
+      "חלק מתאריכי FE3 חסרים. לא ניתן לקבוע מהי הגרסה החדשה ביותר; בחר חבילה ידנית.",
+      "Some FE3 dates are missing. The newest package cannot be determined; choose manually."
+    ],
+    [
+      "תאריך לא ידוע",
+      "Date unknown"
+    ],
+    [
+      "Mixed FE3 update dates; choose a main package manually",
+      "Mixed FE3 update dates; choose a main package manually"
     ],
     [
       "לא נמצאה חבילה ראשית מתאימה לארכיטקטורה שנבחרה.",
@@ -2359,7 +2378,7 @@ SOFTWARE.
 
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,inspectManifestWithRecovery,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,fe3Date,safeInspectReason,encryptedVisibility,renderEncryptedNotice,renderOfflineNotice,officialCompatibility,marketLanguages,safeDisplayName,catalogTitle,namedPlan,installerFileName,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,parseWingetYaml,wingetMatch,wingetInstallerRows,wingetCandidateIds,wingetEndpoint,lookupWinget,wingetHashCommand,catalogPublisher,uiText,uiLanguage,uiDiagnostic,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,rankingDatePolicy,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,inspectManifestWithRecovery,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,fe3Date,safeInspectReason,encryptedVisibility,renderEncryptedNotice,renderOfflineNotice,officialCompatibility,marketLanguages,safeDisplayName,catalogTitle,namedPlan,installerFileName,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,parseWingetYaml,wingetMatch,wingetInstallerRows,wingetCandidateIds,wingetEndpoint,lookupWinget,wingetHashCommand,catalogPublisher,uiText,uiLanguage,uiDiagnostic,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     const lang=uiLanguage(document.defaultView?.navigator?.language,uiPreference||wingetStorage.get('ui-language-v1'));
@@ -2526,16 +2545,17 @@ SOFTWARE.
     function refreshChoices(){
       planSelect.replaceChildren();
       const indexes=mainChoices(candidates,family,shadow.querySelector('#arch').value);
-      shadow.querySelector('#rankingNote').textContent=!family?t('זיהוי משפחה חסר — בחירה ידנית.'):indexes.length&&indexes.every(i=>fe3Date(candidates[i].updateDate))?t('מיון לפי תאריך עדכון FE3 ולאחר מכן מספר גרסה.'):indexes.length?t('חסרים תאריכי FE3 — מיון לפי מספר גרסה.'):'';
+      const policy=rankingDatePolicy(indexes.map(i=>({updateDate:fe3Date(candidates[i].updateDate)})));
+      shadow.querySelector('#rankingNote').textContent=!family?t('זיהוי משפחה חסר — בחירה ידנית.'):!indexes.length?'':policy==='chronological'?t('מיון לפי תאריך עדכון FE3 ולאחר מכן מספר גרסה.'):policy==='manual-mixed'?t('חלק מתאריכי FE3 חסרים. לא ניתן לקבוע מהי הגרסה החדשה ביותר; בחר חבילה ידנית.'):t('חסרים תאריכי FE3 — מיון לפי מספר גרסה; סדר העדכניות אינו ידוע.');
       for(const index of indexes){
         const f=candidates[index],option=document.createElement('option');
-        option.value=String(index);option.textContent=(f.identifier||f.name)+(fe3Date(f.updateDate)?' · '+fe3Date(f.updateDate).slice(0,7):'');planSelect.append(option);
+        option.value=String(index);option.textContent=(f.identifier||f.name)+(fe3Date(f.updateDate)?' · '+fe3Date(f.updateDate).slice(0,10):' · '+t('תאריך לא ידוע'));planSelect.append(option);
       }
       planPanel.hidden=!candidates.length;
       planButton.disabled=busy||!planSelect.options.length;
-      auto.hidden=!family||!planSelect.options.length;
+      auto.hidden=!family||!planSelect.options.length||policy==='manual-mixed';
       if(family&&!planSelect.options.length&&candidates.length)planNotice(t('לא נמצאה חבילה ראשית מתאימה לארכיטקטורה שנבחרה.'));
-      if(!family)advanced.open=true;
+      if(!family||policy==='manual-mixed')advanced.open=true;
     }
     const resetTarget=()=>{
       clearOffers();candidates=[];family=null;planSelect.replaceChildren();planPanel.hidden=true;

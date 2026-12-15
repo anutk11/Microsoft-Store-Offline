@@ -12,3 +12,18 @@ References:
 - https://learn.microsoft.com/en-us/uwp/schemas/bundlemanifestschema/element-package
 - https://developer.mozilla.org/en-US/docs/Web/API/DecompressionStream/DecompressionStream
 - https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Range
+
+## Main candidate ordering and incomplete dates
+
+Eligible candidates preserve their original FE3 array index. A fixed lexicographic order
+uses date presence, full normalized UTC update timestamp, numeric four-part version,
+bundle preference, exact architecture preference, and immutable identity/digest/revision
+tie keys (input index only for indistinguishable records). This is deterministic and
+transitive. A missing or invalid date is not proof that a candidate is older.
+Mixed-date results show the dated group in chronological order and the undated group
+by version, explicitly marked unknown. Automatic selection requires manual choice in
+that case, including if an undated package might be the newest. When every date is
+missing, numeric version is the documented fallback, not proof of recency. Date metadata
+is a ranking hint, not a trusted release timeline or evidence of package eligibility.
+Manual and automatic export still require the same manifest, publisher, architecture,
+dependency, hash and range-replay validation.
