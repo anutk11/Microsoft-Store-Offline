@@ -1,12 +1,12 @@
 # StorePack Offline
 
-**0.5.48 RC1 — release candidate, not a stable release.**
+**0.5.48 RC2 — published release candidate, not a stable release. RC3 is under review.**
 
 An independent project, not affiliated with or endorsed by Microsoft. A single Tampermonkey userscript creates a standalone offline EXE for compatible Microsoft Store packages. It does not need a private server or a separately installed helper. Windows still enforces package trust, licensing and deployment policy.
 
 ## Download and use
 
-Prefer [GitHub Releases](https://github.com/anutk11/Microsoft-Store-Offline/releases) for tagged builds (public assets do not require a GitHub account). If no release has been published, use the CI artifacts below. Tags must match `VERSION`: `v0.5.48-rc1` publishes a prerelease, and `v0.5.48` publishes a regular release only when the maintainer intentionally creates that tag on main history. Verify the release `SHA256SUMS.txt` before use.
+Prefer [GitHub Releases](https://github.com/anutk11/Microsoft-Store-Offline/releases) for tagged builds (public assets do not require a GitHub account). If no release has been published, use the CI artifacts below. Tags must match `VERSION`: `v0.5.48-rc2` publishes a prerelease, and `v0.5.48` publishes a regular release only when the maintainer intentionally creates that tag on main history. Verify the release `SHA256SUMS.txt` before use.
 
 Open the [Native installer workflow](https://github.com/anutk11/Microsoft-Store-Offline/actions/workflows/installer.yml), choose a successful run, and download the `release-candidate` artifact. It contains one universal ZIP supporting x64, x86 and ARM64. The browser estimates the current Windows architecture locally, shows the selected target, and permits manual override for another computer. Verify SHA-256 against the accompanying checksums, extract and import the included userscript into Tampermonkey on Chrome or Edge. The raw source userscript does not include native engines. See [START-HERE](docs/START-HERE.md) for instructions in English and Hebrew.
 
@@ -34,6 +34,8 @@ The visible userscript name has changed to StorePack Offline. Disable the previo
 After successful deployment the native installer reports the main package's read-only SignatureKind when available. Unknown means the query was unavailable or inconclusive; it is not a deployment failure.
 
 ## Verification status
+
+See [compatibility evidence](docs/COMPATIBILITY.md) for product-specific results and [TLS diagnostics](docs/TLS_DIAGNOSTICS.md) for the unresolved Linux trust failure.
 
 0.5.40 passed native CI for all three architectures and JavaScript tests, including 500 generated dependency graphs and 1,500 ZIP mutations. The portable native parser fuzz campaign passed 100,000 iterations with ASan/UBSan on 0.5.39. Live run [48579451972](https://github.com/anutk11/Microsoft-Store-Offline/actions/runs/48579451972) passed Windows archive creation and native preflight for Calculator, Paint and Media Player. Linux FE3 certificate validation failed; no trust exceptions were added. Native preflight is not deployment or signature validation.
 
@@ -70,7 +72,7 @@ Offline refers to transferring and installing verified local packages and availa
 For tagged releases produced by the release workflow, verify the checksums, then use the GitHub CLI with network access:
 
 ```powershell
-gh attestation verify .\Microsoft-Store-Offline-0.5.48-rc1.zip --repo anutk11/Microsoft-Store-Offline --signer-workflow anutk11/Microsoft-Store-Offline/.github/workflows/release.yml
+gh attestation verify .\Microsoft-Store-Offline-0.5.48-rc2.zip --repo anutk11/Microsoft-Store-Offline --signer-workflow anutk11/Microsoft-Store-Offline/.github/workflows/release.yml
 ```
 
 Replace the filename with each downloaded release asset and repeat (including `LICENSE` and `SHA256SUMS.txt`). The general syntax is `gh attestation verify <file> --repo anutk11/Microsoft-Store-Offline`. Only tagged releases are attested; branch previews intentionally are not. An optional `--signer-workflow` restriction pins verification to this release workflow. Attestations link a digest to the GitHub workflow; they are not Authenticode signatures and do not establish offline launch, publisher identity or safety of a third-party package. See [GitHub provenance documentation](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations).

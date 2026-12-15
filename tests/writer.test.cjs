@@ -362,3 +362,37 @@ test("packagePlan carries FE3 source hint only on the main target item", () => {
   delete file.origin;
   assert.equal(archiveManifest(packagePlan(plan)).version, 2);
 });
+
+test("disk-full fixture stops payload reads and never emits archive footer", async () => {
+  const chunks = [];
+  let reads = 0;
+  let closed = false;
+  const data = Buffer.from("fixture-payload");
+  const item = {
+    file: "main.msix",
+    size: data.length * 2,
+    sha256: hash(Buffer.concat([data, data])),
+    identity: "Example.App_1.0.0.0_x64__0000000000000",
+  };
+  const sink = {
+    async write(bytes) {
+      if (Buffer.from(bytes).equals(data))
+        throw Object.assign(Error("Disk full"), { code: "ENOSPC" });
+      chunks.push(Buffer.from(bytes));
+    },
+  };
+  async function* source() {
+    try {
+      reads++;
+      yield data;
+      reads++;
+      yield data;
+    } finally {
+      closed = true;
+    }
+  }
+  await assert.rejects(buildArchive(sink, Buffer.from("MZ"), [item], source), /Disk full/);
+  assert.equal(reads, 1);
+  assert.equal(closed, true);
+  assert.equal(Buffer.concat(chunks).includes(Buffer.from("MSOZIP01")), false);
+});

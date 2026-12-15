@@ -1,6 +1,8 @@
-# StorePack Offline — release candidate
+# StorePack Offline — installation guide
 
 Independent project; not affiliated with or endorsed by Microsoft. This package contains one standalone Tampermonkey userscript for compatible Microsoft Store applications. It does not contain any Microsoft Store app packages. No separate helper or server is required.
+
+CI previews include `preview-<12 commit digits>` in each ZIP name. Check the full source commit, run ID and channel in `build-info.json` against the same workflow run. A PR build can identify a temporary merge commit. Use the branch push build for the exact branch commit.
 
 ## Install and use
 
@@ -18,6 +20,8 @@ Per-monitor DPI awareness and expanded market profiles require physical-device a
 Real Windows CI has preflighted Store archives for Calculator, Paint and Media Player, without deploying them. A user reported successful Calculator installation with already installed frameworks on an older version. Clean desktop deployment with missing frameworks, disconnected app launch, real browser streaming/cancellation, and manual Hebrew/English GUI acceptance are still release gates. Windows may require additional resources, app services or licenses. Encrypted packages are unsupported, and original Win32 installer links are not repackaged. Host runtime dependencies and separately delivered resource/language packages are not generally resolved. Linux FE3 certificate validation has failed in diagnostic runs; TLS validation remains enabled.
 
 ## עברית — התחלה מהירה
+
+שם חבילת בדיקה כולל את המילה `preview` ואת 12 התווים הראשונים של מזהה הקומיט. השוו את המזהה המלא ואת מספר הריצה שבקובץ `build-info.json` לריצת הבנייה שממנה הורדתם את הקובץ. לבדיקת הקומיט המדויק בענף בחרו בריצת `push`.
 
 StorePack Offline הוא פרויקט עצמאי שאינו מוצר רשמי של Microsoft. אם מותקנת גרסת הסקריפט הקודמת בשם Microsoft Store Offline, השביתו אותה לפני ייבוא הגרסה החדשה.
 

@@ -2,6 +2,15 @@
 
 Historical implementation checkpoints, not claims of present-day compatibility. The original versioned notes below are preserved as written; some describe tests that were still pending at that time. See [roadmap](docs/ROADMAP.md) for outstanding acceptance gates. The recorded checkpoints do not imply that every intervening version had a public release.
 
+## 0.5.48 RC3 review (unreleased)
+
+- Identify both CI preview ZIPs by commit, record their channel and verify compressed native engine content in both packagers.
+- Preserve chronological ordering when FE3 dates are partial; require manual choice for mixed dates, and document version-only fallback.
+- Recover exact-revision payload URLs during inspection, discard partial proof, bound retries, and cancel manual/automatic inspection.
+- Replace raw diagnostic JSON with allowlisted evidence fields; copy a sanitized report.
+- Record TLS observations without trust overrides; separate compatibility, preflight, deployment, registration, launch and functional evidence.
+- No tag, release, deployment acceptance or signature is implied by this entry.
+
 ## 0.2.0 implementation notes
 The candidate resolver uses an experimental fixed Windows 11 x64 Retail profile and public FE3 category baseline. Sources: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-wusp/2f66a682-164f-47ec-968e-e43c0a85dc21 and https://jackparker.co.uk/blog/generate-direct-microsoft-store-download-links-via-an-undocumented-api/ . Candidate links require HTTPS Microsoft CDN hosts and digest matching; no decryption metadata is requested. No claim of entitlement, offline installation or complete dependency coverage. Live validation remains open. Browser tests use synthetic fixtures.
 

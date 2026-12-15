@@ -6,7 +6,8 @@
     // redirect, permission denial, or HTTP response validation failures.
     return /^Range network error \(https:\/\/[^;)]+(?:; status 0)?; (?:ERR_TLS_CERT_ALTNAME_INVALID|ERR_CERT_COMMON_NAME_INVALID|ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR|ERR_CONNECTION_REFUSED|ERR_SSL_PROTOCOL_ERROR|ERR_SSL_VERSION_OR_CIPHER_MISMATCH|TLS error)\)$/.test(msg);
   }
-  async function choosePayloadTransport(file,budget,consent,makeSource=rangeSource,hostCache=new Map()) {
+  async function choosePayloadTransport(file,budget,consent,makeSource=rangeSource,hostCache=new Map(),cancelled=()=>false) {
+    need(!cancelled(),'Download cancelled');
     if(!consent||!originalHttpCdn(file.httpUrl)||!safeCdn(file.url)||!/^[a-f0-9]{64}$/.test(file.sha256||''))return false;
     // Extension fetch cannot reliably expose certificate/permission error codes.
     // An explicit original-HTTP mode is not an automatic downgrade.
@@ -15,27 +16,79 @@
     // Cache only refused TCP or timeout during this plan; never cache TLS, policy or HTTP validation errors.
     if(host===originalHost&&(hostCache.get(host)||0)>Date.now())return true;
     try{
-      const b=await makeSource(file,budget,false).read(0,4);
+      const b=await makeSource(file,budget,false,cancelled).read(0,4);
+      need(!cancelled(),'Download cancelled');
       need(b.length===4&&b[0]===80&&b[1]===75&&b[2]===3&&b[3]===4,'HTTPS probe is not a ZIP local header');
       return false;
     }catch(e){
+      need(!cancelled(),'Download cancelled');
       if(!eligibleHttpFallback(e))throw e;
       if(host===originalHost&&(/^Range timeout(?:$| \(https:\/\/[a-z0-9.-]+\)$)/.test(e.message)||/^Range network error \(https:\/\/[^;)]+(?:; status 0)?; ERR_CONNECTION_REFUSED\)$/.test(e.message)))hostCache.set(host,Date.now()+30000);
       return true;
     }
   }
-  async function planCandidates(files,mainIndex,arch,os,notify=()=>{},allowHttp=false,inspectOverride){
+  // Inspection is transactional: discard all recorded ranges on renewal.
+  // Only the existing authenticated exact-revision renewal path is allowed.
+  async function inspectManifestWithRecovery(file,budget,consent,arch,hostCache=new Map(),options={}){
+    const makeSource=options.makeSource||rangeSource,inspect=options.inspect||inspectPackage,cancelled=options.cancelled||(()=>false);
+    const kind=file.name.split('.').pop().toLowerCase();
+    let current=file,mode,renewed=false;
+    const describeFailure=error=>{
+      if(!renewalError(error))return error;
+      const url=payloadUrl(current,mode===true);
+      if(!url)return error;
+      const u=new URL(url);
+      return Error(error.message+' ['+u.protocol+'//'+u.hostname+'; renewal '+(renewed?'attempted':'unavailable')+']');
+    };
+    for(;;){
+      need(!cancelled(),'Download cancelled');
+      const ranges=[];
+      try{
+        if(mode===undefined)mode=await choosePayloadTransport(current,budget,consent,makeSource,hostCache,cancelled);
+        const source=makeSource(current,budget,mode,cancelled);
+        const retrySource={size:source.size,read:(offset,length)=>readWithRetry(()=>source.read(offset,length),cancelled,options.wait)};
+        const manifest=await inspect(recordedSource(retrySource,ranges),kind,arch);
+        need(!cancelled(),'Download cancelled');
+        return {file:current,manifest,ranges,allowHttp:mode};
+      }catch(e){
+        need(!cancelled(),'Download cancelled');
+        if(renewed||!renewalError(e))throw describeFailure(e);
+        const item={...current,identity:current.identifier,file:current.name,allowHttp:mode===true};
+        if(!renewable(item))throw describeFailure(e);
+        renewed=true;
+        let next;
+        try{next=await renewPayload(item,options.locationsFor||revisionLocations,cancelled);}
+        catch{need(!cancelled(),'Download cancelled');throw Error(describeFailure(e).message+'; exact-revision renewal failed');}
+        need(!cancelled(),'Download cancelled');
+        // Preserve the chosen scheme. A renewed URL is not authorization
+        // to downgrade HTTPS, and missing original HTTP must fail closed.
+        if(mode===true)need(originalHttpCdn(next.httpUrl)&&next.allowHttp===true,'Renewed original HTTP URL unavailable');
+        current={...current,url:next.url,httpUrl:next.httpUrl};
+      }
+    }
+  }
+  async function planCandidates(files,mainIndex,arch,os,notify=()=>{},allowHttp=false,inspectOverride,terminalFailures=new Map(),cancelled=()=>false){
     need(Number.isInteger(mainIndex)&&files[mainIndex]?.kind==='msix','Select a main candidate');
     version(os);need(['x64','x86','arm64'].includes(arch),'Invalid architecture');
     const selected=files[mainIndex],pool=files.filter((f,i)=>i!==mainIndex&&f.kind==='msix'&&f.url);
     const budget={requests:400,bytes:48*1024*1024},hostCache=new Map();let count=0;
     async function inspect(file){
+      need(!cancelled(),'Download cancelled');
       need(count<40,'Too many matching manifest candidates');count++;
       notify('Inspecting '+count+' manifests…');
-      const kind=file.name.split('.').pop().toLowerCase(),ranges=[];
-      const useHttp=inspectOverride?allowHttp:await choosePayloadTransport(file,budget,allowHttp,rangeSource,hostCache);
-      const manifest=inspectOverride?await inspectOverride(file):await inspectPackage(recordedSource(rangeSource(file,budget,useHttp),ranges),kind,arch);
-      const entry={file,manifest,ranges,allowHttp:useHttp};
+      // A terminal 403 after exact-revision recovery remains a blocking
+      // failure for this exact FE3 object throughout one automatic selection.
+      // No host-wide negative cache, no persistence, no skipping other candidates.
+      if(terminalFailures.has(file))throw terminalFailures.get(file);
+      let entry;
+      try{
+        entry=inspectOverride?{file,manifest:await inspectOverride(file),ranges:[],allowHttp}:await inspectManifestWithRecovery(file,budget,allowHttp,arch,hostCache,{cancelled});
+      }catch(e){
+        if(/^Server did not honor HTTP Range \(status 403\) \[https?:\/\/[a-z0-9.-]+; renewal attempted\](?:; exact-revision renewal failed)?$/.test(String(e?.message||'')))terminalFailures.set(file,e);
+        throw e;
+      }
+      need(!cancelled(),'Download cancelled');
+      const {manifest}=entry;
       const unsupported=unsupportedDependencyMessage(manifest);
       need(!unsupported,unsupported);
       // Authenticate the identity binding and eligibility before using any
@@ -44,8 +97,9 @@
       return entry;
     }
     let main;
-    try{main=await inspect(selected);}catch(e){throw Error('Main manifest: '+e.message);}
+    try{main=await inspect(selected);}catch(e){if(cancelled()||e?.message==='Download cancelled')throw Error('Download cancelled');throw Error('Main manifest: '+e.message);}
     const result=await lazyDependencyPlan(main,pool,arch,os,inspect);
+    need(!cancelled(),'Download cancelled');
     return {...result,resourceInventory:resourceInventory(main,files),targetArch:arch,bytesRead:48*1024*1024-budget.bytes,requests:400-budget.requests,
       offlineStatus:'unverified',note:'Required manifest frameworks only. Optional/resource/language/external content and licensing not proven. Candidate set may be incomplete.'};
   }

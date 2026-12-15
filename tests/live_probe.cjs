@@ -23,6 +23,53 @@ function diagnosticCode(e){
  const code=e?.cause?.code||e?.code||e?.name||'UNKNOWN';
  return /^[A-Z0-9_]{1,64}$/.test(code)?code:code==='TimeoutError'?'TIMEOUT':'UNKNOWN';
 }
+// Independently probe TLS handshakes without SOAP, redirects, credentials or
+// trust exceptions. Do not print certificates, environment paths or raw errors.
+// On Linux compare Node with the system OpenSSL verifier, independently.
+// No shell, application data, chain dump or trust overrides. Export only
+// numeric diagnostics from failed verification, never subprocess text.
+function systemVerifier(host){
+ const child=spawnSync('openssl',['s_client','-brief','-connect',host+':443',
+  '-servername',host,'-verify_hostname',host,'-verify_return_error'],{
+  input:'',encoding:'utf8',timeout:15000,killSignal:'SIGKILL',maxBuffer:65536
+ });
+ if(child.error)return {ok:false,code:diagnosticCode(child.error)};
+ const output=String(child.stderr||'')+'\n'+String(child.stdout||'');
+ const error=/^verify error:num=(\d{1,4}):/m.exec(output);
+ const depth=/^depth=(\d{1,3})\b/m.exec(output);
+ if(child.status===0&&!error&&/^Verification: OK\s*$/m.test(output))return {ok:true};
+ return {ok:false,exit:child.status,verifyError:error?Number(error[1]):null,
+  depth:depth?Number(depth[1]):null};
+}
+async function tlsDiagnostics(){
+ const tls=require('node:tls'),os=require('node:os');
+ const trustCounts={};
+ for(const kind of ['default','bundled','system','extra']){
+  try{trustCounts[kind]=tls.getCACertificates(kind).length;}catch{trustCounts[kind]=null;}
+ }
+ const environment={node:process.version,openssl:process.versions.openssl,platform:process.platform,release:os.release(),systemCAFlag:process.execArgv.includes('--use-system-ca'),trustCounts,customCAEnvironmentPresent:!!(process.env.NODE_EXTRA_CA_CERTS||process.env.SSL_CERT_FILE||process.env.SSL_CERT_DIR)};
+ const hosts=['fe3.delivery.mp.microsoft.com','fe3cr.delivery.mp.microsoft.com','tlu.dl.delivery.mp.microsoft.com'];
+ const results=await Promise.all(hosts.map(host=>new Promise(resolve=>{
+  let socket,finished=false;
+  const done=row=>{if(finished)return;finished=true;clearTimeout(timer);socket?.destroy();resolve({host,...row});};
+  const timer=setTimeout(()=>done({ok:false,code:'TIMEOUT'}),15000);
+  try{
+   socket=tls.connect({host,port:443,servername:host,rejectUnauthorized:true},()=>{
+    if(!socket.authorized){done({ok:false,code:'UNAUTHORIZED'});return;}
+    let peer=socket.getPeerCertificate(true),depth=0;const fingerprints=new Set();
+    while(peer?.fingerprint256&&depth<16&&!fingerprints.has(peer.fingerprint256)){
+     fingerprints.add(peer.fingerprint256);depth++;peer=peer.issuerCertificate;
+    }
+    done({ok:true,protocol:socket.getProtocol(),peerChainDepth:depth});
+   });
+   socket.once('error',e=>done({ok:false,code:diagnosticCode(e)}));
+  }catch(e){done({ok:false,code:diagnosticCode(e)});}
+ })));
+ if(process.platform==='linux'){
+  for(const row of results)row.systemOpenSSL=systemVerifier(row.host);
+ }
+ return {environment,results};
+}
 async function transport(o){
  const method=o.method||'GET';if(!allowed(o.url,method))throw Error('Blocked request target');
  let url=o.url,resp;
@@ -32,9 +79,10 @@ async function transport(o){
   if(![301,302,303,307,308].includes(resp.status))break;
   const dest=new URL(resp.headers.get('location'),url).href;
   await resp.body?.cancel();
-  if(method!=='GET'||new URL(url).protocol==='http:'||!allowed(dest,method)||new URL(dest).protocol!=='https:')throw Error('Blocked redirect');
+  if(o.redirect==='error'||method!=='GET'||new URL(url).protocol==='http:'||!allowed(dest,method)||new URL(dest).protocol!=='https:')throw Error('Blocked redirect');
   url=dest;
  }
+ if([301,302,303,307,308].includes(resp.status)){await resp.body?.cancel();throw Error('Redirect limit exceeded');}
  const headers=[...resp.headers].map(([k,v])=>k+': '+v).join('\r\n');
  const result={status:resp.status,finalUrl:url,responseHeaders:headers,responseText:''};
  if(range&&resp.status!==206){await resp.body?.cancel();return result;}
@@ -45,6 +93,13 @@ async function transport(o){
  return result;
 }
 (async()=>{
+ if(process.env.MSO_TLS_DIAGNOSTICS==='1'){
+  const result=await tlsDiagnostics();
+  fs.writeFileSync('live-tls-report.json',JSON.stringify(result,null,2));
+  console.log(JSON.stringify(result));
+  // The independent probes are observations, not substitutes for live FE3.
+  // A trust failure stays a failed observation; FE3 acceptance is separate.
+ }
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||(process.platform==='win32'?'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe':'/usr/bin/google-chrome'),headless:true,args:['--no-sandbox']});
  const report=[];
  try{
@@ -57,13 +112,47 @@ async function transport(o){
    window.GM_xmlhttpRequest=o=>{
     let aborted=false;
     const timer=setTimeout(()=>{if(!aborted){aborted=true;o.ontimeout?.();}},o.timeout||25000);
-    window.msoTransport({url:o.url,method:o.method,data:o.data,headers:o.headers,responseType:o.responseType})
+    window.msoTransport({url:o.url,method:o.method,data:o.data,headers:o.headers,responseType:o.responseType,redirect:o.redirect})
       .then(r=>{if(aborted)return;if(r.transportError){o.onerror?.({diagnosticCode:r.transportError});return;}if(r.base64!==undefined){r.response=Uint8Array.from(atob(r.base64),c=>c.charCodeAt(0)).buffer;delete r.base64;}o.onload?.(r);})
       .catch(()=>{if(!aborted)o.onerror?.();}).finally(()=>clearTimeout(timer));
     return {abort(){aborted=true;clearTimeout(timer);o.onabort?.();}};
    };
   });
   await page.addScriptTag({path:path.resolve('userscript/Microsoft-Store-Offline.user.js')});
+  if(process.env.MSO_PROFILE_COMPARE==='1'){
+   // Same product, market, architecture and transport policy. Change only OS.
+   // No full package downloads, no deployment and no raw signed URLs in reports.
+   const result=await page.evaluate(async()=>{
+    const f=module.exports,id='9WZDNCRFHVN5',market='IL',arch='x64';
+    const profiles=['10.0.22621.0','10.0.26100.0'],rows=[];
+    const catalog=await f.discoverCatalog(id,market);
+    const binding=f.selectProductBinding(id,catalog.families||[]);
+    if(binding.family?.toLowerCase()!=='microsoft.windowscalculator_8wekyb3d8bbwe'||!catalog.categories.length)throw Error('Calculator product binding unavailable');
+    for(const os of profiles){
+     const row={os,market,arch,status:'failed'};
+     rows.push(row);
+     try{
+      const resolved=await f.resolveFE3(catalog.categories,market,arch,os);
+      row.count=resolved.files.length;row.warningCount=resolved.warnings.length;
+      row.xaml=resolved.files.filter(x=>x.kind==='msix'&&/^Microsoft\.UI\.Xaml\.2\.8_/i.test(x.identifier||'')&&/_(x64|neutral)_/i.test(x.identifier)).map(x=>({identity:x.identifier,hasUrl:!!x.url,hasOriginalHttp:!!x.httpUrl,hasSha256:!!x.sha256,revision:String(x.revision)}));
+      row.top=f.rankMainCandidates(resolved.files,binding.family,arch).slice(0,5).map(x=>({version:x.version,date:x.updateDate,identity:resolved.files[x.index].identifier}));
+      const result=await f.autoPlan(resolved.files,binding.family,arch,os,()=>{},true);
+      row.selected=result.candidate.version;
+      row.packages=result.items.map(x=>({identity:x.identity,bytes:x.size,transport:x.allowHttp?'original-http':'https'}));
+      row.status='passed';
+     }catch(e){
+      // Preserve only bounded, known-safe failure classes; never emit a raw URL.
+      const message=String(e?.message||'');
+      row.errorClass=/status 403/.test(message)?'range-403':/status 408|Range timeout/.test(message)?'transport-timeout':/Missing, conflicting, or cyclic/.test(message)?'dependency-plan':/No verified candidate plan/.test(message)?'candidate-plan':'other';
+     }
+    }
+    return rows;
+   });
+   fs.writeFileSync('live-profile-report.json',JSON.stringify(result,null,2));
+   console.log(JSON.stringify(result));
+   if(result.length!==2||result.some(x=>x.status!=='passed'))process.exitCode=1;
+   return;
+  }
   if(process.env.MSO_REAL_OVERLAY==='1'){
    const target=products.find(x=>x[1]===(process.env.MSO_PRODUCT_ID||'9WZDNCRFHVN5'));
    if(!target)throw Error('Unknown integration target');

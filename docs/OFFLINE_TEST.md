@@ -60,3 +60,32 @@ First launch PASS|FAIL / HRESULT / sanitized event log:
 Offline relaunch PASS|FAIL / observed functions:
 Notes (no tokens or private paths):
 ```
+
+## RC3 staged evidence (harness extension, not a completed VM test)
+
+The JSON report now records distinct NATIVE_PREFLIGHT, OFFLINE_DEPLOYMENT, REGISTRATION,
+FIRST_LAUNCH and FUNCTIONAL states. CATALOG, FE3, MANIFEST, DEPENDENCIES, DOWNLOAD
+and ARCHIVE stay NOT_TESTED in this offline harness: use separately linked online evidence
+rather than inferring them from installation. First launch and functional exercise require
+separate human confirmations. Reports omit raw subprocess output and paths.
+
+Use `-Scenario CleanAbsent` (default) for missing-dependency acceptance, with
+`-RequireMissingFramework` where appropriate. Prepare snapshots with older/newer
+compatible frameworks normally; record before/after inventory. For same-version
+reinstallation or update, use `-Scenario ExistingSameOrOlder` on a disposable VM with
+the app already present. A newer installed main version is never forcibly downgraded;
+`-Scenario NewerInstalledPreflightOnly` records preflight without deploying. For an
+intentionally corrupted or wrong-architecture **project-controlled fixture** transferred
+with its independently recorded SHA-256, use `-Scenario NegativePreflight -ExpectedRejection Hash` for an embedded digest mismatch. Other supported reasons are `Identity`, `Target` (manifest versus engine), and `Roles`. Only exit 2 with the corresponding native message and no success marker counts. A crash, unrelated error or missing output fails the scenario. No removal or security policy alteration.
+
+A real VM remains necessary for missing/older/newer dependency behavior, registration,
+reinstallation, licensing failure and launch/function. CI parses the harness and tests
+process capture, negative rejection and synthetic framework inventories; it does not run the VM scenarios.
+
+For framework-specific snapshots, `-FrameworkScenario Missing`, `OlderOnly`,
+or `NewerPresent` checks the read-only before inventory and refuses deployment if
+the expected case is absent. Inventory includes same-family/publisher/architecture
+older and newer framework versions and status, not only compatible identities.
+Missing requires zero matching family/publisher/architecture entries. Older-only installations are counted separately. After deployment every requested framework must have a compatible version with Status Ok.
+No framework is uninstalled or downgraded to manufacture the scenario.
+If first launch fails, an optional exact HRESULT can be recorded without raw logs.

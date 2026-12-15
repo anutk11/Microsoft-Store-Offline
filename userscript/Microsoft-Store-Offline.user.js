@@ -118,16 +118,31 @@ SOFTWARE.
       return values.join('/');
     }catch{return '';}
   }
-  function requestText(url, method='GET', data, contentType) {
+  function requestText(url, method='GET', data, contentType, cancelled=()=>false, request=GM_xmlhttpRequest) {
     return new Promise((resolve,reject)=>{
-      GM_xmlhttpRequest({method,url,data,anonymous:true,timeout:20000,headers:contentType?{'Content-Type':contentType}:{Accept:'application/json'},onload:r=>{
-        try {
-          if(new URL(r.finalUrl||url).origin!==new URL(url).origin) throw Error('Unexpected redirect');
+      if(cancelled()){reject(Error('Download cancelled'));return;}
+      let handle,settled=false,abortPending=false,timer,poll;
+      const abort=()=>{try{handle?.abort();}catch{}};
+      const finish=(error,value,abortRequest=false)=>{
+        if(settled)return;settled=true;clearTimeout(timer);clearInterval(poll);
+        if(error)reject(error);else resolve(value);
+        if(abortRequest){abortPending=true;abort();}
+      };
+      const stop=message=>finish(Error(cancelled()?'Download cancelled':message),undefined,true);
+      timer=setTimeout(()=>stop('Request timed out'),25000);
+      poll=setInterval(()=>{if(cancelled())stop('Download cancelled');},50);
+      try{handle=request({method,url,data,anonymous:true,timeout:20000,headers:contentType?{'Content-Type':contentType}:{Accept:'application/json'},onload:r=>{
+        if(settled)return;
+        if(cancelled()){stop('Download cancelled');return;}
+        try{
+          if(new URL(r.finalUrl||url).origin!==new URL(url).origin)throw Error('Unexpected redirect');
           if(r.status<200||r.status>=300){const fault=contentType?.startsWith('application/soap+xml')?soapFaultCode(r.responseText):'';throw Error('HTTP '+r.status+(fault?' (SOAP '+fault+')':''));}
-          if(typeof r.responseText!=='string'||r.responseText.length>16*1024*1024) throw Error('Invalid or oversized metadata');
-          resolve(r.responseText);
-        }catch(e){reject(e);}
-      },onerror:r=>reject(Error('Network error'+(/^[A-Z0-9_]{1,64}$/.test(r?.diagnosticCode||'')?' ('+r.diagnosticCode+')':''))),ontimeout:()=>reject(Error('Request timed out')),onabort:()=>reject(Error('Request aborted'))});
+          if(typeof r.responseText!=='string'||r.responseText.length>16*1024*1024)throw Error('Invalid or oversized metadata');
+          finish(null,r.responseText);
+        }catch(e){finish(e);}
+      },onerror:r=>stop('Network error'+(/^[A-Z0-9_]{1,64}$/.test(r?.diagnosticCode||'')?' ('+r.diagnosticCode+')':'')),ontimeout:()=>stop('Request timed out'),onabort:()=>finish(Error(cancelled()?'Download cancelled':'Request aborted'))});}
+      catch{stop('Metadata request failed');}
+      if(abortPending)abort();
     });
   }
   async function getJSON(url){return JSON.parse(await requestText(url));}
@@ -488,6 +503,19 @@ SOFTWARE.
     else if(/failed to fetch|networkerror|network error/i.test(raw))bits.push('fetch failed');
     return bits.join('; ');
   }
+  // Some GM implementations report an HTTP rejection through onerror
+  // without readyState 2. Only an unambiguous response for this exact
+  // request can trigger the existing bounded exact-revision renewal.
+  function payloadNetworkError(prefix,r,url){
+    const status=r?.status;
+    if(status!=null&&(!Number.isInteger(status)||status<0||status>599))return prefix+' invalid network status';
+    if([401,403,404,410].includes(status)&&r.finalUrl===url&&!r.redirected&&
+       !r.error&&!r.message&&!r.diagnosticCode&&
+       (!r.statusText||/^(?:Unauthorized|Forbidden|Not Found|Gone)$/i.test(r.statusText))){
+      return 'Server did not honor HTTP Range (status '+status+')';
+    }
+    return prefix+' network error ('+rangeNetworkDetail(r,url)+')';
+  }
   async function probePayload(file,allowHttp=false){
     const results=[];
     for(const mode of [false,...(allowHttp&&originalHttpCdn(file.httpUrl)?[true]:[])]){
@@ -530,7 +558,7 @@ SOFTWARE.
               stopped=true;cleanup();resolve(bytes);
             }catch(e){stopped=true;cleanup();reject(e);}
           },
-          onerror:r=>stop('Range network error ('+rangeNetworkDetail(r,url)+')'),ontimeout:()=>stop('Range timeout'),onabort:()=>stop('Range aborted')});}catch(e){stop('Range request failed ('+rangeNetworkDetail(e,url)+')');}
+          onerror:r=>stop(payloadNetworkError('Range',r,url)),ontimeout:()=>stop('Range timeout'),onabort:()=>stop('Range aborted')});}catch(e){stop('Range request failed ('+rangeNetworkDetail(e,url)+')');}
         if(abortPending)abort();
       });
     }};
@@ -835,10 +863,16 @@ SOFTWARE.
       try{version(v);}catch{continue;}
       result.push({index,version:v,bundle,architecture:a,updateDate:fe3Date(file.updateDate)});
     }
-    // Use one consistent ordering for the entire candidate set. Pairwise
-    // mixed date/version comparisons can create non-transitive cycles.
-    const dated=result.length>0&&result.every(x=>x.updateDate);
-    return result.sort((a,b)=>(dated?b.updateDate.slice(0,10).localeCompare(a.updateDate.slice(0,10)):0)||compareVersion(b.version,a.version)||Number(b.bundle)-Number(a.bundle)||Number(b.architecture===arch)-Number(a.architecture===arch)||a.index-b.index);
+    // Separate dated and undated groups; their relative recency is unknown.
+    // Within each group compare fixed keys, never pairwise date availability.
+    // The undated group is displayed last, not asserted to be older.
+    const cmp=(a,b)=>a<b?-1:a>b?1:0;
+    const key=c=>JSON.stringify(['identifier','sha256','updateId','revision','digest','name','size'].map(k=>String(files[c.index][k]??'')));
+    return result.sort((a,b)=>Number(!!b.updateDate)-Number(!!a.updateDate)||cmp(b.updateDate||'',a.updateDate||'')||compareVersion(b.version,a.version)||Number(b.bundle)-Number(a.bundle)||Number(b.architecture===arch)-Number(a.architecture===arch)||cmp(key(a),key(b))||a.index-b.index);
+  }
+  function rankingDatePolicy(ranked){
+    const dated=ranked.filter(x=>x.updateDate).length;
+    return dated===0?'version-only':dated===ranked.length?'chronological':'manual-mixed';
   }
   const testedProducts=Object.freeze({
     '9WZDNCRFJ3PT':'Microsoft.ZuneMusic',
@@ -850,18 +884,21 @@ SOFTWARE.
     if(family)return rankMainCandidates(files,family,arch).map(x=>x.index);
     return files.map((f,index)=>({f,index})).filter(({f})=>f.kind==='msix'&&f.url).map(x=>x.index);
   }
-  async function autoPlan(files,expected,arch,os,notify=()=>{},allowHttp=false,planner=planCandidates){
-    const ranked=rankMainCandidates(files,expected,arch),failures=[];
+  async function autoPlan(files,expected,arch,os,notify=()=>{},allowHttp=false,planner=planCandidates,cancelled=()=>false){
+    const ranked=rankMainCandidates(files,expected,arch),failures=[],terminalFailures=new Map();
     need(ranked.length>0,'No compatible main package identified');
+    need(rankingDatePolicy(ranked)!=='manual-mixed','Mixed FE3 update dates; choose a main package manually');
     for(const candidate of ranked.slice(0,5)){
+      need(!cancelled(),'Download cancelled');
       notify('Checking version '+candidate.version+(candidate.updateDate?' ('+candidate.updateDate.slice(0,7)+')':'')+'…');
       try{
-        const plan=await planner(files,candidate.index,arch,os,notify,allowHttp);
+        const plan=await planner(files,candidate.index,arch,os,notify,allowHttp,undefined,terminalFailures,cancelled);
+        need(!cancelled(),'Download cancelled');
         need(matchesFamily(plan.main.file.identifier,expected)&&plan.main.manifest.name.toLowerCase()===expected.split('_')[0].toLowerCase(),'Main package identity mismatch');
         need(!plan.warnings.length,'Uninspected framework candidates');
         const items=packagePlan(plan);
         return {plan,items,candidate,failures};
-      }catch(e){failures.push({version:candidate.version,error:e.message});}
+      }catch(e){if(cancelled()||e?.message==='Download cancelled')throw Error('Download cancelled');failures.push({version:candidate.version,error:e.message});}
     }
     throw Error('No verified candidate plan: '+failures.map(x=>x.version+': '+x.error).join('; '));
   }
@@ -870,6 +907,7 @@ SOFTWARE.
   function safeInspectReason(value){
     const msg=String(value||'');
     // Only known diagnostics, never raw request URLs, tokens or response bodies.
+    if(/^Server did not honor HTTP Range \(status (?:401|403|404|410)\) \[https?:\/\/[a-z0-9.-]+; renewal (?:attempted|unavailable)\](?:; exact-revision renewal failed)?$/.test(msg))return msg;
     if(/^Range (?:timeout|aborted|network error|request failed)(?: \((?:https?:\/\/[a-z0-9.-]+)(?:; (?:status \d{1,3}|[A-Z0-9_]{1,64}|TLS error|permission denied|mixed content|redirect|network error|fetch failed))*\))?$/i.test(msg))return msg;
     if(/^(?:HTTP \d{3}|Metadata budget exhausted|Invalid ZIP text encoding|Invalid or oversized XML|Server did not honor HTTP Range(?: \(status \d{3}\))?|Content-Range mismatch|Unsupported framework bundle candidate|Download cancelled)$/.test(msg))return msg;
     return 'Manifest inspection or validation failed (details withheld)';
@@ -907,7 +945,7 @@ SOFTWARE.
       if(!cache.has(candidate.file)){
         try{cache.set(candidate.file,await inspect(candidate.file));}
         catch(e){
-          if(e?.message==='Too many matching manifest candidates'||e?.message==='Metadata budget exhausted')throw e;
+          if(e?.message==='Too many matching manifest candidates'||e?.message==='Metadata budget exhausted'||e?.message==='Download cancelled')throw e;
           cache.set(candidate.file,null);
           if(!failures.has(key))failures.set(key,[]);
           failures.get(key).push({file:candidate.file.identifier,error:safeInspectReason(e.message),version:candidate.version});
@@ -978,7 +1016,8 @@ SOFTWARE.
     // redirect, permission denial, or HTTP response validation failures.
     return /^Range network error \(https:\/\/[^;)]+(?:; status 0)?; (?:ERR_TLS_CERT_ALTNAME_INVALID|ERR_CERT_COMMON_NAME_INVALID|ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR|ERR_CONNECTION_REFUSED|ERR_SSL_PROTOCOL_ERROR|ERR_SSL_VERSION_OR_CIPHER_MISMATCH|TLS error)\)$/.test(msg);
   }
-  async function choosePayloadTransport(file,budget,consent,makeSource=rangeSource,hostCache=new Map()) {
+  async function choosePayloadTransport(file,budget,consent,makeSource=rangeSource,hostCache=new Map(),cancelled=()=>false) {
+    need(!cancelled(),'Download cancelled');
     if(!consent||!originalHttpCdn(file.httpUrl)||!safeCdn(file.url)||!/^[a-f0-9]{64}$/.test(file.sha256||''))return false;
     // Extension fetch cannot reliably expose certificate/permission error codes.
     // An explicit original-HTTP mode is not an automatic downgrade.
@@ -987,27 +1026,79 @@ SOFTWARE.
     // Cache only refused TCP or timeout during this plan; never cache TLS, policy or HTTP validation errors.
     if(host===originalHost&&(hostCache.get(host)||0)>Date.now())return true;
     try{
-      const b=await makeSource(file,budget,false).read(0,4);
+      const b=await makeSource(file,budget,false,cancelled).read(0,4);
+      need(!cancelled(),'Download cancelled');
       need(b.length===4&&b[0]===80&&b[1]===75&&b[2]===3&&b[3]===4,'HTTPS probe is not a ZIP local header');
       return false;
     }catch(e){
+      need(!cancelled(),'Download cancelled');
       if(!eligibleHttpFallback(e))throw e;
       if(host===originalHost&&(/^Range timeout(?:$| \(https:\/\/[a-z0-9.-]+\)$)/.test(e.message)||/^Range network error \(https:\/\/[^;)]+(?:; status 0)?; ERR_CONNECTION_REFUSED\)$/.test(e.message)))hostCache.set(host,Date.now()+30000);
       return true;
     }
   }
-  async function planCandidates(files,mainIndex,arch,os,notify=()=>{},allowHttp=false,inspectOverride){
+  // Inspection is transactional: discard all recorded ranges on renewal.
+  // Only the existing authenticated exact-revision renewal path is allowed.
+  async function inspectManifestWithRecovery(file,budget,consent,arch,hostCache=new Map(),options={}){
+    const makeSource=options.makeSource||rangeSource,inspect=options.inspect||inspectPackage,cancelled=options.cancelled||(()=>false);
+    const kind=file.name.split('.').pop().toLowerCase();
+    let current=file,mode,renewed=false;
+    const describeFailure=error=>{
+      if(!renewalError(error))return error;
+      const url=payloadUrl(current,mode===true);
+      if(!url)return error;
+      const u=new URL(url);
+      return Error(error.message+' ['+u.protocol+'//'+u.hostname+'; renewal '+(renewed?'attempted':'unavailable')+']');
+    };
+    for(;;){
+      need(!cancelled(),'Download cancelled');
+      const ranges=[];
+      try{
+        if(mode===undefined)mode=await choosePayloadTransport(current,budget,consent,makeSource,hostCache,cancelled);
+        const source=makeSource(current,budget,mode,cancelled);
+        const retrySource={size:source.size,read:(offset,length)=>readWithRetry(()=>source.read(offset,length),cancelled,options.wait)};
+        const manifest=await inspect(recordedSource(retrySource,ranges),kind,arch);
+        need(!cancelled(),'Download cancelled');
+        return {file:current,manifest,ranges,allowHttp:mode};
+      }catch(e){
+        need(!cancelled(),'Download cancelled');
+        if(renewed||!renewalError(e))throw describeFailure(e);
+        const item={...current,identity:current.identifier,file:current.name,allowHttp:mode===true};
+        if(!renewable(item))throw describeFailure(e);
+        renewed=true;
+        let next;
+        try{next=await renewPayload(item,options.locationsFor||revisionLocations,cancelled);}
+        catch{need(!cancelled(),'Download cancelled');throw Error(describeFailure(e).message+'; exact-revision renewal failed');}
+        need(!cancelled(),'Download cancelled');
+        // Preserve the chosen scheme. A renewed URL is not authorization
+        // to downgrade HTTPS, and missing original HTTP must fail closed.
+        if(mode===true)need(originalHttpCdn(next.httpUrl)&&next.allowHttp===true,'Renewed original HTTP URL unavailable');
+        current={...current,url:next.url,httpUrl:next.httpUrl};
+      }
+    }
+  }
+  async function planCandidates(files,mainIndex,arch,os,notify=()=>{},allowHttp=false,inspectOverride,terminalFailures=new Map(),cancelled=()=>false){
     need(Number.isInteger(mainIndex)&&files[mainIndex]?.kind==='msix','Select a main candidate');
     version(os);need(['x64','x86','arm64'].includes(arch),'Invalid architecture');
     const selected=files[mainIndex],pool=files.filter((f,i)=>i!==mainIndex&&f.kind==='msix'&&f.url);
     const budget={requests:400,bytes:48*1024*1024},hostCache=new Map();let count=0;
     async function inspect(file){
+      need(!cancelled(),'Download cancelled');
       need(count<40,'Too many matching manifest candidates');count++;
       notify('Inspecting '+count+' manifests…');
-      const kind=file.name.split('.').pop().toLowerCase(),ranges=[];
-      const useHttp=inspectOverride?allowHttp:await choosePayloadTransport(file,budget,allowHttp,rangeSource,hostCache);
-      const manifest=inspectOverride?await inspectOverride(file):await inspectPackage(recordedSource(rangeSource(file,budget,useHttp),ranges),kind,arch);
-      const entry={file,manifest,ranges,allowHttp:useHttp};
+      // A terminal 403 after exact-revision recovery remains a blocking
+      // failure for this exact FE3 object throughout one automatic selection.
+      // No host-wide negative cache, no persistence, no skipping other candidates.
+      if(terminalFailures.has(file))throw terminalFailures.get(file);
+      let entry;
+      try{
+        entry=inspectOverride?{file,manifest:await inspectOverride(file),ranges:[],allowHttp}:await inspectManifestWithRecovery(file,budget,allowHttp,arch,hostCache,{cancelled});
+      }catch(e){
+        if(/^Server did not honor HTTP Range \(status 403\) \[https?:\/\/[a-z0-9.-]+; renewal attempted\](?:; exact-revision renewal failed)?$/.test(String(e?.message||'')))terminalFailures.set(file,e);
+        throw e;
+      }
+      need(!cancelled(),'Download cancelled');
+      const {manifest}=entry;
       const unsupported=unsupportedDependencyMessage(manifest);
       need(!unsupported,unsupported);
       // Authenticate the identity binding and eligibility before using any
@@ -1016,8 +1107,9 @@ SOFTWARE.
       return entry;
     }
     let main;
-    try{main=await inspect(selected);}catch(e){throw Error('Main manifest: '+e.message);}
+    try{main=await inspect(selected);}catch(e){if(cancelled()||e?.message==='Download cancelled')throw Error('Download cancelled');throw Error('Main manifest: '+e.message);}
     const result=await lazyDependencyPlan(main,pool,arch,os,inspect);
+    need(!cancelled(),'Download cancelled');
     return {...result,resourceInventory:resourceInventory(main,files),targetArch:arch,bytesRead:48*1024*1024-budget.bytes,requests:400-budget.requests,
       offlineStatus:'unverified',note:'Required manifest frameworks only. Optional/resource/language/external content and licensing not proven. Candidate set may be incomplete.'};
   }
@@ -1213,10 +1305,11 @@ SOFTWARE.
       }
     }
   }
-  async function revisionLocations(item){
+  async function revisionLocations(item,cancelled=()=>false){
+    need(!cancelled(),'Download cancelled');
     const {market,arch,os}=item.origin;
     targetProfile(market,arch,os);
-    const soap=(url,body)=>requestText(url,'POST',body,'application/soap+xml; charset=utf-8');
+    const soap=(url,body)=>requestText(url,'POST',body,'application/soap+xml; charset=utf-8',cancelled);
     const uuid=()=>crypto.randomUUID(),now=()=>new Date().toISOString();
     return withFreshCookieRetry(async force=>{
       if(force||!usableCookie(fe3SessionCookie)){
@@ -1231,12 +1324,14 @@ SOFTWARE.
       return parseLocations(raw);
     },cookie=>{if(fe3SessionCookie===cookie)fe3SessionCookie=null;});
   }
-  async function renewPayload(item,locationsFor=revisionLocations){
+  async function renewPayload(item,locationsFor=revisionLocations,cancelled=()=>false){
+    need(!cancelled(),'Download cancelled');
     need(renewable(item),'Missing original authenticated revision metadata');
     // GetExtendedUpdateInfo2 returns URLs keyed by digest, not a new manifest.
     // Keep the original authenticated revision, size, identity and SHA-256;
     // the archive writer still verifies the entire payload against that hash.
-    const locations=await locationsFor(item);
+    const locations=await locationsFor(item,cancelled);
+    need(!cancelled(),'Download cancelled');
     const matched=matchLocations([{...item,identifier:item.identity,name:item.file}],locations);
     return renewedPayload(item,matched);
   }
@@ -1305,7 +1400,7 @@ SOFTWARE.
           onloadstart:startStream,
           onreadystatechange:r=>{if(!opened&&r.readyState===2&&r.status>0&&r.status!==206&&!(start===0&&r.status===200))fail(Error('Server did not honor HTTP Range (status '+r.status+')'));},
           onload:()=>{if(!opened)fail(Error('Stream initialization unavailable'));},
-          onerror:r=>fail(Error('Stream network error ('+rangeNetworkDetail(r,url)+')')),
+          onerror:r=>fail(Error(opened?'Stream network error ('+rangeNetworkDetail(r,url)+')':payloadNetworkError('Stream',r,url))),
           ontimeout:()=>fail(Error('Stream idle timeout')),
           onabort:()=>{if(!closed)fail(Error('Stream interrupted'));}});
       }catch(e){fail(Error('Stream initialization unavailable'));}
@@ -1353,7 +1448,7 @@ SOFTWARE.
     // only when its consumer has finished processing/writing that chunk.
     // A failed write terminates the archive; it is never retried here.
     const budget={requests:6*Math.ceil(item.size/zipLimit)+4,bytes:6*item.size+4*zipLimit};
-    const makeSource=options.makeSource||rangeSource,renew=options.renew||renewPayload;
+    const makeSource=options.makeSource||rangeSource,renew=options.renew||(item=>renewPayload(item,revisionLocations,cancelled));
     let current=item,source=null,renewals=0,useStream=options.stream===true,reconnects=0,consecutive=0,lastRenewOffset=-1,stalledRenewals=0,lastRenewTime=0;
     const pause=ms=>cancellableWait(ms,cancelled,options.wait);
     const report=(mode,offset)=>options.onTransport?.({mode,offset,identity:item.identity});
@@ -1994,8 +2089,28 @@ SOFTWARE.
       "Sorted by FE3 update date, then version."
     ],
     [
-      "חסרים תאריכי FE3 — מיון לפי מספר גרסה.",
-      "FE3 dates missing — sorted by version."
+      "חסרים תאריכי FE3 — מיון לפי מספר גרסה; סדר העדכניות אינו ידוע.",
+      "FE3 dates missing — sorted by version; recency not established."
+    ],
+    [
+      "חלק מתאריכי FE3 חסרים. לא ניתן לקבוע מהי הגרסה החדשה ביותר; בחר חבילה ידנית.",
+      "Some FE3 dates are missing. The newest package cannot be determined; choose manually."
+    ],
+    [
+      "תאריך לא ידוע",
+      "Date unknown"
+    ],
+    [
+      "העתק דוח אבחון",
+      "Copy sanitized diagnostic report"
+    ],
+    [
+      "מבטל את בדיקת החבילות…",
+      "Cancelling package inspection…"
+    ],
+    [
+      "Mixed FE3 update dates; choose a main package manually",
+      "Mixed FE3 update dates; choose a main package manually"
     ],
     [
       "לא נמצאה חבילה ראשית מתאימה לארכיטקטורה שנבחרה.",
@@ -2312,9 +2427,33 @@ SOFTWARE.
   }
   let uiPreference=null;
 
+  // Diagnostic output is an allowlist, never a serialized FE3 response or plan.
+  function diagnosticPlan(plan){
+    const entries=[plan.main,...plan.dependencies];
+    const packages=entries.map(({file,manifest,allowHttp})=>{
+      need(validFullName(file.identifier)&&Number.isSafeInteger(file.size)&&file.size>0,'Invalid diagnostic package');
+      return {identity:file.identifier,version:manifest.version,architecture:manifest.architecture,updateDate:fe3Date(file.updateDate),bytes:file.size,transport:allowHttp&&originalHttpCdn(file.httpUrl)?'original-http':'https'};
+    });
+    return {status:'manifest-plan-unverified',targetArchitecture:plan.targetArch,packages,totalBytes:packages.reduce((sum,x)=>sum+x.bytes,0),warningCount:plan.warnings?.length||0,offlineStatus:'unverified'};
+  }
+  function diagnosticDiscovery(id,target,results){
+    const count=(result,field)=>result.status==='fulfilled'&&Array.isArray(result.value[field])?result.value[field].length:0;
+    const resolved=results[2],files=resolved.status==='fulfilled'?resolved.value.files:[];
+    return {productId:id,market:target.market,targetArchitecture:target.arch,windows:target.os,
+      catalog:{status:results[0].status,categories:count(results[0],'categories')},
+      originalInstallers:{status:results[1].status,count:results[1].status==='fulfilled'&&Array.isArray(results[1].value)?results[1].value.length:0},
+      fe3:{status:resolved.status,candidates:files.length,withUrl:files.filter(x=>x.url).length,withSha256:files.filter(x=>/^[a-f0-9]{64}$/.test(x.sha256||'')).length,warningCount:count(resolved,'warnings')},offlineStatus:'unverified'};
+  }
+  function diagnosticFailure(value){
+    const msg=String(value||'');
+    // Extract only numeric status and known failure classes; no raw error text.
+    const codes=[...new Set(Array.from(msg.matchAll(/\bstatus (401|403|404|408|410|429|500|502|503|504)\b/g),m=>Number(m[1])))];
+    const errorClass=/Download cancelled/.test(msg)?'cancelled':/Mixed FE3 update dates/.test(msg)?'mixed-dates':/status 403/.test(msg)?'range-403':/status 408|Range timeout/.test(msg)?'transport-timeout':/Missing, conflicting, or cyclic/.test(msg)?'dependency-plan':'inspection-or-validation';
+    return {errorClass,statusCodes:codes,renewalAttempted:/renewal attempted/.test(msg),renewalFailed:/exact-revision renewal failed/.test(msg)};
+  }
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,fe3Date,safeInspectReason,encryptedVisibility,renderEncryptedNotice,renderOfflineNotice,officialCompatibility,marketLanguages,safeDisplayName,catalogTitle,namedPlan,installerFileName,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,parseWingetYaml,wingetMatch,wingetInstallerRows,wingetCandidateIds,wingetEndpoint,lookupWinget,wingetHashCommand,catalogPublisher,uiText,uiLanguage,uiDiagnostic,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,rankingDatePolicy,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,inspectManifestWithRecovery,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,fe3Date,safeInspectReason,encryptedVisibility,renderEncryptedNotice,renderOfflineNotice,officialCompatibility,marketLanguages,safeDisplayName,catalogTitle,namedPlan,installerFileName,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,parseWingetYaml,wingetMatch,wingetInstallerRows,wingetCandidateIds,wingetEndpoint,lookupWinget,wingetHashCommand,catalogPublisher,uiText,uiLanguage,uiDiagnostic,diagnosticPlan,diagnosticDiscovery,diagnosticFailure,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     const lang=uiLanguage(document.defaultView?.navigator?.language,uiPreference||wingetStorage.get('ui-language-v1'));
@@ -2400,7 +2539,7 @@ SOFTWARE.
             
             
             <div class="actions"><button id="plan" class="secondary">בדוק תלויות</button><button id="probe" class="secondary">בדיקת חיבור</button></div>
-            <label><input type="checkbox" id="useStream"> הורדה בזרם רציף (ניסיוני; מעבר למקטעים אם אינו נתמך)</label><pre id="probeResult"></pre><pre id="planResult"></pre>
+            <label><input type="checkbox" id="useStream"> הורדה בזרם רציף (ניסיוני; מעבר למקטעים אם אינו נתמך)</label><pre id="probeResult"></pre><pre id="planResult"></pre><button id="copyDiagnostic" class="secondary" title="Copy sanitized diagnostic report">העתק דוח אבחון</button><small id="copyDiagnosticStatus" role="status"></small>
           </details>
         </div>
         <div class="step"><div class="stepTitle"><span class="num">3</span> שמירת המתקין</div>
@@ -2452,7 +2591,7 @@ SOFTWARE.
       finally{if(attempt===wingetGeneration)wingetSearch.disabled=false;}
     };
     const auto=shadow.querySelector('#auto');let family=null,productTitle='';
-    let candidates=[],ready=null,cancelled=false,busy=false,revision=0;
+    let candidates=[],ready=null,cancelled=false,busy=false,revision=0,planning=false;
     languageSelect.onchange=()=>{
       if(busy||wingetActive){languageSelect.value=lang;shadow.querySelector('#languageNote').textContent=t('הורדה פעילה; לא ניתן להחליף שפה כעת.');return;}
       const chosen=languageSelect.value;if(chosen!=='he'&&chosen!=='en')return;
@@ -2465,8 +2604,9 @@ SOFTWARE.
       next.querySelector('#os').value=os;next.querySelector('#os').dispatchEvent(new Event('change'));
       if(manual){next.querySelector('#arch').value=arch;next.querySelector('#arch').dispatchEvent(new Event('change'));}
     };
-    const invalidate=()=>{revision++;ready=null;save.disabled=true;planSummary.textContent=t('יש לבדוק את הגרסה והתלויות לפני יצירת EXE.');downloadStatus.textContent='';progressPanel.hidden=true;};
+    const invalidate=()=>{revision++;ready=null;reportPlan=null;reportFailure=null;reportProbe=null;save.disabled=true;planSummary.textContent=t('יש לבדוק את הגרסה והתלויות לפני יצירת EXE.');downloadStatus.textContent='';progressPanel.hidden=true;};
     const showReady=(plan)=>{planSummary.textContent=t('מוכן ליצירת מתקין · ')+ready.length+t(' חבילות · ')+(ready.reduce((a,x)=>a+x.size,0)/1048576).toFixed(1)+' MiB';
+      if(plan?.main?.manifest)planSummary.textContent+=' · '+plan.main.manifest.version+' · '+plan.targetArch+(fe3Date(plan.main.file.updateDate)?' · '+fe3Date(plan.main.file.updateDate).slice(0,10):'');
       const inv=plan?.resourceInventory;
       if(inv){
         const langs=[...new Set([...inv.application.languages,...inv.embedded.flatMap(x=>x.languages)])].sort();
@@ -2475,22 +2615,31 @@ SOFTWARE.
         if(inv.missing.length||inv.separate.length)planSummary.textContent+=t(' · משאבים חיצוניים או חסרים אינם מותקנים בגרסה זו; ייתכן שחסרה שפה או תצוגה.');
       }
     };
-    const planNotice=msg=>{planSummary.textContent=uiDiagnostic(msg,lang);planResult.textContent=msg;};
+    let reportDiscovery=null,reportPlan=null,reportProbe=null,reportFailure=null;
+    const copyDiagnostic=shadow.querySelector('#copyDiagnostic'),copyDiagnosticStatus=shadow.querySelector('#copyDiagnosticStatus');
+    copyDiagnostic.title=t('העתק דוח אבחון');
+    copyDiagnostic.onclick=async()=>{
+      const value=JSON.stringify({productId:id,discovery:reportDiscovery,plan:reportPlan,probe:reportProbe,failure:reportFailure},null,2);
+      try{await document.defaultView.navigator.clipboard.writeText(value);copyDiagnosticStatus.textContent=t('הועתק');}
+      catch{planResult.textContent=value;copyDiagnosticStatus.textContent=t('העתקה נכשלה');}
+    };
+    const planNotice=msg=>{planSummary.textContent=uiDiagnostic(msg,lang);};
     for(const el of [planSelect,shadow.querySelector('#arch'),shadow.querySelector('#os'),shadow.querySelector('#allowHttp')])el.addEventListener('change',invalidate);
     shadow.querySelector('#market').addEventListener('change',()=>{invalidate();clearOffers();candidates=[];family=null;planPanel.hidden=true;catalogStatus.textContent=t('השוק השתנה. יש לאתר חבילות מחדש.');});
     function refreshChoices(){
       planSelect.replaceChildren();
       const indexes=mainChoices(candidates,family,shadow.querySelector('#arch').value);
-      shadow.querySelector('#rankingNote').textContent=!family?t('זיהוי משפחה חסר — בחירה ידנית.'):indexes.length&&indexes.every(i=>fe3Date(candidates[i].updateDate))?t('מיון לפי תאריך עדכון FE3 ולאחר מכן מספר גרסה.'):indexes.length?t('חסרים תאריכי FE3 — מיון לפי מספר גרסה.'):'';
+      const policy=rankingDatePolicy(indexes.map(i=>({updateDate:fe3Date(candidates[i].updateDate)})));
+      shadow.querySelector('#rankingNote').textContent=!family?t('זיהוי משפחה חסר — בחירה ידנית.'):!indexes.length?'':policy==='chronological'?t('מיון לפי תאריך עדכון FE3 ולאחר מכן מספר גרסה.'):policy==='manual-mixed'?t('חלק מתאריכי FE3 חסרים. לא ניתן לקבוע מהי הגרסה החדשה ביותר; בחר חבילה ידנית.'):t('חסרים תאריכי FE3 — מיון לפי מספר גרסה; סדר העדכניות אינו ידוע.');
       for(const index of indexes){
         const f=candidates[index],option=document.createElement('option');
-        option.value=String(index);option.textContent=(f.identifier||f.name)+(fe3Date(f.updateDate)?' · '+fe3Date(f.updateDate).slice(0,7):'');planSelect.append(option);
+        option.value=String(index);option.textContent=(f.identifier||f.name)+(fe3Date(f.updateDate)?' · '+fe3Date(f.updateDate).slice(0,10):' · '+t('תאריך לא ידוע'));planSelect.append(option);
       }
       planPanel.hidden=!candidates.length;
       planButton.disabled=busy||!planSelect.options.length;
-      auto.hidden=!family||!planSelect.options.length;
+      auto.hidden=!family||!planSelect.options.length||policy==='manual-mixed';
       if(family&&!planSelect.options.length&&candidates.length)planNotice(t('לא נמצאה חבילה ראשית מתאימה לארכיטקטורה שנבחרה.'));
-      if(!family)advanced.open=true;
+      if(!family||policy==='manual-mixed')advanced.open=true;
     }
     const resetTarget=()=>{
       clearOffers();candidates=[];family=null;planSelect.replaceChildren();planPanel.hidden=true;
@@ -2526,11 +2675,11 @@ SOFTWARE.
       try{
         const selected=candidates[Number(planSelect.value)];
         const result=await probePayload(selected,shadow.querySelector('#allowHttp').checked);
-        probeResult.textContent=JSON.stringify(result,null,2);
-      }catch(e){probeResult.textContent=e.message;}
+        reportProbe=result;probeResult.textContent=JSON.stringify(result,null,2);
+      }catch(e){reportFailure=diagnosticFailure(e.message);probeResult.textContent=JSON.stringify(reportFailure,null,2);}
       finally{busy=false;probeButton.disabled=false;check.disabled=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;}
     };
-    cancel.onclick=()=>{cancelled=true;cancel.disabled=true;downloadStatus.textContent=t('מבטל את ההורדה…');};
+    cancel.onclick=()=>{cancelled=true;cancel.disabled=true;downloadStatus.textContent=t(planning?'מבטל את בדיקת החבילות…':'מבטל את ההורדה…');};
     save.onclick=async()=>{
       if(!ready||busy)return;busy=true;
       const selected=ready,useStream=shadow.querySelector('#useStream').checked,targetArch=shadow.querySelector('#arch').value;
@@ -2568,33 +2717,33 @@ SOFTWARE.
       finally{pageWindow.removeEventListener('beforeunload',leave);controls.forEach((el,i)=>el.disabled=previous[i]);busy=false;cancel.disabled=true;check.disabled=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;save.disabled=ready!==selected;}
     };
     planButton.onclick=async()=>{
-      if(busy)return;busy=true;auto.disabled=true;invalidate();const attempt=revision;planButton.disabled=true;check.disabled=true;planNotice(t('קורא את נתוני החבילות…'));
+      if(busy)return;busy=true;auto.disabled=true;invalidate();const attempt=revision;planButton.disabled=true;check.disabled=true;planning=true;cancelled=false;cancel.disabled=false;planNotice(t('קורא את נתוני החבילות…'));
       try{
         const selection={index:Number(planSelect.value),arch:shadow.querySelector('#arch').value,os:shadow.querySelector('#os').value,http:shadow.querySelector('#allowHttp').checked};
         need(planSelect.options.length>0,'No compatible main package');
-        const plan=await planCandidates(candidates,selection.index,selection.arch,selection.os,planNotice,selection.http);
+        const plan=await planCandidates(candidates,selection.index,selection.arch,selection.os,planNotice,selection.http,undefined,undefined,()=>cancelled||revision!==attempt||!host.isConnected);
         if(family)need(matchesFamily(plan.main.file.identifier,family)&&plan.main.manifest.name.toLowerCase()===family.split('_')[0].toLowerCase(),'Main package identity mismatch');
         need(revision===attempt&&host.isConnected&&productId(location.href)===id&&selection.index===Number(planSelect.value)&&selection.arch===shadow.querySelector('#arch').value&&selection.os===shadow.querySelector('#os').value&&selection.http===shadow.querySelector('#allowHttp').checked,'Selection changed during inspection; repeat the check');
-        planResult.textContent=JSON.stringify(plan,null,2);
+        reportPlan=diagnosticPlan(plan);reportFailure=null;planResult.textContent=JSON.stringify(reportPlan,null,2);
         try{need(stubAvailable(selection.arch),'Native installer for this target is not included in this build');need(!plan.warnings.length,'Uninspected candidates; review before packaging');ready=packagePlan(namedPlan(plan,productTitle,family));save.disabled=false;showReady(plan);downloadStatus.textContent=t('המתקין מוכן ליצירה. התאימות והרישוי ייבדקו ב-Windows.');}catch(e){downloadStatus.textContent=t('לא ניתן ליצור מתקין: ')+uiDiagnostic(e.message,lang);}
-      }catch(e){planNotice(t('בדיקת התלויות נכשלה: ')+e.message);advanced.open=true;}
-      finally{busy=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;check.disabled=false;}
+      }catch(e){reportPlan=null;reportFailure=diagnosticFailure(e.message);planResult.textContent=JSON.stringify(reportFailure,null,2);planNotice(t('בדיקת התלויות נכשלה: ')+e.message);advanced.open=true;}
+      finally{planning=false;cancel.disabled=true;busy=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;check.disabled=false;}
     };
     auto.onclick=async()=>{
       if(busy||!family)return;busy=true;invalidate();const attempt=revision;
-      auto.disabled=true;planButton.disabled=true;check.disabled=true;
+      auto.disabled=true;planButton.disabled=true;check.disabled=true;planning=true;cancelled=false;cancel.disabled=false;
       const arch=shadow.querySelector('#arch'),os=shadow.querySelector('#os'),http=shadow.querySelector('#allowHttp'),market=shadow.querySelector('#market');
       const target={arch:arch.value,os:os.value,http:http.checked,main:planSelect.value,market:market.value};
       try{
         need(stubAvailable(target.arch),'Native installer for this target is not included in this build');
-        const result=await autoPlan(candidates,family,target.arch,target.os,planNotice,target.http);
+        const result=await autoPlan(candidates,family,target.arch,target.os,planNotice,target.http,undefined,()=>cancelled||revision!==attempt||!host.isConnected);
         need(revision===attempt&&host.isConnected&&productId(location.href)===id&&arch.value===target.arch&&os.value===target.os&&http.checked===target.http&&planSelect.value===target.main&&market.value===target.market,'Selection changed; repeat the check');
         planSelect.value=String(result.candidate.index);
         ready=packagePlan(namedPlan(result.plan,productTitle,family));save.disabled=false;showReady(result.plan);
-        planResult.textContent=JSON.stringify({version:result.candidate.version,packages:ready.map(x=>({identity:x.identity,size:x.size})),totalBytes:ready.reduce((a,x)=>a+x.size,0),rejectedCandidates:result.failures,offlineStatus:'unverified'},null,2);
+        reportPlan=diagnosticPlan(result.plan);reportFailure=null;planResult.textContent=JSON.stringify(reportPlan,null,2);
         downloadStatus.textContent=t('המתקין מוכן ליצירה. התקנה ללא אינטרנט טרם אומתה.');
-      }catch(e){planNotice(t('בחירה אוטומטית נכשלה: ')+e.message);advanced.open=true;}
-      finally{busy=false;auto.disabled=false;planButton.disabled=!planSelect.options.length;check.disabled=false;}
+      }catch(e){reportPlan=null;reportFailure=diagnosticFailure(e.message);planResult.textContent=JSON.stringify(reportFailure,null,2);planNotice(t('בחירה אוטומטית נכשלה: ')+e.message);advanced.open=true;}
+      finally{planning=false;cancel.disabled=true;busy=false;auto.disabled=false;planButton.disabled=!planSelect.options.length;check.disabled=false;}
     };
     check.onclick=async()=>{
       if(busy)return;busy=true;invalidate();const attempt=revision;check.disabled=true;catalogStatus.textContent=t('מאתר חבילות במיקרוסופט…');out.textContent=t('Checking Microsoft endpoints…');links.replaceChildren();clearOffers();planPanel.hidden=true;planSelect.replaceChildren();planResult.textContent='';candidates=[];family=null;
@@ -2605,8 +2754,8 @@ SOFTWARE.
         const catalog=discoverCatalog(id,market);
         const r=await Promise.allSettled([catalog,getJSON(urls.manifest).then(parseManifest),catalog.then(c=>resolveFE3(c.categories,market,target.arch,target.os))]);
         if(revision!==attempt||!host.isConnected||current!==id||shadow.querySelector('#market').value!==market)return;
-        const value=x=>x.status==='fulfilled'?x.value:{error:String(x.reason)};
-        out.textContent=JSON.stringify({productId:id,offlineStatus:'unverified',catalog:value(r[0]),installers:value(r[1]),fe3:value(r[2])},null,2);
+        reportDiscovery=diagnosticDiscovery(id,target,r);reportPlan=null;reportProbe=null;reportFailure=null;
+        out.textContent=JSON.stringify(reportDiscovery,null,2);
         const binding=selectProductBinding(id,r[0].status==='fulfilled'?r[0].value.families||[]:[]);
         family=binding.family;productTitle=family&&r[0].status==='fulfilled'?r[0].value.title||'':'';
         const offers=classifyOffers(r[1].status==='fulfilled'?r[1].value:[],r[2].status==='fulfilled'?r[2].value.files:[],family,target.arch);
@@ -2642,7 +2791,7 @@ SOFTWARE.
           if(!f.url)continue;
           const a=document.createElement('a');a.href=f.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=(f.identifier||f.name)+' – candidate, not verified for offline install';links.append(a,document.createElement('br'));
         }
-      }catch(e){out.textContent=String(e);catalogStatus.textContent=t('איתור החבילות נכשל: ')+uiDiagnostic(e.message,lang);}finally{busy=false;check.disabled=false;planButton.disabled=!planSelect.options.length;}
+      }catch(e){reportFailure=diagnosticFailure(e.message);out.textContent=JSON.stringify(reportFailure,null,2);catalogStatus.textContent=t('איתור החבילות נכשל: ')+uiDiagnostic(e.message,lang);}finally{busy=false;check.disabled=false;planButton.disabled=!planSelect.options.length;}
     };
     document.documentElement.append(host);
     if(manualTargetArch&&available(manualTargetArch))applyTarget({arch:manualTargetArch,source:'manual'});

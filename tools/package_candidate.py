@@ -1,15 +1,18 @@
 """Package CI-verified userscripts, never Store payloads or diagnostic EXEs."""
 import argparse
+import os
 import hashlib
 import json
 import pathlib
 import re
 import zipfile
+from distribution import build_identity, ci_tag, verified_engine
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 def make_bundle(out, version, commit, run_id, variant, script, archs, guide, source, release_tag):
+    label,channel=build_identity(version,commit,run_id,release_tag)
     data=script.read_bytes()
     text=data.decode("utf-8").replace("\r\n","\n")
     match=re.search(r"^  const EMBEDDED_STUB = (.+); // @build-stub$",text,re.M)
@@ -21,15 +24,14 @@ def make_bundle(out, version, commit, run_id, variant, script, archs, guide, sou
     if text[:match.start(1)]+'null'+text[match.end(1):]!=source:
         raise ValueError('Built userscript differs from source outside the embedded engines')
     entries=json.loads(match.group(1))
-    if set(entries)!=set(archs):
+    if not isinstance(entries,dict) or set(entries)!=set(archs):
         raise ValueError("Unexpected embedded architecture set")
     engines={}
     for arch in archs:
         e=entries[arch]
-        if e["encoding"]!="deflate-raw" or not 64<=e["size"]<8*1024*1024 or not re.fullmatch(r"[a-f0-9]{64}",e["sha256"]):
-            raise ValueError("Invalid embedded metadata")
+        verified_engine(arch,e)
         engines[arch]={"bytes":e["size"],"sha256":e["sha256"]}
-    info={"version":version,"channel":"release-candidate" if "-rc" in release_tag else "release","sourceCommit":commit,"workflowRun":run_id,
+    info={"version":version,"channel":channel,"releaseTag":release_tag,"sourceCommit":commit,"workflowRun":run_id,
           "variant":variant,"architectures":archs,"engines":engines,"userscriptSHA256":sha(data),
           "outerInstallerSigned":False,"cleanOfflineDeploymentVerified":False,
           "notes":"CI package artifact; manual browser and isolated desktop acceptance required."}
@@ -37,7 +39,7 @@ def make_bundle(out, version, commit, run_id, variant, script, archs, guide, sou
            "LICENSE":(pathlib.Path(__file__).resolve().parents[1]/"LICENSE").read_bytes(),
            "build-info.json":(json.dumps(info,indent=2,sort_keys=True)+"\n").encode()}
     files["SHA256SUMS.txt"]="".join(f"{sha(b)}  {name}\n" for name,b in sorted(files.items())).encode()
-    target=out/f"Microsoft-Store-Offline-{release_tag[1:]}.zip"
+    target=out/f"Microsoft-Store-Offline-{label}.zip"
     with zipfile.ZipFile(target,"x",compression=zipfile.ZIP_DEFLATED,compresslevel=9) as z:
         for name,b in sorted(files.items()):
             entry=zipfile.ZipInfo(name,(1980,1,1,0,0,0))
@@ -60,16 +62,16 @@ def main():
     p.add_argument("--commit",required=True)
     p.add_argument("--run-id",required=True)
     p.add_argument("--out",type=pathlib.Path,required=True)
-    p.add_argument("--release-tag",help="Exact vVERSION or vVERSION-rcN tag; defaults to RC1")
+    p.add_argument("--release-tag",help="Exact vVERSION or vVERSION-rcN tag; untagged builds are previews")
     args=p.parse_args()
     source=args.source.read_text(encoding="utf-8")
     versions=re.findall(r"^// @version\s+(\d+\.\d+\.\d+)\s*$",source,re.M)
     canonical=(pathlib.Path(__file__).resolve().parents[1]/"VERSION").read_text(encoding="ascii").strip()
-    if versions!=[canonical] or not re.fullmatch(r"[0-9a-f]{40}",args.commit) or not args.run_id.isdecimal():
-        raise ValueError("Invalid build provenance")
-    tag=args.release_tag or f"v{canonical}-rc1"
-    if not re.fullmatch(r"v"+re.escape(canonical)+r"(?:-rc[1-9][0-9]*)?",tag):
-        raise ValueError("Tag does not match VERSION")
+    if versions!=[canonical]:
+        raise ValueError("Source version does not match VERSION")
+    tag=args.release_tag if args.release_tag is not None else ci_tag()
+    if os.environ.get("GITHUB_ACTIONS")=="true" and (tag!=ci_tag() or args.commit!=os.environ["GITHUB_SHA"] or args.run_id!=os.environ["GITHUB_RUN_ID"]):
+        raise ValueError("Package provenance differs from workflow")
     args.out.mkdir(parents=True,exist_ok=True)
     guide=args.guide.read_bytes()
     paths=[make_bundle(args.out,versions[0],args.commit,args.run_id,"universal",args.multi,["x64","x86","arm64"],guide,source,tag)]

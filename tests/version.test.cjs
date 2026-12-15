@@ -25,5 +25,5 @@ test("VERSION is canonical and all checked-in mirrors agree", () => {
     assert.equal(data.version, v);
     assert.equal(data.packages[""].version, v);
   }
-  assert.equal(read("README.md").match(/^\*\*(\d+\.\d+\.\d+) RC1 —/m)?.[1], v);
+  assert.equal(read("README.md").match(/^\*\*(\d+\.\d+\.\d+) RC[1-9][0-9]* —/m)?.[1], v);
 });

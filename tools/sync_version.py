@@ -12,7 +12,7 @@ for path,patterns in {
     "src/ui/panel.jsfrag":[(r"(StorePack Offline · )\d+\.\d+\.\d+( · Windows)",r"\g<1>"+v+r"\g<2>")],
     "extension/manifest.json":[(r'("version": ")\d+\.\d+\.\d+(")',r"\g<1>"+v+r"\g<2>")],
     "package.json":[(r'(?m)^(  "version": ")\d+\.\d+\.\d+(")',r"\g<1>"+v+r"\g<2>")],
-    "README.md":[(r"(?m)^(\*\*)\d+\.\d+\.\d+( RC1 —)",r"\g<1>"+v+r"\g<2>")]
+    "README.md":[(r"(?m)^(\*\*)\d+\.\d+\.\d+( RC[1-9][0-9]* —)",r"\g<1>"+v+r"\g<2>")]
 }.items():
     p=root/path
     s=p.read_text(encoding="utf-8")
