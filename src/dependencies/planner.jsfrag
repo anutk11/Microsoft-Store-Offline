@@ -33,19 +33,21 @@
     if(family)return rankMainCandidates(files,family,arch).map(x=>x.index);
     return files.map((f,index)=>({f,index})).filter(({f})=>f.kind==='msix'&&f.url).map(x=>x.index);
   }
-  async function autoPlan(files,expected,arch,os,notify=()=>{},allowHttp=false,planner=planCandidates){
+  async function autoPlan(files,expected,arch,os,notify=()=>{},allowHttp=false,planner=planCandidates,cancelled=()=>false){
     const ranked=rankMainCandidates(files,expected,arch),failures=[],terminalFailures=new Map();
     need(ranked.length>0,'No compatible main package identified');
     need(rankingDatePolicy(ranked)!=='manual-mixed','Mixed FE3 update dates; choose a main package manually');
     for(const candidate of ranked.slice(0,5)){
+      need(!cancelled(),'Download cancelled');
       notify('Checking version '+candidate.version+(candidate.updateDate?' ('+candidate.updateDate.slice(0,7)+')':'')+'…');
       try{
-        const plan=await planner(files,candidate.index,arch,os,notify,allowHttp,undefined,terminalFailures);
+        const plan=await planner(files,candidate.index,arch,os,notify,allowHttp,undefined,terminalFailures,cancelled);
+        need(!cancelled(),'Download cancelled');
         need(matchesFamily(plan.main.file.identifier,expected)&&plan.main.manifest.name.toLowerCase()===expected.split('_')[0].toLowerCase(),'Main package identity mismatch');
         need(!plan.warnings.length,'Uninspected framework candidates');
         const items=packagePlan(plan);
         return {plan,items,candidate,failures};
-      }catch(e){failures.push({version:candidate.version,error:e.message});}
+      }catch(e){if(cancelled()||e?.message==='Download cancelled')throw Error('Download cancelled');failures.push({version:candidate.version,error:e.message});}
     }
     throw Error('No verified candidate plan: '+failures.map(x=>x.version+': '+x.error).join('; '));
   }
@@ -92,7 +94,7 @@
       if(!cache.has(candidate.file)){
         try{cache.set(candidate.file,await inspect(candidate.file));}
         catch(e){
-          if(e?.message==='Too many matching manifest candidates'||e?.message==='Metadata budget exhausted')throw e;
+          if(e?.message==='Too many matching manifest candidates'||e?.message==='Metadata budget exhausted'||e?.message==='Download cancelled')throw e;
           cache.set(candidate.file,null);
           if(!failures.has(key))failures.set(key,[]);
           failures.get(key).push({file:candidate.file.identifier,error:safeInspectReason(e.message),version:candidate.version});

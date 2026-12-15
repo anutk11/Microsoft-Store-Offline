@@ -856,19 +856,21 @@ SOFTWARE.
     if(family)return rankMainCandidates(files,family,arch).map(x=>x.index);
     return files.map((f,index)=>({f,index})).filter(({f})=>f.kind==='msix'&&f.url).map(x=>x.index);
   }
-  async function autoPlan(files,expected,arch,os,notify=()=>{},allowHttp=false,planner=planCandidates){
+  async function autoPlan(files,expected,arch,os,notify=()=>{},allowHttp=false,planner=planCandidates,cancelled=()=>false){
     const ranked=rankMainCandidates(files,expected,arch),failures=[],terminalFailures=new Map();
     need(ranked.length>0,'No compatible main package identified');
     need(rankingDatePolicy(ranked)!=='manual-mixed','Mixed FE3 update dates; choose a main package manually');
     for(const candidate of ranked.slice(0,5)){
+      need(!cancelled(),'Download cancelled');
       notify('Checking version '+candidate.version+(candidate.updateDate?' ('+candidate.updateDate.slice(0,7)+')':'')+'…');
       try{
-        const plan=await planner(files,candidate.index,arch,os,notify,allowHttp,undefined,terminalFailures);
+        const plan=await planner(files,candidate.index,arch,os,notify,allowHttp,undefined,terminalFailures,cancelled);
+        need(!cancelled(),'Download cancelled');
         need(matchesFamily(plan.main.file.identifier,expected)&&plan.main.manifest.name.toLowerCase()===expected.split('_')[0].toLowerCase(),'Main package identity mismatch');
         need(!plan.warnings.length,'Uninspected framework candidates');
         const items=packagePlan(plan);
         return {plan,items,candidate,failures};
-      }catch(e){failures.push({version:candidate.version,error:e.message});}
+      }catch(e){if(cancelled()||e?.message==='Download cancelled')throw Error('Download cancelled');failures.push({version:candidate.version,error:e.message});}
     }
     throw Error('No verified candidate plan: '+failures.map(x=>x.version+': '+x.error).join('; '));
   }
@@ -915,7 +917,7 @@ SOFTWARE.
       if(!cache.has(candidate.file)){
         try{cache.set(candidate.file,await inspect(candidate.file));}
         catch(e){
-          if(e?.message==='Too many matching manifest candidates'||e?.message==='Metadata budget exhausted')throw e;
+          if(e?.message==='Too many matching manifest candidates'||e?.message==='Metadata budget exhausted'||e?.message==='Download cancelled')throw e;
           cache.set(candidate.file,null);
           if(!failures.has(key))failures.set(key,[]);
           failures.get(key).push({file:candidate.file.identifier,error:safeInspectReason(e.message),version:candidate.version});
@@ -986,7 +988,8 @@ SOFTWARE.
     // redirect, permission denial, or HTTP response validation failures.
     return /^Range network error \(https:\/\/[^;)]+(?:; status 0)?; (?:ERR_TLS_CERT_ALTNAME_INVALID|ERR_CERT_COMMON_NAME_INVALID|ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR|ERR_CONNECTION_REFUSED|ERR_SSL_PROTOCOL_ERROR|ERR_SSL_VERSION_OR_CIPHER_MISMATCH|TLS error)\)$/.test(msg);
   }
-  async function choosePayloadTransport(file,budget,consent,makeSource=rangeSource,hostCache=new Map()) {
+  async function choosePayloadTransport(file,budget,consent,makeSource=rangeSource,hostCache=new Map(),cancelled=()=>false) {
+    need(!cancelled(),'Download cancelled');
     if(!consent||!originalHttpCdn(file.httpUrl)||!safeCdn(file.url)||!/^[a-f0-9]{64}$/.test(file.sha256||''))return false;
     // Extension fetch cannot reliably expose certificate/permission error codes.
     // An explicit original-HTTP mode is not an automatic downgrade.
@@ -995,10 +998,12 @@ SOFTWARE.
     // Cache only refused TCP or timeout during this plan; never cache TLS, policy or HTTP validation errors.
     if(host===originalHost&&(hostCache.get(host)||0)>Date.now())return true;
     try{
-      const b=await makeSource(file,budget,false).read(0,4);
+      const b=await makeSource(file,budget,false,cancelled).read(0,4);
+      need(!cancelled(),'Download cancelled');
       need(b.length===4&&b[0]===80&&b[1]===75&&b[2]===3&&b[3]===4,'HTTPS probe is not a ZIP local header');
       return false;
     }catch(e){
+      need(!cancelled(),'Download cancelled');
       if(!eligibleHttpFallback(e))throw e;
       if(host===originalHost&&(/^Range timeout(?:$| \(https:\/\/[a-z0-9.-]+\)$)/.test(e.message)||/^Range network error \(https:\/\/[^;)]+(?:; status 0)?; ERR_CONNECTION_REFUSED\)$/.test(e.message)))hostCache.set(host,Date.now()+30000);
       return true;
@@ -1007,7 +1012,7 @@ SOFTWARE.
   // Inspection is transactional: discard all recorded ranges on renewal.
   // Only the existing authenticated exact-revision renewal path is allowed.
   async function inspectManifestWithRecovery(file,budget,consent,arch,hostCache=new Map(),options={}){
-    const makeSource=options.makeSource||rangeSource,inspect=options.inspect||inspectPackage;
+    const makeSource=options.makeSource||rangeSource,inspect=options.inspect||inspectPackage,cancelled=options.cancelled||(()=>false);
     const kind=file.name.split('.').pop().toLowerCase();
     let current=file,mode,renewed=false;
     const describeFailure=error=>{
@@ -1018,21 +1023,25 @@ SOFTWARE.
       return Error(error.message+' ['+u.protocol+'//'+u.hostname+'; renewal '+(renewed?'attempted':'unavailable')+']');
     };
     for(;;){
+      need(!cancelled(),'Download cancelled');
       const ranges=[];
       try{
-        if(mode===undefined)mode=await choosePayloadTransport(current,budget,consent,makeSource,hostCache);
-        const source=makeSource(current,budget,mode);
-        const retrySource={size:source.size,read:(offset,length)=>readWithRetry(()=>source.read(offset,length),()=>false,options.wait)};
+        if(mode===undefined)mode=await choosePayloadTransport(current,budget,consent,makeSource,hostCache,cancelled);
+        const source=makeSource(current,budget,mode,cancelled);
+        const retrySource={size:source.size,read:(offset,length)=>readWithRetry(()=>source.read(offset,length),cancelled,options.wait)};
         const manifest=await inspect(recordedSource(retrySource,ranges),kind,arch);
+        need(!cancelled(),'Download cancelled');
         return {file:current,manifest,ranges,allowHttp:mode};
       }catch(e){
+        need(!cancelled(),'Download cancelled');
         if(renewed||!renewalError(e))throw describeFailure(e);
         const item={...current,identity:current.identifier,file:current.name,allowHttp:mode===true};
         if(!renewable(item))throw describeFailure(e);
         renewed=true;
         let next;
         try{next=await renewPayload(item,options.locationsFor||revisionLocations);}
-        catch{throw Error(describeFailure(e).message+'; exact-revision renewal failed');}
+        catch{need(!cancelled(),'Download cancelled');throw Error(describeFailure(e).message+'; exact-revision renewal failed');}
+        need(!cancelled(),'Download cancelled');
         // Preserve the chosen scheme. A renewed URL is not authorization
         // to downgrade HTTPS, and missing original HTTP must fail closed.
         if(mode===true)need(originalHttpCdn(next.httpUrl)&&next.allowHttp===true,'Renewed original HTTP URL unavailable');
@@ -1040,12 +1049,13 @@ SOFTWARE.
       }
     }
   }
-  async function planCandidates(files,mainIndex,arch,os,notify=()=>{},allowHttp=false,inspectOverride,terminalFailures=new Map()){
+  async function planCandidates(files,mainIndex,arch,os,notify=()=>{},allowHttp=false,inspectOverride,terminalFailures=new Map(),cancelled=()=>false){
     need(Number.isInteger(mainIndex)&&files[mainIndex]?.kind==='msix','Select a main candidate');
     version(os);need(['x64','x86','arm64'].includes(arch),'Invalid architecture');
     const selected=files[mainIndex],pool=files.filter((f,i)=>i!==mainIndex&&f.kind==='msix'&&f.url);
     const budget={requests:400,bytes:48*1024*1024},hostCache=new Map();let count=0;
     async function inspect(file){
+      need(!cancelled(),'Download cancelled');
       need(count<40,'Too many matching manifest candidates');count++;
       notify('Inspecting '+count+' manifests…');
       // A terminal 403 after exact-revision recovery remains a blocking
@@ -1054,11 +1064,12 @@ SOFTWARE.
       if(terminalFailures.has(file))throw terminalFailures.get(file);
       let entry;
       try{
-        entry=inspectOverride?{file,manifest:await inspectOverride(file),ranges:[],allowHttp}:await inspectManifestWithRecovery(file,budget,allowHttp,arch,hostCache);
+        entry=inspectOverride?{file,manifest:await inspectOverride(file),ranges:[],allowHttp}:await inspectManifestWithRecovery(file,budget,allowHttp,arch,hostCache,{cancelled});
       }catch(e){
         if(/^Server did not honor HTTP Range \(status 403\) \[https?:\/\/[a-z0-9.-]+; renewal attempted\](?:; exact-revision renewal failed)?$/.test(String(e?.message||'')))terminalFailures.set(file,e);
         throw e;
       }
+      need(!cancelled(),'Download cancelled');
       const {manifest}=entry;
       const unsupported=unsupportedDependencyMessage(manifest);
       need(!unsupported,unsupported);
@@ -1068,8 +1079,9 @@ SOFTWARE.
       return entry;
     }
     let main;
-    try{main=await inspect(selected);}catch(e){throw Error('Main manifest: '+e.message);}
+    try{main=await inspect(selected);}catch(e){if(cancelled()||e?.message==='Download cancelled')throw Error('Download cancelled');throw Error('Main manifest: '+e.message);}
     const result=await lazyDependencyPlan(main,pool,arch,os,inspect);
+    need(!cancelled(),'Download cancelled');
     return {...result,resourceInventory:resourceInventory(main,files),targetArch:arch,bytesRead:48*1024*1024-budget.bytes,requests:400-budget.requests,
       offlineStatus:'unverified',note:'Required manifest frameworks only. Optional/resource/language/external content and licensing not proven. Candidate set may be incomplete.'};
   }
@@ -2058,6 +2070,10 @@ SOFTWARE.
       "Date unknown"
     ],
     [
+      "מבטל את בדיקת החבילות…",
+      "Cancelling package inspection…"
+    ],
+    [
       "Mixed FE3 update dates; choose a main package manually",
       "Mixed FE3 update dates; choose a main package manually"
     ],
@@ -2516,7 +2532,7 @@ SOFTWARE.
       finally{if(attempt===wingetGeneration)wingetSearch.disabled=false;}
     };
     const auto=shadow.querySelector('#auto');let family=null,productTitle='';
-    let candidates=[],ready=null,cancelled=false,busy=false,revision=0;
+    let candidates=[],ready=null,cancelled=false,busy=false,revision=0,planning=false;
     languageSelect.onchange=()=>{
       if(busy||wingetActive){languageSelect.value=lang;shadow.querySelector('#languageNote').textContent=t('הורדה פעילה; לא ניתן להחליף שפה כעת.');return;}
       const chosen=languageSelect.value;if(chosen!=='he'&&chosen!=='en')return;
@@ -2595,7 +2611,7 @@ SOFTWARE.
       }catch(e){probeResult.textContent=e.message;}
       finally{busy=false;probeButton.disabled=false;check.disabled=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;}
     };
-    cancel.onclick=()=>{cancelled=true;cancel.disabled=true;downloadStatus.textContent=t('מבטל את ההורדה…');};
+    cancel.onclick=()=>{cancelled=true;cancel.disabled=true;downloadStatus.textContent=t(planning?'מבטל את בדיקת החבילות…':'מבטל את ההורדה…');};
     save.onclick=async()=>{
       if(!ready||busy)return;busy=true;
       const selected=ready,useStream=shadow.querySelector('#useStream').checked,targetArch=shadow.querySelector('#arch').value;
@@ -2633,33 +2649,33 @@ SOFTWARE.
       finally{pageWindow.removeEventListener('beforeunload',leave);controls.forEach((el,i)=>el.disabled=previous[i]);busy=false;cancel.disabled=true;check.disabled=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;save.disabled=ready!==selected;}
     };
     planButton.onclick=async()=>{
-      if(busy)return;busy=true;auto.disabled=true;invalidate();const attempt=revision;planButton.disabled=true;check.disabled=true;planNotice(t('קורא את נתוני החבילות…'));
+      if(busy)return;busy=true;auto.disabled=true;invalidate();const attempt=revision;planButton.disabled=true;check.disabled=true;planning=true;cancelled=false;cancel.disabled=false;planNotice(t('קורא את נתוני החבילות…'));
       try{
         const selection={index:Number(planSelect.value),arch:shadow.querySelector('#arch').value,os:shadow.querySelector('#os').value,http:shadow.querySelector('#allowHttp').checked};
         need(planSelect.options.length>0,'No compatible main package');
-        const plan=await planCandidates(candidates,selection.index,selection.arch,selection.os,planNotice,selection.http);
+        const plan=await planCandidates(candidates,selection.index,selection.arch,selection.os,planNotice,selection.http,undefined,undefined,()=>cancelled||revision!==attempt||!host.isConnected);
         if(family)need(matchesFamily(plan.main.file.identifier,family)&&plan.main.manifest.name.toLowerCase()===family.split('_')[0].toLowerCase(),'Main package identity mismatch');
         need(revision===attempt&&host.isConnected&&productId(location.href)===id&&selection.index===Number(planSelect.value)&&selection.arch===shadow.querySelector('#arch').value&&selection.os===shadow.querySelector('#os').value&&selection.http===shadow.querySelector('#allowHttp').checked,'Selection changed during inspection; repeat the check');
         planResult.textContent=JSON.stringify(plan,null,2);
         try{need(stubAvailable(selection.arch),'Native installer for this target is not included in this build');need(!plan.warnings.length,'Uninspected candidates; review before packaging');ready=packagePlan(namedPlan(plan,productTitle,family));save.disabled=false;showReady(plan);downloadStatus.textContent=t('המתקין מוכן ליצירה. התאימות והרישוי ייבדקו ב-Windows.');}catch(e){downloadStatus.textContent=t('לא ניתן ליצור מתקין: ')+uiDiagnostic(e.message,lang);}
       }catch(e){planNotice(t('בדיקת התלויות נכשלה: ')+e.message);advanced.open=true;}
-      finally{busy=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;check.disabled=false;}
+      finally{planning=false;cancel.disabled=true;busy=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;check.disabled=false;}
     };
     auto.onclick=async()=>{
       if(busy||!family)return;busy=true;invalidate();const attempt=revision;
-      auto.disabled=true;planButton.disabled=true;check.disabled=true;
+      auto.disabled=true;planButton.disabled=true;check.disabled=true;planning=true;cancelled=false;cancel.disabled=false;
       const arch=shadow.querySelector('#arch'),os=shadow.querySelector('#os'),http=shadow.querySelector('#allowHttp'),market=shadow.querySelector('#market');
       const target={arch:arch.value,os:os.value,http:http.checked,main:planSelect.value,market:market.value};
       try{
         need(stubAvailable(target.arch),'Native installer for this target is not included in this build');
-        const result=await autoPlan(candidates,family,target.arch,target.os,planNotice,target.http);
+        const result=await autoPlan(candidates,family,target.arch,target.os,planNotice,target.http,undefined,()=>cancelled||revision!==attempt||!host.isConnected);
         need(revision===attempt&&host.isConnected&&productId(location.href)===id&&arch.value===target.arch&&os.value===target.os&&http.checked===target.http&&planSelect.value===target.main&&market.value===target.market,'Selection changed; repeat the check');
         planSelect.value=String(result.candidate.index);
         ready=packagePlan(namedPlan(result.plan,productTitle,family));save.disabled=false;showReady(result.plan);
         planResult.textContent=JSON.stringify({version:result.candidate.version,packages:ready.map(x=>({identity:x.identity,size:x.size})),totalBytes:ready.reduce((a,x)=>a+x.size,0),rejectedCandidates:result.failures,offlineStatus:'unverified'},null,2);
         downloadStatus.textContent=t('המתקין מוכן ליצירה. התקנה ללא אינטרנט טרם אומתה.');
       }catch(e){planNotice(t('בחירה אוטומטית נכשלה: ')+e.message);advanced.open=true;}
-      finally{busy=false;auto.disabled=false;planButton.disabled=!planSelect.options.length;check.disabled=false;}
+      finally{planning=false;cancel.disabled=true;busy=false;auto.disabled=false;planButton.disabled=!planSelect.options.length;check.disabled=false;}
     };
     check.onclick=async()=>{
       if(busy)return;busy=true;invalidate();const attempt=revision;check.disabled=true;catalogStatus.textContent=t('מאתר חבילות במיקרוסופט…');out.textContent=t('Checking Microsoft endpoints…');links.replaceChildren();clearOffers();planPanel.hidden=true;planSelect.replaceChildren();planResult.textContent='';candidates=[];family=null;

@@ -39,12 +39,8 @@ test("missing date never reverses chronological order of two dated candidates", 
 test("date policy preserves uncertainty including an actually newest undated package", async () => {
   const newestUnknown = row("3000.0.0.0", undefined);
   const invalid = row("9999.0.0.0", "2026-02-30T00:00:00Z");
-  assert.deepEqual(order([newestUnknown, invalid, old, recent]), [
-    recent,
-    old,
-    invalid,
-    newestUnknown,
-  ]);
+  const expected = [recent, old, invalid, newestUnknown];
+  assert.deepEqual(order([newestUnknown, invalid, old, recent]), expected);
   const inputs = [old, recent, newestUnknown];
   assert.equal(f.rankingDatePolicy(f.rankMainCandidates(inputs, family, "x64")), "manual-mixed");
   let called = false;

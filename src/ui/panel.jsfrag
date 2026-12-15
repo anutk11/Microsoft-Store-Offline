@@ -138,7 +138,7 @@
       finally{if(attempt===wingetGeneration)wingetSearch.disabled=false;}
     };
     const auto=shadow.querySelector('#auto');let family=null,productTitle='';
-    let candidates=[],ready=null,cancelled=false,busy=false,revision=0;
+    let candidates=[],ready=null,cancelled=false,busy=false,revision=0,planning=false;
     languageSelect.onchange=()=>{
       if(busy||wingetActive){languageSelect.value=lang;shadow.querySelector('#languageNote').textContent=t('הורדה פעילה; לא ניתן להחליף שפה כעת.');return;}
       const chosen=languageSelect.value;if(chosen!=='he'&&chosen!=='en')return;
@@ -217,7 +217,7 @@
       }catch(e){probeResult.textContent=e.message;}
       finally{busy=false;probeButton.disabled=false;check.disabled=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;}
     };
-    cancel.onclick=()=>{cancelled=true;cancel.disabled=true;downloadStatus.textContent=t('מבטל את ההורדה…');};
+    cancel.onclick=()=>{cancelled=true;cancel.disabled=true;downloadStatus.textContent=t(planning?'מבטל את בדיקת החבילות…':'מבטל את ההורדה…');};
     save.onclick=async()=>{
       if(!ready||busy)return;busy=true;
       const selected=ready,useStream=shadow.querySelector('#useStream').checked,targetArch=shadow.querySelector('#arch').value;
@@ -255,33 +255,33 @@
       finally{pageWindow.removeEventListener('beforeunload',leave);controls.forEach((el,i)=>el.disabled=previous[i]);busy=false;cancel.disabled=true;check.disabled=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;save.disabled=ready!==selected;}
     };
     planButton.onclick=async()=>{
-      if(busy)return;busy=true;auto.disabled=true;invalidate();const attempt=revision;planButton.disabled=true;check.disabled=true;planNotice(t('קורא את נתוני החבילות…'));
+      if(busy)return;busy=true;auto.disabled=true;invalidate();const attempt=revision;planButton.disabled=true;check.disabled=true;planning=true;cancelled=false;cancel.disabled=false;planNotice(t('קורא את נתוני החבילות…'));
       try{
         const selection={index:Number(planSelect.value),arch:shadow.querySelector('#arch').value,os:shadow.querySelector('#os').value,http:shadow.querySelector('#allowHttp').checked};
         need(planSelect.options.length>0,'No compatible main package');
-        const plan=await planCandidates(candidates,selection.index,selection.arch,selection.os,planNotice,selection.http);
+        const plan=await planCandidates(candidates,selection.index,selection.arch,selection.os,planNotice,selection.http,undefined,undefined,()=>cancelled||revision!==attempt||!host.isConnected);
         if(family)need(matchesFamily(plan.main.file.identifier,family)&&plan.main.manifest.name.toLowerCase()===family.split('_')[0].toLowerCase(),'Main package identity mismatch');
         need(revision===attempt&&host.isConnected&&productId(location.href)===id&&selection.index===Number(planSelect.value)&&selection.arch===shadow.querySelector('#arch').value&&selection.os===shadow.querySelector('#os').value&&selection.http===shadow.querySelector('#allowHttp').checked,'Selection changed during inspection; repeat the check');
         planResult.textContent=JSON.stringify(plan,null,2);
         try{need(stubAvailable(selection.arch),'Native installer for this target is not included in this build');need(!plan.warnings.length,'Uninspected candidates; review before packaging');ready=packagePlan(namedPlan(plan,productTitle,family));save.disabled=false;showReady(plan);downloadStatus.textContent=t('המתקין מוכן ליצירה. התאימות והרישוי ייבדקו ב-Windows.');}catch(e){downloadStatus.textContent=t('לא ניתן ליצור מתקין: ')+uiDiagnostic(e.message,lang);}
       }catch(e){planNotice(t('בדיקת התלויות נכשלה: ')+e.message);advanced.open=true;}
-      finally{busy=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;check.disabled=false;}
+      finally{planning=false;cancel.disabled=true;busy=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;check.disabled=false;}
     };
     auto.onclick=async()=>{
       if(busy||!family)return;busy=true;invalidate();const attempt=revision;
-      auto.disabled=true;planButton.disabled=true;check.disabled=true;
+      auto.disabled=true;planButton.disabled=true;check.disabled=true;planning=true;cancelled=false;cancel.disabled=false;
       const arch=shadow.querySelector('#arch'),os=shadow.querySelector('#os'),http=shadow.querySelector('#allowHttp'),market=shadow.querySelector('#market');
       const target={arch:arch.value,os:os.value,http:http.checked,main:planSelect.value,market:market.value};
       try{
         need(stubAvailable(target.arch),'Native installer for this target is not included in this build');
-        const result=await autoPlan(candidates,family,target.arch,target.os,planNotice,target.http);
+        const result=await autoPlan(candidates,family,target.arch,target.os,planNotice,target.http,undefined,()=>cancelled||revision!==attempt||!host.isConnected);
         need(revision===attempt&&host.isConnected&&productId(location.href)===id&&arch.value===target.arch&&os.value===target.os&&http.checked===target.http&&planSelect.value===target.main&&market.value===target.market,'Selection changed; repeat the check');
         planSelect.value=String(result.candidate.index);
         ready=packagePlan(namedPlan(result.plan,productTitle,family));save.disabled=false;showReady(result.plan);
         planResult.textContent=JSON.stringify({version:result.candidate.version,packages:ready.map(x=>({identity:x.identity,size:x.size})),totalBytes:ready.reduce((a,x)=>a+x.size,0),rejectedCandidates:result.failures,offlineStatus:'unverified'},null,2);
         downloadStatus.textContent=t('המתקין מוכן ליצירה. התקנה ללא אינטרנט טרם אומתה.');
       }catch(e){planNotice(t('בחירה אוטומטית נכשלה: ')+e.message);advanced.open=true;}
-      finally{busy=false;auto.disabled=false;planButton.disabled=!planSelect.options.length;check.disabled=false;}
+      finally{planning=false;cancel.disabled=true;busy=false;auto.disabled=false;planButton.disabled=!planSelect.options.length;check.disabled=false;}
     };
     check.onclick=async()=>{
       if(busy)return;busy=true;invalidate();const attempt=revision;check.disabled=true;catalogStatus.textContent=t('מאתר חבילות במיקרוסופט…');out.textContent=t('Checking Microsoft endpoints…');links.replaceChildren();clearOffers();planPanel.hidden=true;planSelect.replaceChildren();planResult.textContent='';candidates=[];family=null;

@@ -165,3 +165,52 @@ test("terminal dependency errors expose scheme and host but no signed URL", asyn
     },
   );
 });
+
+test("cancelled inspection does not retry, renew or return partial proof", async () => {
+  let cancelled = false;
+  let calls = 0;
+  await assert.rejects(
+    f.inspectManifestWithRecovery(file, {}, false, "x64", new Map(), {
+      cancelled: () => cancelled,
+      makeSource: (candidate, budget, mode, stopped) => ({
+        size: candidate.size,
+        async read() {
+          calls++;
+          cancelled = true;
+          assert.equal(stopped(), true);
+          throw Error(timeout);
+        },
+      }),
+      inspect: (source) => source.read(10, 4),
+      locationsFor: async () => {
+        throw Error("unexpected renewal");
+      },
+    }),
+    /Download cancelled/,
+  );
+  assert.equal(calls, 1);
+});
+
+test("cancelled renewal never starts another inspection", async () => {
+  let cancelled = false;
+  let calls = 0;
+  await assert.rejects(
+    f.inspectManifestWithRecovery(file, {}, false, "x64", new Map(), {
+      cancelled: () => cancelled,
+      makeSource: (candidate) => ({
+        size: candidate.size,
+        async read() {
+          calls++;
+          throw Error(denied);
+        },
+      }),
+      inspect: (source) => source.read(10, 4),
+      locationsFor: async () => {
+        cancelled = true;
+        return [location];
+      },
+    }),
+    /Download cancelled/,
+  );
+  assert.equal(calls, 1);
+});
