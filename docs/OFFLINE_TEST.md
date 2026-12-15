@@ -82,3 +82,10 @@ means expected rejection, not deployment. No removal or security policy alterati
 A real VM remains necessary for missing/older/newer dependency behavior, registration,
 reinstallation, licensing failure and launch/function. CI parses the harness and tests
 the subprocess helper only; it does not run the VM scenarios.
+
+For framework-specific snapshots, `-FrameworkScenario Missing`, `OlderOnly`,
+or `NewerPresent` checks the read-only before inventory and refuses deployment if
+the expected case is absent. Inventory includes same-family/publisher/architecture
+older and newer framework versions and status, not only compatible identities.
+No framework is uninstalled or downgraded to manufacture the scenario.
+If first launch fails, an optional exact HRESULT can be recorded without raw logs.

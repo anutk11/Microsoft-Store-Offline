@@ -8,6 +8,7 @@ param(
     [switch]$DisposableVM,
     [ValidateSet('CleanAbsent','ExistingSameOrOlder','NewerInstalledPreflightOnly','NegativePreflight')][string]$Scenario = 'CleanAbsent',
     [switch]$RequireMissingFramework,
+    [ValidateSet('Any','Missing','OlderOnly','NewerPresent')][string]$FrameworkScenario='Any',
     [switch]$AllBundleResources,
     [string[]]$ExpectedResourceFullNames=@()
 )
@@ -28,7 +29,7 @@ $report = [ordered]@{
     build=(Get-CimInstance Win32_OperatingSystem).BuildNumber
     status='failed'; scenario=$Scenario; preflight=$false; deployed=$false; registered=$false; launchObserved=$false; functionalObserved=$false
     stages=(New-StageEvidence)
-    requireMissingFramework=[bool]$RequireMissingFramework
+    frameworkScenario=$FrameworkScenario; requireMissingFramework=[bool]$RequireMissingFramework
     allBundleResources=[bool]$AllBundleResources; expectedResourceFullNames=$ExpectedResourceFullNames
 }
 function Assert-Isolated {
@@ -74,12 +75,15 @@ function FrameworkEvidence {
         $parts = $id.Split('_')
         if ($parts.Count -ne 5 -or $parts[3] -ne '') { throw 'Unexpected standalone framework identity.' }
         $name=$parts[0]; $min=[version]$parts[1]; $arch=$parts[2]; $publisher=$parts[4]
-        $matches=@($installed | Where-Object {
+        $sameFamily=@($installed | Where-Object {
             $_.Name -eq $name -and $_.PublisherId -eq $publisher -and
-            $_.Architecture.ToString() -eq $arch -and [version]$_.Version -ge $min -and
+            $_.Architecture.ToString() -eq $arch -and
             $_.IsFramework -and -not $_.IsResourcePackage
         })
-        [pscustomobject]@{Requested=$id; CompatibleIdentityPresent=($matches.Count -gt 0); Matches=@($matches | ForEach-Object {$_.PackageFullName})}
+        $matches=@($sameFamily | Where-Object { [version]$_.Version -ge $min })
+        $newer=@($sameFamily | Where-Object { [version]$_.Version -gt $min })
+        $older=@($sameFamily | Where-Object { [version]$_.Version -lt $min })
+        [pscustomobject]@{Requested=$id; CompatibleIdentityPresent=($matches.Count -gt 0); Matches=@($matches | ForEach-Object {$_.PackageFullName}); OlderOnly=($older.Count -gt 0 -and -not $matches.Count); NewerPresent=($newer.Count -gt 0); Inventory=@($sameFamily | Select-Object PackageFullName,Version,Status)}
     }
 }
 function Current-Resources {
@@ -138,7 +142,9 @@ try {
     $dependencies=@($report.packageIdentities | Select-Object -Skip 1)
     $report.frameworksBefore=@(FrameworkEvidence -Identities $dependencies)
     $report.missingFrameworkCountBefore=@($report.frameworksBefore | Where-Object {-not $_.CompatibleIdentityPresent}).Count
-    if ($RequireMissingFramework -and $report.missingFrameworkCountBefore -eq 0) { throw 'No absent compatible framework identity; use a different clean snapshot.' }
+    if (($RequireMissingFramework -or $FrameworkScenario -eq 'Missing') -and $report.missingFrameworkCountBefore -eq 0) { throw 'No absent compatible framework identity; use a different clean snapshot.' }
+    if ($FrameworkScenario -eq 'OlderOnly' -and -not @($report.frameworksBefore | Where-Object {$_.OlderOnly}).Count) { throw 'No required framework has only older installed versions.' }
+    if ($FrameworkScenario -eq 'NewerPresent' -and -not @($report.frameworksBefore | Where-Object {$_.NewerPresent}).Count) { throw 'No required framework has a newer installed version.' }
     if ((Read-Host 'Install the verified application in this disposable offline VM? Type INSTALL to confirm') -cne 'INSTALL') { throw 'Deployment consent not given.' }
     Assert-Isolated
     if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $actual) { throw 'Installer changed after preflight.' }
@@ -173,7 +179,28 @@ try {
     Assert-Isolated
     $report.launchObserved=($answer -ceq 'YES')
     $report.stages.FIRST_LAUNCH=if($report.launchObserved){'PASS'}else{'FAIL'}
-    if (-not $report.launchObserved) { throw 'Application launch was not confirmed.' }
+    if (-not $report.launchObserved) {
+        $observed=Read-Host 'Optional observed launch HRESULT (0x followed by 8 hex digits; otherwise press Enter)'
+        if ($observed -match '^0x[0-9a-fA-F]{8}
+    $functionAnswer=Read-Host 'Did you exercise a core app function successfully while offline? Type YES to confirm'
+    Assert-Isolated
+    $report.functionalObserved=($functionAnswer -ceq 'YES')
+    $report.stages.FUNCTIONAL=if($report.functionalObserved){'PASS'}else{'FAIL'}
+    if (-not $report.functionalObserved) { throw 'Offline function was not confirmed.' }
+    $report.status='passed'
+} catch {
+    $report.error='Acceptance gate failed; inspect local stage states and exit codes.'
+} finally {
+    $report.finishedUtc=[DateTime]::UtcNow.ToString('o')
+    $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+    Write-Host "Report: $ReportPath"
+    Write-Host "Result: $($report.status)"
+}
+if ($report.status -ne 'passed') { exit 1 }
+exit 0
+) { $report.launchHResult=$observed }
+        throw 'Application launch was not confirmed.'
+    }
     $functionAnswer=Read-Host 'Did you exercise a core app function successfully while offline? Type YES to confirm'
     Assert-Isolated
     $report.functionalObserved=($functionAnswer -ceq 'YES')

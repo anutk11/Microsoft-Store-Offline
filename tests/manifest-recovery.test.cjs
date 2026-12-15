@@ -265,3 +265,56 @@ test("cancelled automatic planning stops instead of trying the next main package
   );
   assert.equal(calls, 1);
 });
+
+test("renewed URL cannot silently abandon the chosen original HTTP mode", async () => {
+  let reads = 0;
+  await assert.rejects(
+    f.inspectManifestWithRecovery(file, {}, true, "x64", new Map(), {
+      makeSource: (candidate, budget, mode) => ({
+        size: candidate.size,
+        async read() {
+          reads++;
+          throw Error(mode ? denied : timeout);
+        },
+      }),
+      inspect: (source) => source.read(10, 4),
+      locationsFor: async () => [{ ...location, httpUrl: null }],
+    }),
+    /Renewed original HTTP URL unavailable/,
+  );
+  assert.equal(reads, 2);
+});
+
+test("renewal does not reset the original range budget", async () => {
+  const budget = { requests: 2, bytes: 8 };
+  let renewals = 0;
+  await assert.rejects(
+    f.inspectManifestWithRecovery(file, budget, false, "x64", new Map(), {
+      makeSource: (candidate, shared) =>
+        f.rangeSource(candidate, shared, false, () => false, (o) => {
+          if (candidate.url === file.url) {
+            o.onreadystatechange({ readyState: 2, status: 403 });
+          } else {
+            o.onload({
+              status: 206,
+              finalUrl: candidate.url,
+              responseHeaders: "Content-Range: bytes 10-13/64",
+              response: new Uint8Array(4).buffer,
+            });
+          }
+          return { abort() {} };
+        }),
+      inspect: async (source) => {
+        await source.read(10, 4);
+        await source.read(10, 4);
+      },
+      locationsFor: async () => {
+        renewals++;
+        return [location];
+      },
+    }),
+    /Metadata budget exhausted/,
+  );
+  assert.equal(renewals, 1);
+  assert.deepEqual(budget, { requests: 0, bytes: 0 });
+});

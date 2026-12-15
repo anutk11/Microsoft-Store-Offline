@@ -149,7 +149,7 @@ jobs:
           Get-ChildItem extension-dist/StorePack-Offline/*.js | ForEach-Object { node --check $_.FullName }
           node tests/verify_extension.cjs extension-dist/StorePack-Offline dist/Microsoft-Store-Offline.user.js "x64=$x64" "x86=$x86" "arm64=$arm"
           $env:STOREPACK_TEST_ENGINE='extension-dist/StorePack-Offline/engine.js'
-          node --test tests/protocol.test.cjs tests/winget.test.cjs
+          node --test tests/protocol.test.cjs tests/winget.test.cjs tests/ranking.test.cjs tests/manifest-recovery.test.cjs
           Remove-Item Env:STOREPACK_TEST_ENGINE
           $tagArgs=@()
           if ($env:GITHUB_REF_TYPE -eq 'tag') { $tagArgs=@('--release-tag',$env:GITHUB_REF_NAME) }
@@ -160,6 +160,8 @@ jobs:
           Copy-Item dist/Microsoft-Store-Offline.user.js release/
           Copy-Item LICENSE release/
           python tools/release_checksums.py release
+          Get-Content release/SHA256SUMS.txt
+          Get-FileHash release/SHA256SUMS.txt -Algorithm SHA256 | Format-List Hash
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tagged-release

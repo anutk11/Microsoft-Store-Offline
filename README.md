@@ -35,6 +35,8 @@ After successful deployment the native installer reports the main package's read
 
 ## Verification status
 
+See [compatibility evidence](docs/COMPATIBILITY.md) for product-specific results and [TLS diagnostics](docs/TLS_DIAGNOSTICS.md) for the unresolved Linux trust failure.
+
 0.5.40 passed native CI for all three architectures and JavaScript tests, including 500 generated dependency graphs and 1,500 ZIP mutations. The portable native parser fuzz campaign passed 100,000 iterations with ASan/UBSan on 0.5.39. Live run [48579451972](https://github.com/anutk11/Microsoft-Store-Offline/actions/runs/48579451972) passed Windows archive creation and native preflight for Calculator, Paint and Media Player. Linux FE3 certificate validation failed; no trust exceptions were added. Native preflight is not deployment or signature validation.
 
 The user-reported 0.5.15 Calculator deployment reused five existing frameworks. Clean desktop deployment with absent frameworks, offline app launch, manual GUI, actual Tampermonkey streaming/cancellation and native ARM64 execution remain acceptance gates. Do not disable operating system security controls.
