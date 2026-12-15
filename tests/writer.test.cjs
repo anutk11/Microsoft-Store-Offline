@@ -376,7 +376,8 @@ test("disk-full fixture stops payload reads and never emits archive footer", asy
   };
   const sink = {
     async write(bytes) {
-      if (Buffer.from(bytes).equals(data))\n        throw Object.assign(Error("Disk full"), { code: "ENOSPC" });
+      if (Buffer.from(bytes).equals(data))
+        throw Object.assign(Error("Disk full"), { code: "ENOSPC" });
       chunks.push(Buffer.from(bytes));
     },
   };
