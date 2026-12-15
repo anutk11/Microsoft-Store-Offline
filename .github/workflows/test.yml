@@ -55,6 +55,7 @@ jobs:
           npm run build
           git diff --exit-code -- userscript/Microsoft-Store-Offline.user.js
           git hash-object userscript/Microsoft-Store-Offline.user.js
+      - run: python tools/render_compatibility.py --check
       - run: npm run lint
       - run: npm run format:check
       - run: npm test

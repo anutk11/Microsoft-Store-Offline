@@ -6,6 +6,7 @@ param(
     [Parameter(Mandatory=$true)][string]$ExpectedSHA256,
     [string]$ReportPath = (Join-Path $env:TEMP 'MSO-offline-report.json'),
     [switch]$DisposableVM,
+    [ValidateSet('CleanAbsent','ExistingSameOrOlder','NewerInstalledPreflightOnly','NegativePreflight')][string]$Scenario = 'CleanAbsent',
     [switch]$RequireMissingFramework,
     [switch]$AllBundleResources,
     [string[]]$ExpectedResourceFullNames=@()
@@ -22,7 +23,8 @@ $report = [ordered]@{
     app=$App; family=$family; startedUtc=[DateTime]::UtcNow.ToString('o')
     os=(Get-CimInstance Win32_OperatingSystem).Caption
     build=(Get-CimInstance Win32_OperatingSystem).BuildNumber
-    status='failed'; preflight=$false; deployed=$false; registered=$false; launchObserved=$false
+    status='failed'; scenario=$Scenario; preflight=$false; deployed=$false; registered=$false; launchObserved=$false; functionalObserved=$false
+    stages=[ordered]@{CATALOG='NOT_TESTED'; FE3='NOT_TESTED'; MANIFEST='NOT_TESTED'; DEPENDENCIES='NOT_TESTED'; DOWNLOAD='NOT_TESTED'; ARCHIVE='NOT_TESTED'; NATIVE_PREFLIGHT='NOT_TESTED'; OFFLINE_DEPLOYMENT='NOT_TESTED'; REGISTRATION='NOT_TESTED'; FIRST_LAUNCH='NOT_TESTED'; FUNCTIONAL='NOT_TESTED'}
     requireMissingFramework=[bool]$RequireMissingFramework
     allBundleResources=[bool]$AllBundleResources; expectedResourceFullNames=$ExpectedResourceFullNames
 }
@@ -93,8 +95,12 @@ try {
     $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
     if ($actual -ne $ExpectedSHA256) { throw 'Installer SHA-256 mismatch.' }
     $report.installerSHA256=$actual
-    if (@(Current-App).Count) { throw 'App already registered. Use a clean test user/VM snapshot without the target app.' }
-    $report.absentBefore=$true
+    $before=@(Current-App)
+    $report.absentBefore=($before.Count -eq 0)
+    $report.registeredBefore=@($before | Select-Object Name,PackageFullName,Version,Status)
+    if ($Scenario -eq 'CleanAbsent' -and $before.Count) { throw 'App already registered. Use a clean test user/VM snapshot without the target app.' }
+    if ($Scenario -in @('ExistingSameOrOlder','NewerInstalledPreflightOnly') -and -not $before.Count) { throw 'Scenario requires an existing app on a disposable VM.' }
+    if ($Scenario -eq 'NegativePreflight' -and ($AllBundleResources -or $RequireMissingFramework)) { throw 'Negative preflight cannot assert deployment or resource results.' }
     $report.resourcesBefore=@(Current-Resources)
     if ($AllBundleResources -and -not $ExpectedResourceFullNames.Count) { throw 'Specify expected resource full names from independently inspected signed bundle.' }
     foreach($resource in $ExpectedResourceFullNames){
@@ -104,14 +110,28 @@ try {
     $result = Invoke-InstallerProcess -Path $file -Arguments ('--embedded-check "'+$file+'"')
     $code = $result.ExitCode
     $out = @($result.Stdout -split '\r?\n')
-    $report.preflightStderr=$result.Stderr
     $report.preflightExitCode=$code
-    if ($code -ne 0 -or ($out -join [Environment]::NewLine) -notmatch 'EMBEDDED_PREFLIGHT_PASS') { throw ('Native preflight failed: '+($out -join [Environment]::NewLine)) }
+    $pass=($code -eq 0 -and ($out -join [Environment]::NewLine) -match 'EMBEDDED_PREFLIGHT_PASS')
+    $report.stages.NATIVE_PREFLIGHT=if($pass){'PASS'}else{'FAIL'}
+    if ($Scenario -eq 'NegativePreflight') {
+        if ($pass) { throw 'Negative fixture unexpectedly passed preflight.' }
+        $report.status='expected-preflight-rejection'
+        exit 0
+    }
+    if (-not $pass) { throw 'Native preflight failed.' }
     $report.preflight=$true
     $checked = @($out | ForEach-Object { "$_" } | Where-Object { $_ -match '^Checked ' })
     $expectedName = $family.Split('_')[0]
     if (-not $checked.Count -or $checked[0] -notmatch ('^Checked '+[regex]::Escape($expectedName)+'_.*_8wekyb3d8bbwe$')) { throw 'Main package does not match expected application.' }
     $report.packageIdentities=@($checked | ForEach-Object { $_.Substring(8) })
+    $requestedVersion=[version]$report.packageIdentities[0].Split('_')[1]
+    $newer=@($before | Where-Object { [version]$_.Version -gt $requestedVersion })
+    if ($Scenario -eq 'NewerInstalledPreflightOnly') {
+        if (-not $newer.Count) { throw 'Scenario requires a newer installed version.' }
+        $report.status='preflight-only-newer-installed'
+        exit 0
+    }
+    if ($newer.Count) { throw 'Refusing to attempt downgrade of existing application.' }
     $dependencies=@($report.packageIdentities | Select-Object -Skip 1)
     $report.frameworksBefore=@(FrameworkEvidence -Identities $dependencies)
     $report.missingFrameworkCountBefore=@($report.frameworksBefore | Where-Object {-not $_.CompatibleIdentityPresent}).Count
@@ -123,32 +143,42 @@ try {
     $result = Invoke-InstallerProcess -Path $file -Arguments $mode -InputLine 'INSTALL'
     $code = $result.ExitCode
     $report.deployExitCode=$code
-    $report.deployOutput=$result.Stdout
-    $report.deployStderr=$result.Stderr
-    if ($code -ne 0 -or $report.deployOutput -notmatch 'INSTALL_SUCCESS') { throw 'Native deployment did not report success.' }
-    $report.deployed=$true
+    $deployOutput=$result.Stdout
+    $report.signatureKind=if($deployOutput -match 'SignatureKind=(Store|Developer|Enterprise|System|None|Unknown)'){$Matches[1]}else{'Unknown'}
+    $report.deployed=($code -eq 0 -and $deployOutput -match 'INSTALL_SUCCESS')
+    $report.stages.OFFLINE_DEPLOYMENT=if($report.deployed){'PASS'}else{'FAIL'}
+    if (-not $report.deployed) { throw 'Native deployment did not report success.' }
     Assert-Isolated
     $after = @(Current-App)
+    $report.stages.REGISTRATION='FAIL'
     if (-not $after.Count) { throw 'Application not registered after deployment.' }
+    if (-not @($after | Where-Object { [version]$_.Version -eq $requestedVersion -and $_.Status.ToString() -eq 'Ok' }).Count) { throw 'Requested version and healthy package registration not verified.' }
     $report.frameworksAfter=@(FrameworkEvidence -Identities $dependencies)
     if (@($report.frameworksAfter | Where-Object {-not $_.CompatibleIdentityPresent}).Count) { throw 'Required compatible framework identity not registered after deployment.' }
     $report.resourcesAfter=@(Current-Resources)
     $report.missingExpectedResources=@($ExpectedResourceFullNames | Where-Object {$_ -notin $report.resourcesAfter})
     if($report.missingExpectedResources.Count){throw 'Expected resource package registration not verified.'}
-    if($AllBundleResources -and $report.deployOutput -notmatch 'Installing all included bundle resources'){throw 'All-resource deployment option was not confirmed.'}
+    if($AllBundleResources -and $deployOutput -notmatch 'Installing all included bundle resources'){throw 'All-resource deployment option was not confirmed.'}
     $report.registered=$true
+    $report.stages.REGISTRATION='PASS'
     $report.registeredPackages=@($after | Select-Object Name,PackageFullName,Version,Status)
     $appIds = @(Get-StartApps | Where-Object { $_.AppID -like "$family!*" })
     $report.launchEntries=@($appIds | Select-Object Name,AppID)
     if (-not $appIds.Count) { throw 'No Start menu application entry; launch not verified.' }
     Start-Process explorer.exe -ArgumentList ('shell:AppsFolder\'+$appIds[0].AppID)
-    $answer = Read-Host 'Did the app actually open and function while offline? Type YES to confirm'
+    $answer = Read-Host 'Did the app actually open while offline? Type YES to confirm'
     Assert-Isolated
     $report.launchObserved=($answer -ceq 'YES')
+    $report.stages.FIRST_LAUNCH=if($report.launchObserved){'PASS'}else{'FAIL'}
     if (-not $report.launchObserved) { throw 'Application launch was not confirmed.' }
+    $functionAnswer=Read-Host 'Did you exercise a core app function successfully while offline? Type YES to confirm'
+    Assert-Isolated
+    $report.functionalObserved=($functionAnswer -ceq 'YES')
+    $report.stages.FUNCTIONAL=if($report.functionalObserved){'PASS'}else{'FAIL'}
+    if (-not $report.functionalObserved) { throw 'Offline function was not confirmed.' }
     $report.status='passed'
 } catch {
-    $report.error=$_.Exception.Message
+    $report.error='Acceptance gate failed; inspect local stage states and exit codes.'
 } finally {
     $report.finishedUtc=[DateTime]::UtcNow.ToString('o')
     $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $ReportPath -Encoding UTF8

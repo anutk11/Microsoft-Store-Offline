@@ -60,3 +60,25 @@ First launch PASS|FAIL / HRESULT / sanitized event log:
 Offline relaunch PASS|FAIL / observed functions:
 Notes (no tokens or private paths):
 ```
+
+## RC3 staged evidence (harness extension, not a completed VM test)
+
+The JSON report now records distinct NATIVE_PREFLIGHT, OFFLINE_DEPLOYMENT, REGISTRATION,
+FIRST_LAUNCH and FUNCTIONAL states. CATALOG, FE3, MANIFEST, DEPENDENCIES, DOWNLOAD
+and ARCHIVE stay NOT_TESTED in this offline harness: use separately linked online evidence
+rather than inferring them from installation. First launch and functional exercise require
+separate human confirmations. Reports omit raw subprocess output and paths.
+
+Use `-Scenario CleanAbsent` (default) for missing-dependency acceptance, with
+`-RequireMissingFramework` where appropriate. Prepare snapshots with older/newer
+compatible frameworks normally; record before/after inventory. For same-version
+reinstallation or update, use `-Scenario ExistingSameOrOlder` on a disposable VM with
+the app already present. A newer installed main version is never forcibly downgraded;
+`-Scenario NewerInstalledPreflightOnly` records preflight without deploying. For an
+intentionally corrupted or wrong-architecture **project-controlled fixture** transferred
+with its independently recorded SHA-256, use `-Scenario NegativePreflight`; success
+means expected rejection, not deployment. No removal or security policy alteration.
+
+A real VM remains necessary for missing/older/newer dependency behavior, registration,
+reinstallation, licensing failure and launch/function. CI parses the harness and tests
+the subprocess helper only; it does not run the VM scenarios.
