@@ -8,6 +8,13 @@ if($errors.Count){throw ($errors | Out-String)}
 $fn=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-InstallerProcess'},$true)
 if(-not $fn){throw 'Missing process helper'}
 . ([scriptblock]::Create($fn.Extent.Text))
+$stageFn=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'New-StageEvidence'},$true)
+if(-not $stageFn){throw 'Missing evidence initialization helper'}
+. ([scriptblock]::Create($stageFn.Extent.Text))
+$stages=New-StageEvidence
+$expected=@('CATALOG','FE3','MANIFEST','DEPENDENCIES','DOWNLOAD','ARCHIVE','NATIVE_PREFLIGHT','OFFLINE_DEPLOYMENT','REGISTRATION','FIRST_LAUNCH','FUNCTIONAL')
+if(($stages.Keys -join ',') -ne ($expected -join ',') -or @($stages.Values | Where-Object {$_ -ne 'NOT_TESTED'}).Count){throw 'Unexpected initial evidence states'}
+Write-Output 'OFFLINE_HARNESS_STAGE_SCHEMA_PASS (no deployment)'
 $exePath=(Resolve-Path $Exe).Path
 $r=Invoke-InstallerProcess -Path $exePath -Arguments '--help'
 if($r.ExitCode -ne 0 -or $r.Stdout -notmatch 'StorePack Offline installer'){throw 'GUI process capture failed'}

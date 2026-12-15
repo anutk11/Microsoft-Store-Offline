@@ -118,16 +118,31 @@ SOFTWARE.
       return values.join('/');
     }catch{return '';}
   }
-  function requestText(url, method='GET', data, contentType) {
+  function requestText(url, method='GET', data, contentType, cancelled=()=>false, request=GM_xmlhttpRequest) {
     return new Promise((resolve,reject)=>{
-      GM_xmlhttpRequest({method,url,data,anonymous:true,timeout:20000,headers:contentType?{'Content-Type':contentType}:{Accept:'application/json'},onload:r=>{
-        try {
-          if(new URL(r.finalUrl||url).origin!==new URL(url).origin) throw Error('Unexpected redirect');
+      if(cancelled()){reject(Error('Download cancelled'));return;}
+      let handle,settled=false,abortPending=false,timer,poll;
+      const abort=()=>{try{handle?.abort();}catch{}};
+      const finish=(error,value,abortRequest=false)=>{
+        if(settled)return;settled=true;clearTimeout(timer);clearInterval(poll);
+        if(error)reject(error);else resolve(value);
+        if(abortRequest){abortPending=true;abort();}
+      };
+      const stop=message=>finish(Error(cancelled()?'Download cancelled':message),undefined,true);
+      timer=setTimeout(()=>stop('Request timed out'),25000);
+      poll=setInterval(()=>{if(cancelled())stop('Download cancelled');},50);
+      try{handle=request({method,url,data,anonymous:true,timeout:20000,headers:contentType?{'Content-Type':contentType}:{Accept:'application/json'},onload:r=>{
+        if(settled)return;
+        if(cancelled()){stop('Download cancelled');return;}
+        try{
+          if(new URL(r.finalUrl||url).origin!==new URL(url).origin)throw Error('Unexpected redirect');
           if(r.status<200||r.status>=300){const fault=contentType?.startsWith('application/soap+xml')?soapFaultCode(r.responseText):'';throw Error('HTTP '+r.status+(fault?' (SOAP '+fault+')':''));}
-          if(typeof r.responseText!=='string'||r.responseText.length>16*1024*1024) throw Error('Invalid or oversized metadata');
-          resolve(r.responseText);
-        }catch(e){reject(e);}
-      },onerror:r=>reject(Error('Network error'+(/^[A-Z0-9_]{1,64}$/.test(r?.diagnosticCode||'')?' ('+r.diagnosticCode+')':''))),ontimeout:()=>reject(Error('Request timed out')),onabort:()=>reject(Error('Request aborted'))});
+          if(typeof r.responseText!=='string'||r.responseText.length>16*1024*1024)throw Error('Invalid or oversized metadata');
+          finish(null,r.responseText);
+        }catch(e){finish(e);}
+      },onerror:r=>stop('Network error'+(/^[A-Z0-9_]{1,64}$/.test(r?.diagnosticCode||'')?' ('+r.diagnosticCode+')':'')),ontimeout:()=>stop('Request timed out'),onabort:()=>finish(Error(cancelled()?'Download cancelled':'Request aborted'))});}
+      catch{stop('Metadata request failed');}
+      if(abortPending)abort();
     });
   }
   async function getJSON(url){return JSON.parse(await requestText(url));}
@@ -1039,7 +1054,7 @@ SOFTWARE.
         if(!renewable(item))throw describeFailure(e);
         renewed=true;
         let next;
-        try{next=await renewPayload(item,options.locationsFor||revisionLocations);}
+        try{next=await renewPayload(item,options.locationsFor||revisionLocations,cancelled);}
         catch{need(!cancelled(),'Download cancelled');throw Error(describeFailure(e).message+'; exact-revision renewal failed');}
         need(!cancelled(),'Download cancelled');
         // Preserve the chosen scheme. A renewed URL is not authorization
@@ -1277,10 +1292,11 @@ SOFTWARE.
       }
     }
   }
-  async function revisionLocations(item){
+  async function revisionLocations(item,cancelled=()=>false){
+    need(!cancelled(),'Download cancelled');
     const {market,arch,os}=item.origin;
     targetProfile(market,arch,os);
-    const soap=(url,body)=>requestText(url,'POST',body,'application/soap+xml; charset=utf-8');
+    const soap=(url,body)=>requestText(url,'POST',body,'application/soap+xml; charset=utf-8',cancelled);
     const uuid=()=>crypto.randomUUID(),now=()=>new Date().toISOString();
     return withFreshCookieRetry(async force=>{
       if(force||!usableCookie(fe3SessionCookie)){
@@ -1295,12 +1311,14 @@ SOFTWARE.
       return parseLocations(raw);
     },cookie=>{if(fe3SessionCookie===cookie)fe3SessionCookie=null;});
   }
-  async function renewPayload(item,locationsFor=revisionLocations){
+  async function renewPayload(item,locationsFor=revisionLocations,cancelled=()=>false){
+    need(!cancelled(),'Download cancelled');
     need(renewable(item),'Missing original authenticated revision metadata');
     // GetExtendedUpdateInfo2 returns URLs keyed by digest, not a new manifest.
     // Keep the original authenticated revision, size, identity and SHA-256;
     // the archive writer still verifies the entire payload against that hash.
-    const locations=await locationsFor(item);
+    const locations=await locationsFor(item,cancelled);
+    need(!cancelled(),'Download cancelled');
     const matched=matchLocations([{...item,identifier:item.identity,name:item.file}],locations);
     return renewedPayload(item,matched);
   }
@@ -1417,7 +1435,7 @@ SOFTWARE.
     // only when its consumer has finished processing/writing that chunk.
     // A failed write terminates the archive; it is never retried here.
     const budget={requests:6*Math.ceil(item.size/zipLimit)+4,bytes:6*item.size+4*zipLimit};
-    const makeSource=options.makeSource||rangeSource,renew=options.renew||renewPayload;
+    const makeSource=options.makeSource||rangeSource,renew=options.renew||(item=>renewPayload(item,revisionLocations,cancelled));
     let current=item,source=null,renewals=0,useStream=options.stream===true,reconnects=0,consecutive=0,lastRenewOffset=-1,stalledRenewals=0,lastRenewTime=0;
     const pause=ms=>cancellableWait(ms,cancelled,options.wait);
     const report=(mode,offset)=>options.onTransport?.({mode,offset,identity:item.identity});

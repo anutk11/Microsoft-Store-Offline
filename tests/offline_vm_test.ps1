@@ -19,12 +19,15 @@ $families = @{
     MediaPlayer = 'Microsoft.ZuneMusic_8wekyb3d8bbwe'
 }
 $family = $families[$App]
+function New-StageEvidence {
+    [ordered]@{CATALOG='NOT_TESTED'; FE3='NOT_TESTED'; MANIFEST='NOT_TESTED'; DEPENDENCIES='NOT_TESTED'; DOWNLOAD='NOT_TESTED'; ARCHIVE='NOT_TESTED'; NATIVE_PREFLIGHT='NOT_TESTED'; OFFLINE_DEPLOYMENT='NOT_TESTED'; REGISTRATION='NOT_TESTED'; FIRST_LAUNCH='NOT_TESTED'; FUNCTIONAL='NOT_TESTED'}
+}
 $report = [ordered]@{
     app=$App; family=$family; startedUtc=[DateTime]::UtcNow.ToString('o')
     os=(Get-CimInstance Win32_OperatingSystem).Caption
     build=(Get-CimInstance Win32_OperatingSystem).BuildNumber
     status='failed'; scenario=$Scenario; preflight=$false; deployed=$false; registered=$false; launchObserved=$false; functionalObserved=$false
-    stages=[ordered]@{CATALOG='NOT_TESTED'; FE3='NOT_TESTED'; MANIFEST='NOT_TESTED'; DEPENDENCIES='NOT_TESTED'; DOWNLOAD='NOT_TESTED'; ARCHIVE='NOT_TESTED'; NATIVE_PREFLIGHT='NOT_TESTED'; OFFLINE_DEPLOYMENT='NOT_TESTED'; REGISTRATION='NOT_TESTED'; FIRST_LAUNCH='NOT_TESTED'; FUNCTIONAL='NOT_TESTED'}
+    stages=(New-StageEvidence)
     requireMissingFramework=[bool]$RequireMissingFramework
     allBundleResources=[bool]$AllBundleResources; expectedResourceFullNames=$ExpectedResourceFullNames
 }
@@ -124,7 +127,7 @@ try {
     $expectedName = $family.Split('_')[0]
     if (-not $checked.Count -or $checked[0] -notmatch ('^Checked '+[regex]::Escape($expectedName)+'_.*_8wekyb3d8bbwe$')) { throw 'Main package does not match expected application.' }
     $report.packageIdentities=@($checked | ForEach-Object { $_.Substring(8) })
-    $requestedVersion=[version]$report.packageIdentities[0].Split('_')[1]
+    $requestedVersion=[version]($report.packageIdentities[0].Split('_')[1])
     $newer=@($before | Where-Object { [version]$_.Version -gt $requestedVersion })
     if ($Scenario -eq 'NewerInstalledPreflightOnly') {
         if (-not $newer.Count) { throw 'Scenario requires a newer installed version.' }

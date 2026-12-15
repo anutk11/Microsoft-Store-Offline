@@ -214,3 +214,54 @@ test("cancelled renewal never starts another inspection", async () => {
   );
   assert.equal(calls, 1);
 });
+
+test("cancelling an active SOAP request aborts its transport and ignores late callbacks", async () => {
+  let cancelled = false;
+  let aborted = 0;
+  let callbacks;
+  const request = f.requestText(
+    "https://fe3cr.delivery.mp.microsoft.com/ClientWebService/client.asmx/secured",
+    "POST",
+    "<fixture/>",
+    "application/soap+xml; charset=utf-8",
+    () => cancelled,
+    (o) => {
+      callbacks = o;
+      return {
+        abort() {
+          aborted++;
+          o.onabort();
+        },
+      };
+    },
+  );
+  cancelled = true;
+  await assert.rejects(request, /Download cancelled/);
+  assert.equal(aborted, 1);
+  callbacks.onload({ status: 200, responseText: "<late/>" });
+  assert.equal(aborted, 1);
+});
+
+test("cancelled automatic planning stops instead of trying the next main package", async () => {
+  let cancelled = false;
+  let calls = 0;
+  const files = [file, { ...file, identifier: file.identifier.replace("8.2501", "8.2208") }];
+  await assert.rejects(
+    f.autoPlan(
+      files,
+      "Microsoft.UI.Xaml.2.8",
+      "x64",
+      "10.0.26100.0",
+      () => {},
+      false,
+      async () => {
+        calls++;
+        cancelled = true;
+        throw Error("Download cancelled");
+      },
+      () => cancelled,
+    ),
+    /Download cancelled/,
+  );
+  assert.equal(calls, 1);
+});

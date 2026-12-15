@@ -57,7 +57,7 @@
         if(!renewable(item))throw describeFailure(e);
         renewed=true;
         let next;
-        try{next=await renewPayload(item,options.locationsFor||revisionLocations);}
+        try{next=await renewPayload(item,options.locationsFor||revisionLocations,cancelled);}
         catch{need(!cancelled(),'Download cancelled');throw Error(describeFailure(e).message+'; exact-revision renewal failed');}
         need(!cancelled(),'Download cancelled');
         // Preserve the chosen scheme. A renewed URL is not authorization
