@@ -23,6 +23,34 @@ function diagnosticCode(e){
  const code=e?.cause?.code||e?.code||e?.name||'UNKNOWN';
  return /^[A-Z0-9_]{1,64}$/.test(code)?code:code==='TimeoutError'?'TIMEOUT':'UNKNOWN';
 }
+// Independently probe TLS handshakes without SOAP, redirects, credentials or
+// trust exceptions. Do not print certificates, environment paths or raw errors.
+async function tlsDiagnostics(){
+ const tls=require('node:tls'),os=require('node:os');
+ const trustCounts={};
+ for(const kind of ['default','bundled','system','extra']){
+  try{trustCounts[kind]=tls.getCACertificates(kind).length;}catch{trustCounts[kind]=null;}
+ }
+ const environment={node:process.version,openssl:process.versions.openssl,platform:process.platform,release:os.release(),systemCAFlag:process.execArgv.includes('--use-system-ca'),trustCounts,customCAEnvironmentPresent:!!(process.env.NODE_EXTRA_CA_CERTS||process.env.SSL_CERT_FILE||process.env.SSL_CERT_DIR)};
+ const hosts=['fe3.delivery.mp.microsoft.com','fe3cr.delivery.mp.microsoft.com','tlu.dl.delivery.mp.microsoft.com'];
+ const results=await Promise.all(hosts.map(host=>new Promise(resolve=>{
+  let socket,finished=false;
+  const done=row=>{if(finished)return;finished=true;clearTimeout(timer);socket?.destroy();resolve({host,...row});};
+  const timer=setTimeout(()=>done({ok:false,code:'TIMEOUT'}),15000);
+  try{
+   socket=tls.connect({host,port:443,servername:host,rejectUnauthorized:true},()=>{
+    if(!socket.authorized){done({ok:false,code:'UNAUTHORIZED'});return;}
+    let peer=socket.getPeerCertificate(true),depth=0;const fingerprints=new Set();
+    while(peer?.fingerprint256&&depth<16&&!fingerprints.has(peer.fingerprint256)){
+     fingerprints.add(peer.fingerprint256);depth++;peer=peer.issuerCertificate;
+    }
+    done({ok:true,protocol:socket.getProtocol(),peerChainDepth:depth});
+   });
+   socket.once('error',e=>done({ok:false,code:diagnosticCode(e)}));
+  }catch(e){done({ok:false,code:diagnosticCode(e)});}
+ })));
+ return {environment,results};
+}
 async function transport(o){
  const method=o.method||'GET';if(!allowed(o.url,method))throw Error('Blocked request target');
  let url=o.url,resp;
@@ -32,9 +60,10 @@ async function transport(o){
   if(![301,302,303,307,308].includes(resp.status))break;
   const dest=new URL(resp.headers.get('location'),url).href;
   await resp.body?.cancel();
-  if(method!=='GET'||new URL(url).protocol==='http:'||!allowed(dest,method)||new URL(dest).protocol!=='https:')throw Error('Blocked redirect');
+  if(o.redirect==='error'||method!=='GET'||new URL(url).protocol==='http:'||!allowed(dest,method)||new URL(dest).protocol!=='https:')throw Error('Blocked redirect');
   url=dest;
  }
+ if([301,302,303,307,308].includes(resp.status)){await resp.body?.cancel();throw Error('Redirect limit exceeded');}
  const headers=[...resp.headers].map(([k,v])=>k+': '+v).join('\r\n');
  const result={status:resp.status,finalUrl:url,responseHeaders:headers,responseText:''};
  if(range&&resp.status!==206){await resp.body?.cancel();return result;}
@@ -45,6 +74,13 @@ async function transport(o){
  return result;
 }
 (async()=>{
+ if(process.env.MSO_TLS_DIAGNOSTICS==='1'){
+  const result=await tlsDiagnostics();
+  fs.writeFileSync('live-tls-report.json',JSON.stringify(result,null,2));
+  console.log(JSON.stringify(result));
+  // The independent probes are observations, not substitutes for live FE3.
+  // A trust failure stays a failed observation; FE3 acceptance is separate.
+ }
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||(process.platform==='win32'?'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe':'/usr/bin/google-chrome'),headless:true,args:['--no-sandbox']});
  const report=[];
  try{
@@ -57,7 +93,7 @@ async function transport(o){
    window.GM_xmlhttpRequest=o=>{
     let aborted=false;
     const timer=setTimeout(()=>{if(!aborted){aborted=true;o.ontimeout?.();}},o.timeout||25000);
-    window.msoTransport({url:o.url,method:o.method,data:o.data,headers:o.headers,responseType:o.responseType})
+    window.msoTransport({url:o.url,method:o.method,data:o.data,headers:o.headers,responseType:o.responseType,redirect:o.redirect})
       .then(r=>{if(aborted)return;if(r.transportError){o.onerror?.({diagnosticCode:r.transportError});return;}if(r.base64!==undefined){r.response=Uint8Array.from(atob(r.base64),c=>c.charCodeAt(0)).buffer;delete r.base64;}o.onload?.(r);})
       .catch(()=>{if(!aborted)o.onerror?.();}).finally(()=>clearTimeout(timer));
     return {abort(){aborted=true;clearTimeout(timer);o.onabort?.();}};

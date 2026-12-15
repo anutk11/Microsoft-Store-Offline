@@ -28,12 +28,14 @@ jobs:
         run: npm install --prefix "$RUNNER_TEMP/mso-probe" --no-save --ignore-scripts --package-lock=false playwright-core@1.56.1
       - name: Live catalog, FE3 and bounded manifest reads
         shell: bash
-        run: NODE_PATH="$RUNNER_TEMP/mso-probe/node_modules" node --use-system-ca tests/live_probe.cjs
+        run: NODE_PATH="$RUNNER_TEMP/mso-probe/node_modules" MSO_TLS_DIAGNOSTICS=1 node --use-system-ca tests/live_probe.cjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: live-probe-report-${{ matrix.os }}
-          path: live-probe-report.json
+          path: |
+            live-probe-report.json
+            live-tls-report.json
           if-no-files-found: warn
   real-overlay:
     strategy:

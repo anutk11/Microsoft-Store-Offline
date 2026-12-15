@@ -45,9 +45,17 @@ test("date policy preserves uncertainty including an actually newest undated pac
   assert.equal(f.rankingDatePolicy(f.rankMainCandidates(inputs, family, "x64")), "manual-mixed");
   let called = false;
   await assert.rejects(
-    f.autoPlan(inputs, family, "x64", "10.0.26100.0", () => {}, false, async () => {
-      called = true;
-    }),
+    f.autoPlan(
+      inputs,
+      family,
+      "x64",
+      "10.0.26100.0",
+      () => {},
+      false,
+      async () => {
+        called = true;
+      },
+    ),
     /choose a main package manually/,
   );
   assert.equal(called, false);
@@ -83,7 +91,7 @@ test("seeded shuffled subsets preserve pair ordering and transitivity", () => {
   };
   const pool = Array.from({ length: 12 }, (_, i) =>
     row(
-      (i + 1) + ".2.3.4",
+      i + 1 + ".2.3.4",
       i % 4 === 0 ? undefined : "2024-01-" + String(1 + (i % 5)).padStart(2, "0"),
     ),
   );
@@ -95,7 +103,10 @@ test("seeded shuffled subsets preserve pair ordering and transitivity", () => {
       [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
     }
     const subset = shuffled.filter(() => random() < 0.75);
-    assert.deepEqual(order(subset), baseline.filter((item) => subset.includes(item)));
+    assert.deepEqual(
+      order(subset),
+      baseline.filter((item) => subset.includes(item)),
+    );
   }
 });
 

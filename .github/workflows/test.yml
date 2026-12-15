@@ -57,7 +57,4 @@ jobs:
           git hash-object userscript/Microsoft-Store-Offline.user.js
       - run: npm run lint
       - run: npm run format:check
-      - name: Print exact formatting for ranking fixture on failure (temporary)
-        if: failure()
-        run: ./node_modules/.bin/prettier tests/ranking.test.cjs
       - run: npm test
