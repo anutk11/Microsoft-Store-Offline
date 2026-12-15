@@ -1,6 +1,6 @@
 {
   "name": "storepack-offline",
-  "version": "0.5.48",
+  "version": "0.5.49",
   "private": true,
   "description": "Standalone offline installer builder for supported Microsoft Store packages",
   "license": "MIT",

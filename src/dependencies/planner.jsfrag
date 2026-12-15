@@ -21,7 +21,16 @@
   }
   function rankingDatePolicy(ranked){
     const dated=ranked.filter(x=>x.updateDate).length;
-    return dated===0?'version-only':dated===ranked.length?'chronological':'manual-mixed';
+    if(dated===0)return 'version-only';
+    if(dated===ranked.length)return 'chronological';
+    // Dates are partial. Dated packages are already ordered; only an undated
+    // one could be newer. Accept the newest dated package when no undated
+    // package has a higher version. Some apps moved from year-style versions
+    // (2019.x) to ordinary ones (11.x), so a year-style leader proves nothing
+    // about an undated package that uses the other style.
+    const top=ranked[0],yearStyle=v=>{const major=version(v)[0];return major>=2000&&major<2100;};
+    if(!top.updateDate||!ranked.every(x=>x.version))return 'manual-mixed';
+    return ranked.every(x=>x.updateDate||compareVersion(top.version,x.version)>=0&&(!yearStyle(top.version)||yearStyle(x.version)))?'agreed':'manual-mixed';
   }
   const testedProducts=Object.freeze({
     '9WZDNCRFJ3PT':'Microsoft.ZuneMusic',
@@ -36,8 +45,11 @@
   async function autoPlan(files,expected,arch,os,notify=()=>{},allowHttp=false,planner=planCandidates,cancelled=()=>false){
     const ranked=rankMainCandidates(files,expected,arch),failures=[],terminalFailures=new Map();
     need(ranked.length>0,'No compatible main package identified');
-    need(rankingDatePolicy(ranked)!=='manual-mixed','Mixed FE3 update dates; choose a main package manually');
-    for(const candidate of ranked.slice(0,5)){
+    const policy=rankingDatePolicy(ranked);
+    need(policy!=='manual-mixed','Mixed FE3 update dates; choose a main package manually');
+    // With partial dates only the agreed package is certain; the order of the
+    // remaining ones is not, so never fall back to them automatically.
+    for(const candidate of ranked.slice(0,policy==='agreed'?1:5)){
       need(!cancelled(),'Download cancelled');
       notify('Checking version '+candidate.version+(candidate.updateDate?' ('+candidate.updateDate.slice(0,7)+')':'')+'…');
       try{

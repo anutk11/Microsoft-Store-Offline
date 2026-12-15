@@ -448,12 +448,12 @@
       "Package discovery failed: "
     ],
     [
-      "למחשב מנותק לחלוטין: העדף מתקין Win32 עצמאי התואם ליעד, אם זמין.",
-      "For a fully disconnected PC, prefer a compatible standalone Win32 installer if available."
+      "המחשב לא יתחבר לאינטרנט לעולם? עדיף לבחור במתקין של המפתח שמסומן כמתאים.",
+      "Will the PC never be online? Prefer the developer installer marked as matching."
     ],
     [
-      "נמצאו חבילות מוצפנות של האפליקציה, ללא חבילה גלויה מתאימה ליעד. אין יצירת EXE עבורן. ייתכן שנדרש רישיון או התקנה דרך החנות.",
-      "Encrypted app packages found without a compatible unencrypted package. EXE creation is unavailable. A license or Store installation may be needed."
+      "האפליקציה הזו מוגנת בהצפנה של החנות, ולכן אי אפשר להכין לה קובץ התקנה. אפשר להתקין אותה רק דרך חנות מיקרוסופט.",
+      "This app is protected by Store encryption, so an installer file cannot be prepared. It can be installed only through Microsoft Store."
     ],
     [
       "נמצאו גם חבילות מוצפנות שאינן כלולות במתקין.",
@@ -528,12 +528,12 @@
       "Range chunks"
     ],
     [
-      "ההתקנה והתלויות מתבצעות באופליין מלא מהקבצים המקומיים. באפליקציות Store חדשות במחשב ללא רישיון מקומי/OEM קודם (כמו Windows Sandbox או LTSC), ייתכן ש-Windows ידרוש חיבור קצר וחד-פעמי לרשת בהפעלה הראשונה לאימות רישיון חינמי; אין צורך בחשבון מיקרוסופט בתרחיש שנבדק.",
-      "Installation and included dependencies use local files offline. A new Store app on a PC without cached/OEM entitlement (e.g. Sandbox or LTSC) may need an online license check at first launch. No Microsoft account was needed in the tested scenario."
+      "ההתקנה נעשית מהקובץ, בלי חיבור לאינטרנט. בחלק מהאפליקציות, במחשב שאין בו עדיין רישיון מקומי, Windows עשוי לבקש אינטרנט לרגע בפתיחה הראשונה. אין צורך בתשלום או בחשבון לאפליקציות החינמיות שנבדקו.",
+      "Installation uses the file only, without internet. For some apps, a PC with no local license yet may need a brief online license check at first launch. The free apps tested needed no payment or account."
     ],
     [
-      "ללא תלות ברישוי Microsoft Store (ClipSVC). אופליין מלא אפשרי אם המתקין עצמאי ולא Web Bootstrapper; קישור זה לא נארז או אומת כאן.",
-      "No Microsoft Store licensing dependency (ClipSVC) for installation. Full offline use depends on a standalone installer rather than a web bootstrapper; this link is not packaged or verified here."
+      "מתקין רגיל, שאינו תלוי ברישיון של חנות מיקרוסופט (ClipSVC). ודאו שהוא מלא: יש מתקינים קטנים (Web Bootstrapper) שמורידים את האפליקציה תוך כדי ההתקנה.",
+      "A regular installer that does not depend on Microsoft Store licensing (ClipSVC). Make sure it is complete: some small installers (web bootstrappers) download the app while installing."
     ],
     [
       "יצירת מתקין עצמאי לאפליקציות נתמכות מחנות Microsoft",

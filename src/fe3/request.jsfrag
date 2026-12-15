@@ -33,18 +33,21 @@
         if(abortRequest){abortPending=true;abort();}
       };
       const stop=message=>finish(Error(cancelled()?'Download cancelled':message),undefined,true);
-      timer=setTimeout(()=>stop('Request timed out'),25000);
+      timer=setTimeout(()=>{if(!cancelled())netFailed(null,url);stop('Request timed out');},25000);
       poll=setInterval(()=>{if(cancelled())stop('Download cancelled');},50);
       try{handle=request({method,url,data,anonymous:true,timeout:20000,headers:contentType?{'Content-Type':contentType}:{Accept:'application/json'},onload:r=>{
         if(settled)return;
         if(cancelled()){stop('Download cancelled');return;}
         try{
-          if(new URL(r.finalUrl||url).origin!==new URL(url).origin)throw Error('Unexpected redirect');
-          if(r.status<200||r.status>=300){const fault=contentType?.startsWith('application/soap+xml')?soapFaultCode(r.responseText):'';throw Error('HTTP '+r.status+(fault?' (SOAP '+fault+')':''));}
+          if(new URL(r.finalUrl||url).origin!==new URL(url).origin){netFailed(r,url);throw Error('Unexpected redirect');}
+          if(r.status<200||r.status>=300){netFailed(r,url);const fault=contentType?.startsWith('application/soap+xml')?soapFaultCode(r.responseText):'';throw Error('HTTP '+r.status+(fault?' (SOAP '+fault+')':''));}
           if(typeof r.responseText!=='string'||r.responseText.length>16*1024*1024)throw Error('Invalid or oversized metadata');
+          // Neither JSON nor SOAP: a block or sign-in page was delivered as data.
+          if(isWebPage(r.responseText)){netFailed(r,url);throw Error('Web page received instead of service data');}
+          netWorked(url);
           finish(null,r.responseText);
         }catch(e){finish(e);}
-      },onerror:r=>stop('Network error'+(/^[A-Z0-9_]{1,64}$/.test(r?.diagnosticCode||'')?' ('+r.diagnosticCode+')':'')),ontimeout:()=>stop('Request timed out'),onabort:()=>finish(Error(cancelled()?'Download cancelled':'Request aborted'))});}
+      },onerror:r=>{if(!settled&&!cancelled())netFailed(r,url);stop('Network error'+(/^[A-Z0-9_]{1,64}$/.test(r?.diagnosticCode||'')?' ('+r.diagnosticCode+')':''));},ontimeout:()=>{if(!settled&&!cancelled())netFailed(null,url);stop('Request timed out');},onabort:()=>finish(Error(cancelled()?'Download cancelled':'Request aborted'))});}
       catch{stop('Metadata request failed');}
       if(abortPending)abort();
     });

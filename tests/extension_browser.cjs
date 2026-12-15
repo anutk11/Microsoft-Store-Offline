@@ -56,11 +56,11 @@ const { chromium } = require("playwright");
     assert(await panel.locator("#toggle").isHidden());
     await panel.locator("#uiLanguage").selectOption("he");
     assert.equal(await page.locator("html").getAttribute("dir"), "rtl");
-    assert.equal(await panel.locator("#check").textContent(), "אתר חבילות בחנות");
+    assert.equal(await panel.locator("#check").textContent(), "התחלה");
     assert.equal(await panel.locator("#copyDiagnostic").textContent(), "העתק דוח אבחון");
     await panel.locator("#uiLanguage").selectOption("en");
     assert.equal(await page.locator("html").getAttribute("dir"), "ltr");
-    assert.equal(await panel.locator("#check").textContent(), "Find Store packages");
+    assert.equal(await panel.locator("#check").textContent(), "Start");
     assert.equal(
       await panel.locator("#copyDiagnostic").textContent(),
       "Copy sanitized diagnostic report",

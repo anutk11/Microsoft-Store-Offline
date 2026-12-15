@@ -1,6 +1,6 @@
-# Proposed v0.5.48-rc3 (not released)
+# Proposed v0.5.49-rc1 (not released)
 
-The proposed tag follows the existing v0.5.48-rcN scheme. VERSION stays 0.5.48. This branch is a review preview, not an approved public release. Do not merge, tag or publish without explicit maintainer approval.
+This replaces the earlier proposal to tag v0.5.48-rc3: VERSION is now 0.5.49, so the build is distinguishable from the published 0.5.48 RC2. This branch is a review preview, not an approved public release. Do not merge, tag or publish without explicit maintainer approval.
 
 ## Proposed release notes
 

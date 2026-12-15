@@ -146,6 +146,7 @@
         if(abortRequest){if(reader){try{Promise.resolve(reader.cancel()).catch(()=>{});}catch{}}abort();}
       };
       const fail=e=>{if(closed)return;failure=e;if(rejectRead)rejectRead(e);close();if(!opened)reject(e);};
+      const observe=r=>{if(!closed&&!cancelled())netFailed(r,url,{range:true,httpAvailable:!originalHttpCdn(url)&&!!originalHttpCdn(item.httpUrl)});};
       connectTimer=setTimeout(()=>fail(Error('Stream initialization unavailable')),25000);
       poll=setInterval(()=>{if(cancelled())fail(Error('Download cancelled'));},200);
       const startStream=r=>{
@@ -175,9 +176,9 @@
       try{
         handle=request({method:'GET',url,anonymous:true,redirect:'error',responseType:'stream',timeout:0,headers:{Range:'bytes='+start+'-','Accept-Encoding':'identity'},
           onloadstart:startStream,
-          onreadystatechange:r=>{if(!opened&&r.readyState===2&&r.status>0&&r.status!==206&&!(start===0&&r.status===200))fail(Error('Server did not honor HTTP Range (status '+r.status+')'));},
+          onreadystatechange:r=>{if(!opened&&r.readyState===2&&r.status>0&&r.status!==206&&!(start===0&&r.status===200)){observe(r);fail(Error('Server did not honor HTTP Range (status '+r.status+')'));}},
           onload:()=>{if(!opened)fail(Error('Stream initialization unavailable'));},
-          onerror:r=>fail(Error(opened?'Stream network error ('+rangeNetworkDetail(r,url)+')':payloadNetworkError('Stream',r,url))),
+          onerror:r=>{observe(r);fail(Error(opened?'Stream network error ('+rangeNetworkDetail(r,url)+')':payloadNetworkError('Stream',r,url)));},
           ontimeout:()=>fail(Error('Stream idle timeout')),
           onabort:()=>{if(!closed)fail(Error('Stream interrupted'));}});
       }catch(e){fail(Error('Stream initialization unavailable'));}

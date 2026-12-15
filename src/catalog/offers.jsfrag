@@ -8,7 +8,7 @@
   function renderEncryptedNotice(offers,warning,details,lang='he'){
     const state=encryptedVisibility(offers);
     warning.hidden=!state.warning;details.hidden=!state.details;
-    warning.textContent=state.warning?uiText('נמצאו חבילות מוצפנות של האפליקציה, ללא חבילה גלויה מתאימה ליעד. אין יצירת EXE עבורן. ייתכן שנדרש רישיון או התקנה דרך החנות.',lang):'';
+    warning.textContent=state.warning?uiText('האפליקציה הזו מוגנת בהצפנה של החנות, ולכן אי אפשר להכין לה קובץ התקנה. אפשר להתקין אותה רק דרך חנות מיקרוסופט.',lang):'';
     details.textContent=state.details?uiText('נמצאו גם חבילות מוצפנות שאינן כלולות במתקין.',lang):'';
   }
   function classifyOffers(installers,files,family,arch){

@@ -9,7 +9,17 @@ try{
  assert(root.querySelectorAll('.step').length===3,'three-step flow');
  assert(q('planPanel').hidden&&q('save').disabled&&q('cancel').disabled,'no unverified export');
  assert(!q('allowHttp').checked,'HTTP requires explicit consent');
- assert(q('copyDiagnostic')&&q('copyDiagnostic').title.length>0,'sanitized diagnostic action present');
+ assert(q('problem').hidden&&q('nextSteps').hidden&&!q('settings').open,'only the simple flow is visible first');
+ // Every help button has an entry in both languages and opens one bubble.
+ const tips=[...root.querySelectorAll('.tip')];assert(tips.length>=10,'help buttons present');
+ for(const b of tips)for(const l of ['he','en'])assert(f.glossaryEntry(b.dataset.tip,l)?.every(x=>x.length>3),'glossary '+b.dataset.tip);
+ tips[0].click();assert(!q('bubble').hidden&&q('bubble').textContent.length>20&&tips[0].getAttribute('aria-expanded')==='true','bubble opens');
+ const box=q('bubble').getBoundingClientRect();assert(box.left>=0&&box.right<=innerWidth&&box.top>=0,'bubble stays on screen');
+ q('panelTitle').click();assert(q('bubble').hidden&&tips[0].getAttribute('aria-expanded')==='false','bubble closes outside');
+ const httpTip=q('allowHttp').parentElement.querySelector('.tip');q('settings').open=true;httpTip.click();
+ assert(!q('allowHttp').checked&&!q('bubble').hidden,'help inside a label never changes the setting');
+ httpTip.click();assert(q('bubble').hidden,'second click closes bubble');q('settings').open=false;
+ assert(q('copyDiagnostic')&&q('copyDiagnostic').textContent.length>0,'sanitized diagnostic action present');
   assert(q('wingetPanel').hidden&&!q('wingetSearch').disabled,'Winget is hidden before discovery');
  assert(q('os').value==='10.0.26100.0','24H2 default');
  q('osPreset').value='10.0.19045.0';q('osPreset').dispatchEvent(new Event('change'));
@@ -37,9 +47,9 @@ try{
  assert(document.getElementById('ms-offline-poc').shadowRoot.querySelector('#arch').value==='arm64','manual override survives SPA navigation');
  const beforeLang=document.getElementById('ms-offline-poc'),sel=beforeLang.shadowRoot.querySelector('#uiLanguage');
  sel.value='he';sel.dispatchEvent(new Event('change'));
- const he=document.getElementById('ms-offline-poc');assert(he.dir==='rtl'&&getComputedStyle(he).direction==='rtl'&&he.shadowRoot.querySelector('#check').textContent.includes('אתר'),'Hebrew UI');
+ const he=document.getElementById('ms-offline-poc');assert(he.dir==='rtl'&&getComputedStyle(he).direction==='rtl'&&he.shadowRoot.querySelector('#check').textContent==='התחלה','Hebrew UI');
  const enSel=he.shadowRoot.querySelector('#uiLanguage');enSel.value='en';enSel.dispatchEvent(new Event('change'));
- const en=document.getElementById('ms-offline-poc');assert(en.dir==='ltr'&&getComputedStyle(en).direction==='ltr'&&en.shadowRoot.querySelector('#check').textContent==='Find Store packages','English UI');
+ const en=document.getElementById('ms-offline-poc');assert(en.dir==='ltr'&&getComputedStyle(en).direction==='ltr'&&en.shadowRoot.querySelector('#check').textContent==='Start','English UI');
  f.refresh('https://apps.microsoft.com/home');assert(!document.getElementById('ms-offline-poc'),'nonproduct page removes panel');
  document.body.textContent='PANEL_BROWSER_PASS';
 }catch(e){document.body.textContent='PANEL_BROWSER_FAIL '+e.message}

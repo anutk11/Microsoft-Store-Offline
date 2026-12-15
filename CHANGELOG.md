@@ -2,6 +2,16 @@
 
 Historical implementation checkpoints, not claims of present-day compatibility. The original versioned notes below are preserved as written; some describe tests that were still pending at that time. See [roadmap](docs/ROADMAP.md) for outstanding acceptance gates. The recorded checkpoints do not imply that every intervening version had a public release.
 
+## 0.5.49 RC1 review (unreleased)
+
+- New version number, so this build can be told apart from 0.5.48 RC2 in Tampermonkey and in reports. Supersedes the unpublished 0.5.48 RC3 review.
+- Simpler three-step panel: one click prepares, one click saves. Technical controls moved to Advanced settings; short help bubbles explain unavoidable terms in Hebrew and English.
+- Plain-language failure cards, including internet filtering: direct evidence (block page, block status, replaced certificate, removed partial downloads) is separated from possible causes, with a ready request for the filtering provider. No bypass is offered. Only host names, status numbers and known classes are kept, in memory.
+- Plain HTTP is offered at the moment HTTPS fails and still needs an explicit click.
+- Automatic selection continues with partial FE3 dates when no undated package can be newer by version; otherwise the choice stays manual.
+- Clearer installer dialogs. Package identity and publisher remain visible; hash, identity, role, signature and licensing checks are unchanged.
+- No release, deployment acceptance or signature is implied by this entry.
+
 ## 0.5.48 RC3 review (unreleased)
 
 - Identify both CI preview ZIPs by commit, record their channel and verify compressed native engine content in both packagers.

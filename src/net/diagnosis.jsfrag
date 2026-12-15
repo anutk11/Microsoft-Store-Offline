@@ -1,0 +1,98 @@
+  // Session-only network observations for plain-language explanations. Only a
+  // host name, a status number and a known failure class are kept: never URLs,
+  // headers, page text, cookies or raw error strings.
+  const netLog={ok:new Set(),bad:new Map()};
+  const FILTER_HOSTS=Object.freeze(['displaycatalog.mp.microsoft.com','storeedgefd.dsx.mp.microsoft.com','fe3.delivery.mp.microsoft.com','fe3cr.delivery.mp.microsoft.com','*.dl.delivery.mp.microsoft.com','*.download.windowsupdate.com']);
+  const FILTER_VENDORS=[[/netfree|נטפרי/i,'NetFree','נטפרי'],[/\betrog\b|אתרוג/i,'Etrog','אתרוג'],[/\brimon\b|אינטרנט רימון/i,'Rimon','רימון'],[/fortiguard|fortinet/i,'FortiGuard','FortiGuard'],[/zscaler/i,'Zscaler','Zscaler'],[/opendns|cisco umbrella/i,'Cisco Umbrella','Cisco Umbrella'],[/sophos/i,'Sophos','Sophos']];
+  function netReset(){netLog.ok.clear();netLog.bad.clear();}
+  function netKey(url){try{const u=new URL(url);return u.protocol+'//'+u.hostname;}catch{return '';}}
+  function isWebPage(text){return typeof text==='string'&&/^\s*(?:<!doctype html|<html)/i.test(text.slice(0,256));}
+  function filterVendor(value){return FILTER_VENDORS.find(([pattern])=>pattern.test(String(value||'').slice(0,65536)))?.[1]||null;}
+  function classifyNetwork(r,url,extra={}){
+    const status=Number.isInteger(r?.status)?r.status:0,key=netKey(url);
+    let finalKey='';
+    if(r?.finalUrl)finalKey=netKey(r.finalUrl);
+    const moved=!!finalKey&&new URL(finalKey).hostname!==new URL(key).hostname;
+    let text='';
+    try{text=typeof r?.responseText==='string'?r.responseText:'';}catch{}
+    const page=isWebPage(text)||/(?:^|\n)\s*content-type:\s*text\/html/i.test(String(r?.responseHeaders||''));
+    const vendor=(moved?filterVendor(finalKey):null)||(page?filterVendor(text):null);
+    const detail=rangeNetworkDetail({status,diagnosticCode:r?.diagnosticCode,error:r?.error,statusText:r?.statusText,message:r?.message},url);
+    const at=(kind)=>({kind,status,vendor});
+    // A vendor name, a nonstandard block status, or a web page delivered with
+    // success in place of data is direct evidence. An HTML 403 alone is not:
+    // Microsoft's own delivery servers also send one.
+    if(vendor||[407,418,451].includes(status)||(page&&status>=200&&status<300))return at('blocked');
+    if(/ERR_BLOCKED_BY/.test(detail))return at('blocked');
+    if(/permission denied/.test(detail))return at('permission');
+    if(/ERR_INTERNET_DISCONNECTED/.test(detail))return at('offline');
+    if(/ERR_CERT_COMMON_NAME_INVALID|ERR_TLS_CERT_ALTNAME_INVALID/.test(detail))return at('hostname');
+    if(/ERR_CERT_|UNABLE_TO_GET_ISSUER_CERT_LOCALLY/.test(detail))return at('certificate');
+    if(moved||/; redirect$/.test(detail))return at('redirected');
+    if(extra.range&&status===200)return at('partial');
+    if(status===404||status===410)return at('missing');
+    if(status===401||status===403)return at('denied');
+    if(status===408||status===429||status>=500)return at('busy');
+    return at('unreachable');
+  }
+  function netFailed(r,url,extra={}){
+    const key=netKey(url);if(!key)return;
+    netLog.bad.set(key,{...classifyNetwork(r,url,extra),payload:!!extra.range,httpAvailable:!!extra.httpAvailable});
+  }
+  function netWorked(url){const key=netKey(url);if(key){netLog.ok.add(key);netLog.bad.delete(key);}}
+  function netSummary(){
+    return {answered:[...netLog.ok].map(k=>new URL(k).hostname).sort(),failed:[...netLog.bad].map(([k,v])=>({host:new URL(k).hostname,scheme:new URL(k).protocol.slice(0,-1),kind:v.kind,status:v.status,filter:v.vendor}))};
+  }
+  // Text the person can send to a filtering provider. It requests access to
+  // Microsoft's servers; it never suggests bypassing or removing the filter.
+  function filterRequestText(found,lang='he'){
+    const lines=found.hosts.length?found.hosts:['Microsoft Store'];
+    if(lang==='en')return ['Hello,','I am downloading an app installer directly from Microsoft\'s official servers, and the filter appears to interrupt it.','Please open these addresses (installation files and app details only, no web pages):',...FILTER_HOSTS.map(h=>'- '+h),'','Addresses that failed for me: '+lines.join(', ')+(found.status?' (HTTP '+found.status+')':''),'Please also allow partial downloads (HTTP Range) and leave the files unmodified, because their digital fingerprint is checked.','Thank you.'].join('\n');
+    return ['שלום,','אני מוריד קובץ התקנה של אפליקציה ישירות מהשרתים הרשמיים של מיקרוסופט, ונראה שהסינון עוצר את ההורדה.','אבקש לפתוח את הכתובות הבאות (קבצי התקנה ופרטי אפליקציות בלבד, ללא דפי גלישה):',...FILTER_HOSTS.map(h=>'- '+h),'','הכתובות שנכשלו אצלי: '+lines.join(', ')+(found.status?' (HTTP '+found.status+')':''),'אבקש גם לאפשר הורדה בחלקים (HTTP Range) ולא לשנות את הקבצים, משום שהכלי בודק את טביעת האצבע הדיגיטלית שלהם.','תודה רבה.'].join('\n');
+  }
+  function explainFailure(message,lang='he',options={}){
+    const L=(he,en)=>lang==='en'?en:he,msg=String(message||''),online=options.online!==false;
+    const bad=[...netLog.bad].map(([k,v])=>({...v,host:new URL(k).hostname}));
+    const of=kind=>bad.filter(x=>x.kind===kind);
+    const card=(kind,title,text,steps,rows=[],more={})=>({kind,title,text,steps,hosts:[...new Set(rows.map(x=>x.host))],status:rows.find(x=>x.status)?.status||0,filter:false,retry:true,...more});
+    const ask=L('לחצו על "העתקת בקשה לספק הסינון" ושלחו את הטקסט לספק הסינון שלכם.','Choose "Copy request for the filtering provider" and send the text to your provider.');
+    const again=L('אחרי שהכתובות ייפתחו, לחצו על "ניסיון חוזר".','Once the addresses are open, choose "Try again".');
+    if(/Download cancelled/.test(msg))return card('cancelled',L('הפעולה בוטלה','Cancelled'),L('לא נשמר קובץ חדש.','No new file was saved.'),[]);
+    if(!online||of('offline').length)return card('offline',L('אין חיבור לאינטרנט','No internet connection'),L('המחשב הזה צריך אינטרנט כדי להוריד את האפליקציה. רק המחשב שבו תתקינו יכול להיות מנותק.','This PC needs internet to download the app. Only the PC you install on can be disconnected.'),[L('בדקו שהאינטרנט עובד ונסו שוב.','Check the connection and try again.')]);
+    if(/SHA-256 mismatch|differ from inspected|not a ZIP|ZIP local header|HTTPS probe/.test(msg)&&!of('blocked').length)return card('modified',L('הקובץ השתנה בדרך','The file changed on the way'),L('הקובץ שהגיע אינו זהה לקובץ המקורי של מיקרוסופט, ולכן לא נשמר. סינון שסורק או משנה קבצים עלול לגרום לכך, וגם תקלה בהורדה.','The received file is not identical to Microsoft\'s original, so it was not saved. A filter that scans or changes files can cause this, and so can a download fault.'),[L('נסו שוב פעם אחת.','Try once more.'),L('אם זה חוזר: ','If it repeats: ')+ask],bad.filter(x=>x.payload),{filter:true});
+    let rows=of('blocked');
+    if(rows.length){
+      const known=FILTER_VENDORS.find(v=>v[1]===rows.find(x=>x.vendor)?.vendor),name=known?L(known[2],known[1]):'';
+      return card('blocked',name?L('הסינון של '+name+' חסם את ההורדה','The '+name+' filter blocked the download'):L('סינון האינטרנט חסם את ההורדה','An internet filter blocked the download'),
+        L('במקום נתונים ממיקרוסופט התקבלה תשובת חסימה. האפליקציה והמחשב שלכם תקינים; צריך רק שספק הסינון יפתח את הכתובות.','A block response arrived instead of Microsoft\'s data. Your app and PC are fine; the filtering provider only needs to open the addresses.'),[ask,again],rows,{filter:true});
+    }
+    rows=of('permission');
+    if(rows.length)return card('permission',L('הדפדפן לא קיבל אישור להתחבר','The browser was not allowed to connect'),L('התוסף שמריץ את הכלי חסם את הגישה לשרת של מיקרוסופט. זו אינה חסימת סינון.','The extension running this tool blocked access to a Microsoft server. This is not an internet filter.'),[L('אם נפתח חלון של Tampermonkey, בחרו לאשר תמיד את הכתובת של מיקרוסופט.','If a Tampermonkey window opens, always allow the Microsoft address.'),L('לאחר מכן לחצו על "ניסיון חוזר".','Then choose "Try again".')],rows);
+    rows=of('certificate');
+    if(rows.length)return card('certificate',L('חסר אישור אבטחה של הסינון','The filter\'s security certificate is missing'),L('הדפדפן אינו מזהה את מי שענה במקום מיקרוסופט. זה קורה בדרך כלל כשתעודת האבטחה של ספק הסינון אינה מותקנת במחשב. ייתכן גם שהשעון במחשב שגוי.','The browser does not recognize who answered in place of Microsoft. This usually means the filtering provider\'s security certificate is not installed. The PC clock may also be wrong.'),[L('בדקו שהתאריך והשעה במחשב נכונים.','Check that the PC date and time are correct.'),L('התקינו את תעודת האבטחה לפי ההוראות באתר של ספק הסינון שלכם.','Install the security certificate using your filtering provider\'s instructions.'),L('סגרו את הדפדפן, פתחו אותו ונסו שוב.','Close and reopen the browser, then try again.')],rows,{filter:true});
+    rows=of('partial');
+    if(rows.length)return card('partial',L('הסינון אינו מאפשר הורדה בחלקים','The filter does not allow partial downloads'),L('הכלי מוריד קבצים גדולים בחלקים קטנים. משהו בדרך, לרוב סינון או שרת מתווך, שולח את כל הקובץ בבת אחת.','Large files are downloaded in small parts. Something on the way, usually a filter or proxy, sends the whole file at once.'),[ask,again],rows,{filter:true});
+    rows=of('redirected');
+    if(rows.length)return card('redirected',L('החיבור הופנה לכתובת אחרת','The connection was sent elsewhere'),L('במקום להגיע למיקרוסופט, החיבור הופנה לאתר אחר. כך פועלים בדרך כלל דף חסימה של סינון או דף כניסה לרשת אלחוטית.','Instead of reaching Microsoft, the connection was sent to another site. A filter\'s block page or a Wi-Fi sign-in page usually works this way.'),[L('ברשת אלחוטית ציבורית: פתחו אתר כלשהו והשלימו את הכניסה לרשת.','On public Wi-Fi: open any site and complete the sign-in.'),ask,again],rows,{filter:true});
+    rows=bad.filter(x=>x.httpAvailable&&['hostname','unreachable'].includes(x.kind));
+    if(rows.length&&!options.httpAllowed&&netLog.ok.size)return card('http',L('צריך אישור לדרך הורדה נוספת','Another download route needs your approval'),L('השרת המאובטח של מיקרוסופט לא ענה כראוי. מיקרוסופט מפרסמת גם כתובת רגילה (HTTP) לאותו קובץ. התוכן בדרך זו אינו מוצפן, אבל הכלי משווה את הקובץ לטביעת האצבע המקורית ודוחה כל שינוי.','Microsoft\'s secure server did not answer properly. Microsoft also publishes a plain address (HTTP) for the same file. Content is not encrypted on the way, but the file is compared with its original fingerprint and any change is rejected.'),[],rows,{action:'http',actionLabel:L('אישור והמשך','Approve and continue')});
+    if(/Windows MinVersion [\d.]+ exceeds target/.test(msg))return card('windows',L('האפליקציה דורשת Windows חדש יותר','The app needs a newer Windows'),L('הגרסה הזו אינה מתאימה לגרסת Windows שנבחרה.','This version does not support the selected Windows version.'),[L('פתחו את "הגדרות מתקדמות" ובדקו שגרסת Windows של המחשב שבו תתקינו נכונה.','Open "Advanced settings" and check the Windows version of the PC you will install on.'),L('אפשר גם לבחור גרסה ישנה יותר של האפליקציה.','You can also choose an older version of the app.')]);
+    if(/Missing, conflicting, or cyclic/.test(msg)&&!bad.some(x=>x.payload&&x.kind!=='missing'))return card('dependencies',L('חסר רכיב שהאפליקציה צריכה','A component the app needs is missing'),L('מיקרוסופט לא סיפקה את כל רכיבי העזר לגרסה הזו, ולכן קובץ ההתקנה לא היה עובד.','Microsoft did not supply every support component for this version, so the installer would not work.'),[L('לחצו על "בחירת גרסה אחרת" ונסו גרסה נוספת.','Choose "Pick another version" and try a different one.')]);
+    if(/not included in this build/.test(msg))return card('build',L('הותקן קובץ חלקי של הכלי','An incomplete copy of this tool is installed'),L('בעותק הזה חסר מנוע ההתקנה. צריך להתקין את הקובץ המוכן ולא את קוד המקור.','This copy has no installer engine. Install the ready-made file rather than the source code.'),[],[],{retry:false});
+    if(of('missing').some(x=>!x.payload)&&/HTTP 404/.test(msg))return card('notfound',L('האפליקציה לא נמצאה בחנות של הארץ הזו','The app is not in this country\'s Store'),L('מיקרוסופט אינה מציגה את האפליקציה בארץ החנות שנבחרה, או שהיא הוסרה.','Microsoft does not list the app in the selected Store country, or it was removed.'),[L('פתחו את "הגדרות מתקדמות", שנו את ארץ החנות ונסו שוב.','Open "Advanced settings", change the Store country and try again.')]);
+    rows=of('busy');
+    if(rows.length)return card('busy',L('השרת של מיקרוסופט עמוס כרגע','Microsoft\'s server is busy'),L('השרת ביקש לנסות מאוחר יותר. בדרך כלל זה עובר מעצמו.','The server asked to try later. This usually resolves itself.'),[L('חכו כמה דקות ונסו שוב.','Wait a few minutes and try again.')],rows);
+    rows=of('unreachable').concat(of('hostname'));
+    if(rows.length){
+      const some=netLog.ok.size>0;
+      return card('unreachable',some?L('ייתכן שסינון האינטרנט עוצר חלק מההורדה','An internet filter may be stopping part of the download'):L('אין תשובה מהשרתים של מיקרוסופט','Microsoft\'s servers did not answer'),
+        some?L('חלק מהשרתים של מיקרוסופט ענו וחלק לא. זה סימן אופייני לסינון, אבל ייתכן שמדובר בתקלה זמנית או בחומת אש.','Some Microsoft servers answered and others did not. That is typical of a filter, but it may be a temporary fault or a firewall.')
+          :L('אף שרת לא ענה. ייתכן שהאינטרנט מנותק, שהסינון חוסם את החנות, או שחומת אש מונעת חיבור.','No server answered. The internet may be down, a filter may block the Store, or a firewall may prevent the connection.'),
+        [L('נסו שוב בעוד דקה.','Try again in a minute.'),L('אם יש לכם סינון: ','If you use a filter: ')+ask],rows,{filter:true});
+    }
+    rows=of('denied');
+    if(rows.length)return card('denied',L('השרת סירב למסור את הקובץ','The server refused to provide the file'),L('ייתכן שהקישור הזמני של מיקרוסופט פג, או שסינון חסם אותו.','Microsoft\'s temporary link may have expired, or a filter blocked it.'),[L('לחצו על "ניסיון חוזר" כדי לקבל קישור חדש.','Choose "Try again" to get a fresh link.'),L('אם זה חוזר ויש לכם סינון: ','If it repeats and you use a filter: ')+ask],rows,{filter:true});
+    if(/QuotaExceeded|disk full|no space/i.test(msg))return card('disk',L('אין מספיק מקום פנוי','Not enough free space'),L('לא ניתן לשמור את הקובץ במקום שנבחר.','The file cannot be saved in the chosen location.'),[L('פנו מקום או בחרו כונן אחר.','Free some space or choose another drive.')]);
+    if(/save picker|showSaveFilePicker|browser cannot/i.test(msg))return card('browser',L('הדפדפן הזה אינו נתמך','This browser is not supported'),L('שמירת קבצים גדולים עובדת ב-Chrome וב-Edge.','Saving large files works in Chrome and Edge.'),[L('פתחו את הדף ב-Chrome או ב-Edge ונסו שם.','Open this page in Chrome or Edge.')],[],{retry:false});
+    return card('other',L('משהו לא הסתדר','Something went wrong'),L('הפעולה נעצרה כדי לא ליצור קובץ פגום.','The process stopped to avoid creating a damaged file.'),[L('נסו שוב. אם זה חוזר, פתחו את "פרטים טכניים", העתיקו את הדוח ושלחו אותו לתמיכה.','Try again. If it repeats, open "Technical details", copy the report and send it for support.')]);
+  }

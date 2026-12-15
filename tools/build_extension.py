@@ -44,8 +44,8 @@ def transform(source):
         .finally(()=>{httpControl.disabled=false;});
     });""")
     replace("  setInterval(refresh,700);refresh();","  refresh();")
-    replace(" אפשר מעבר ל-HTTP מקורי ממיקרוסופט אם HTTPS נכשל בתעבורה. HTTP אינו מוצפן; אימות SHA-256 חובה.</label>",
-            " השתמש בקישורי HTTP מקוריים שפורסמו על ידי Microsoft, כאשר קיימים. HTTP אינו מוצפן; אימות SHA-256 חובה. נדרשת הרשאת דפדפן נפרדת.</label>")
+    replace("'לאפשר גם הורדה בחיבור רגיל (HTTP) ממיקרוסופט','Also allow plain (HTTP) downloads from Microsoft'",
+            "'להוריד בחיבור רגיל (HTTP) ממיקרוסופט. הדפדפן יבקש אישור נפרד.','Use plain (HTTP) downloads from Microsoft. The browser asks for separate permission.'")
     # The original planner is otherwise unchanged. Keep the existing hash,
     # range replay, archive and native-engine validations in both builds.
     return source

@@ -66,6 +66,35 @@ test("date policy preserves uncertainty including an actually newest undated pac
   );
 });
 
+test("partial dates are accepted only when date and version agree", async () => {
+  const policy = (rows) => f.rankingDatePolicy(f.rankMainCandidates(rows, family, "x64"));
+  const older = row("10.0.0.0", "2020-01-01T00:00:00Z");
+  assert.equal(policy([older, recent, unknown]), "agreed");
+  assert.equal(policy([older, recent, row("11.2610.5.1", undefined)]), "manual-mixed");
+  // A dated legacy version (2019.x) is known to be older, whatever its number.
+  assert.equal(policy([old, recent, unknown]), "agreed");
+  assert.equal(policy([recent, row("2020.1.0.0", undefined)]), "manual-mixed");
+  // The undated 11.x package may well be newer than the dated 2019.x one.
+  assert.equal(policy([old, row("11.0.0.0", undefined)]), "manual-mixed");
+  const tried = [];
+  await assert.rejects(
+    f.autoPlan(
+      [older, unknown, recent],
+      family,
+      "x64",
+      "10.0.26100.0",
+      () => {},
+      false,
+      (files, i) => {
+        tried.push(files[i]);
+        throw Error("unavailable");
+      },
+    ),
+    /No verified candidate plan/,
+  );
+  assert.deepEqual(tried, [recent], "never falls back to an uncertain order");
+});
+
 test("fixed tie keys, numeric four-part versions and eligible architectures", () => {
   const date = "2024-05-01T00:00:00Z";
   const a = row("1.2.3.10", date);

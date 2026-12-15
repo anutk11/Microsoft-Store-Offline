@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         StorePack Offline
 // @namespace    ms-store-offline
-// @version      0.5.48
+// @version      0.5.49
 // @description  Independent installer builder for compatible Microsoft Store packages. Windows enforces trust and licensing.
 // @match        https://apps.microsoft.com/*
 // @run-at       document-idle
@@ -129,24 +129,125 @@ SOFTWARE.
         if(abortRequest){abortPending=true;abort();}
       };
       const stop=message=>finish(Error(cancelled()?'Download cancelled':message),undefined,true);
-      timer=setTimeout(()=>stop('Request timed out'),25000);
+      timer=setTimeout(()=>{if(!cancelled())netFailed(null,url);stop('Request timed out');},25000);
       poll=setInterval(()=>{if(cancelled())stop('Download cancelled');},50);
       try{handle=request({method,url,data,anonymous:true,timeout:20000,headers:contentType?{'Content-Type':contentType}:{Accept:'application/json'},onload:r=>{
         if(settled)return;
         if(cancelled()){stop('Download cancelled');return;}
         try{
-          if(new URL(r.finalUrl||url).origin!==new URL(url).origin)throw Error('Unexpected redirect');
-          if(r.status<200||r.status>=300){const fault=contentType?.startsWith('application/soap+xml')?soapFaultCode(r.responseText):'';throw Error('HTTP '+r.status+(fault?' (SOAP '+fault+')':''));}
+          if(new URL(r.finalUrl||url).origin!==new URL(url).origin){netFailed(r,url);throw Error('Unexpected redirect');}
+          if(r.status<200||r.status>=300){netFailed(r,url);const fault=contentType?.startsWith('application/soap+xml')?soapFaultCode(r.responseText):'';throw Error('HTTP '+r.status+(fault?' (SOAP '+fault+')':''));}
           if(typeof r.responseText!=='string'||r.responseText.length>16*1024*1024)throw Error('Invalid or oversized metadata');
+          // Neither JSON nor SOAP: a block or sign-in page was delivered as data.
+          if(isWebPage(r.responseText)){netFailed(r,url);throw Error('Web page received instead of service data');}
+          netWorked(url);
           finish(null,r.responseText);
         }catch(e){finish(e);}
-      },onerror:r=>stop('Network error'+(/^[A-Z0-9_]{1,64}$/.test(r?.diagnosticCode||'')?' ('+r.diagnosticCode+')':'')),ontimeout:()=>stop('Request timed out'),onabort:()=>finish(Error(cancelled()?'Download cancelled':'Request aborted'))});}
+      },onerror:r=>{if(!settled&&!cancelled())netFailed(r,url);stop('Network error'+(/^[A-Z0-9_]{1,64}$/.test(r?.diagnosticCode||'')?' ('+r.diagnosticCode+')':''));},ontimeout:()=>{if(!settled&&!cancelled())netFailed(null,url);stop('Request timed out');},onabort:()=>finish(Error(cancelled()?'Download cancelled':'Request aborted'))});}
       catch{stop('Metadata request failed');}
       if(abortPending)abort();
     });
   }
   async function getJSON(url){return JSON.parse(await requestText(url));}
 
+  // Session-only network observations for plain-language explanations. Only a
+  // host name, a status number and a known failure class are kept: never URLs,
+  // headers, page text, cookies or raw error strings.
+  const netLog={ok:new Set(),bad:new Map()};
+  const FILTER_HOSTS=Object.freeze(['displaycatalog.mp.microsoft.com','storeedgefd.dsx.mp.microsoft.com','fe3.delivery.mp.microsoft.com','fe3cr.delivery.mp.microsoft.com','*.dl.delivery.mp.microsoft.com','*.download.windowsupdate.com']);
+  const FILTER_VENDORS=[[/netfree|נטפרי/i,'NetFree','נטפרי'],[/\betrog\b|אתרוג/i,'Etrog','אתרוג'],[/\brimon\b|אינטרנט רימון/i,'Rimon','רימון'],[/fortiguard|fortinet/i,'FortiGuard','FortiGuard'],[/zscaler/i,'Zscaler','Zscaler'],[/opendns|cisco umbrella/i,'Cisco Umbrella','Cisco Umbrella'],[/sophos/i,'Sophos','Sophos']];
+  function netReset(){netLog.ok.clear();netLog.bad.clear();}
+  function netKey(url){try{const u=new URL(url);return u.protocol+'//'+u.hostname;}catch{return '';}}
+  function isWebPage(text){return typeof text==='string'&&/^\s*(?:<!doctype html|<html)/i.test(text.slice(0,256));}
+  function filterVendor(value){return FILTER_VENDORS.find(([pattern])=>pattern.test(String(value||'').slice(0,65536)))?.[1]||null;}
+  function classifyNetwork(r,url,extra={}){
+    const status=Number.isInteger(r?.status)?r.status:0,key=netKey(url);
+    let finalKey='';
+    if(r?.finalUrl)finalKey=netKey(r.finalUrl);
+    const moved=!!finalKey&&new URL(finalKey).hostname!==new URL(key).hostname;
+    let text='';
+    try{text=typeof r?.responseText==='string'?r.responseText:'';}catch{}
+    const page=isWebPage(text)||/(?:^|\n)\s*content-type:\s*text\/html/i.test(String(r?.responseHeaders||''));
+    const vendor=(moved?filterVendor(finalKey):null)||(page?filterVendor(text):null);
+    const detail=rangeNetworkDetail({status,diagnosticCode:r?.diagnosticCode,error:r?.error,statusText:r?.statusText,message:r?.message},url);
+    const at=(kind)=>({kind,status,vendor});
+    // A vendor name, a nonstandard block status, or a web page delivered with
+    // success in place of data is direct evidence. An HTML 403 alone is not:
+    // Microsoft's own delivery servers also send one.
+    if(vendor||[407,418,451].includes(status)||(page&&status>=200&&status<300))return at('blocked');
+    if(/ERR_BLOCKED_BY/.test(detail))return at('blocked');
+    if(/permission denied/.test(detail))return at('permission');
+    if(/ERR_INTERNET_DISCONNECTED/.test(detail))return at('offline');
+    if(/ERR_CERT_COMMON_NAME_INVALID|ERR_TLS_CERT_ALTNAME_INVALID/.test(detail))return at('hostname');
+    if(/ERR_CERT_|UNABLE_TO_GET_ISSUER_CERT_LOCALLY/.test(detail))return at('certificate');
+    if(moved||/; redirect$/.test(detail))return at('redirected');
+    if(extra.range&&status===200)return at('partial');
+    if(status===404||status===410)return at('missing');
+    if(status===401||status===403)return at('denied');
+    if(status===408||status===429||status>=500)return at('busy');
+    return at('unreachable');
+  }
+  function netFailed(r,url,extra={}){
+    const key=netKey(url);if(!key)return;
+    netLog.bad.set(key,{...classifyNetwork(r,url,extra),payload:!!extra.range,httpAvailable:!!extra.httpAvailable});
+  }
+  function netWorked(url){const key=netKey(url);if(key){netLog.ok.add(key);netLog.bad.delete(key);}}
+  function netSummary(){
+    return {answered:[...netLog.ok].map(k=>new URL(k).hostname).sort(),failed:[...netLog.bad].map(([k,v])=>({host:new URL(k).hostname,scheme:new URL(k).protocol.slice(0,-1),kind:v.kind,status:v.status,filter:v.vendor}))};
+  }
+  // Text the person can send to a filtering provider. It requests access to
+  // Microsoft's servers; it never suggests bypassing or removing the filter.
+  function filterRequestText(found,lang='he'){
+    const lines=found.hosts.length?found.hosts:['Microsoft Store'];
+    if(lang==='en')return ['Hello,','I am downloading an app installer directly from Microsoft\'s official servers, and the filter appears to interrupt it.','Please open these addresses (installation files and app details only, no web pages):',...FILTER_HOSTS.map(h=>'- '+h),'','Addresses that failed for me: '+lines.join(', ')+(found.status?' (HTTP '+found.status+')':''),'Please also allow partial downloads (HTTP Range) and leave the files unmodified, because their digital fingerprint is checked.','Thank you.'].join('\n');
+    return ['שלום,','אני מוריד קובץ התקנה של אפליקציה ישירות מהשרתים הרשמיים של מיקרוסופט, ונראה שהסינון עוצר את ההורדה.','אבקש לפתוח את הכתובות הבאות (קבצי התקנה ופרטי אפליקציות בלבד, ללא דפי גלישה):',...FILTER_HOSTS.map(h=>'- '+h),'','הכתובות שנכשלו אצלי: '+lines.join(', ')+(found.status?' (HTTP '+found.status+')':''),'אבקש גם לאפשר הורדה בחלקים (HTTP Range) ולא לשנות את הקבצים, משום שהכלי בודק את טביעת האצבע הדיגיטלית שלהם.','תודה רבה.'].join('\n');
+  }
+  function explainFailure(message,lang='he',options={}){
+    const L=(he,en)=>lang==='en'?en:he,msg=String(message||''),online=options.online!==false;
+    const bad=[...netLog.bad].map(([k,v])=>({...v,host:new URL(k).hostname}));
+    const of=kind=>bad.filter(x=>x.kind===kind);
+    const card=(kind,title,text,steps,rows=[],more={})=>({kind,title,text,steps,hosts:[...new Set(rows.map(x=>x.host))],status:rows.find(x=>x.status)?.status||0,filter:false,retry:true,...more});
+    const ask=L('לחצו על "העתקת בקשה לספק הסינון" ושלחו את הטקסט לספק הסינון שלכם.','Choose "Copy request for the filtering provider" and send the text to your provider.');
+    const again=L('אחרי שהכתובות ייפתחו, לחצו על "ניסיון חוזר".','Once the addresses are open, choose "Try again".');
+    if(/Download cancelled/.test(msg))return card('cancelled',L('הפעולה בוטלה','Cancelled'),L('לא נשמר קובץ חדש.','No new file was saved.'),[]);
+    if(!online||of('offline').length)return card('offline',L('אין חיבור לאינטרנט','No internet connection'),L('המחשב הזה צריך אינטרנט כדי להוריד את האפליקציה. רק המחשב שבו תתקינו יכול להיות מנותק.','This PC needs internet to download the app. Only the PC you install on can be disconnected.'),[L('בדקו שהאינטרנט עובד ונסו שוב.','Check the connection and try again.')]);
+    if(/SHA-256 mismatch|differ from inspected|not a ZIP|ZIP local header|HTTPS probe/.test(msg)&&!of('blocked').length)return card('modified',L('הקובץ השתנה בדרך','The file changed on the way'),L('הקובץ שהגיע אינו זהה לקובץ המקורי של מיקרוסופט, ולכן לא נשמר. סינון שסורק או משנה קבצים עלול לגרום לכך, וגם תקלה בהורדה.','The received file is not identical to Microsoft\'s original, so it was not saved. A filter that scans or changes files can cause this, and so can a download fault.'),[L('נסו שוב פעם אחת.','Try once more.'),L('אם זה חוזר: ','If it repeats: ')+ask],bad.filter(x=>x.payload),{filter:true});
+    let rows=of('blocked');
+    if(rows.length){
+      const known=FILTER_VENDORS.find(v=>v[1]===rows.find(x=>x.vendor)?.vendor),name=known?L(known[2],known[1]):'';
+      return card('blocked',name?L('הסינון של '+name+' חסם את ההורדה','The '+name+' filter blocked the download'):L('סינון האינטרנט חסם את ההורדה','An internet filter blocked the download'),
+        L('במקום נתונים ממיקרוסופט התקבלה תשובת חסימה. האפליקציה והמחשב שלכם תקינים; צריך רק שספק הסינון יפתח את הכתובות.','A block response arrived instead of Microsoft\'s data. Your app and PC are fine; the filtering provider only needs to open the addresses.'),[ask,again],rows,{filter:true});
+    }
+    rows=of('permission');
+    if(rows.length)return card('permission',L('הדפדפן לא קיבל אישור להתחבר','The browser was not allowed to connect'),L('התוסף שמריץ את הכלי חסם את הגישה לשרת של מיקרוסופט. זו אינה חסימת סינון.','The extension running this tool blocked access to a Microsoft server. This is not an internet filter.'),[L('אם נפתח חלון של Tampermonkey, בחרו לאשר תמיד את הכתובת של מיקרוסופט.','If a Tampermonkey window opens, always allow the Microsoft address.'),L('לאחר מכן לחצו על "ניסיון חוזר".','Then choose "Try again".')],rows);
+    rows=of('certificate');
+    if(rows.length)return card('certificate',L('חסר אישור אבטחה של הסינון','The filter\'s security certificate is missing'),L('הדפדפן אינו מזהה את מי שענה במקום מיקרוסופט. זה קורה בדרך כלל כשתעודת האבטחה של ספק הסינון אינה מותקנת במחשב. ייתכן גם שהשעון במחשב שגוי.','The browser does not recognize who answered in place of Microsoft. This usually means the filtering provider\'s security certificate is not installed. The PC clock may also be wrong.'),[L('בדקו שהתאריך והשעה במחשב נכונים.','Check that the PC date and time are correct.'),L('התקינו את תעודת האבטחה לפי ההוראות באתר של ספק הסינון שלכם.','Install the security certificate using your filtering provider\'s instructions.'),L('סגרו את הדפדפן, פתחו אותו ונסו שוב.','Close and reopen the browser, then try again.')],rows,{filter:true});
+    rows=of('partial');
+    if(rows.length)return card('partial',L('הסינון אינו מאפשר הורדה בחלקים','The filter does not allow partial downloads'),L('הכלי מוריד קבצים גדולים בחלקים קטנים. משהו בדרך, לרוב סינון או שרת מתווך, שולח את כל הקובץ בבת אחת.','Large files are downloaded in small parts. Something on the way, usually a filter or proxy, sends the whole file at once.'),[ask,again],rows,{filter:true});
+    rows=of('redirected');
+    if(rows.length)return card('redirected',L('החיבור הופנה לכתובת אחרת','The connection was sent elsewhere'),L('במקום להגיע למיקרוסופט, החיבור הופנה לאתר אחר. כך פועלים בדרך כלל דף חסימה של סינון או דף כניסה לרשת אלחוטית.','Instead of reaching Microsoft, the connection was sent to another site. A filter\'s block page or a Wi-Fi sign-in page usually works this way.'),[L('ברשת אלחוטית ציבורית: פתחו אתר כלשהו והשלימו את הכניסה לרשת.','On public Wi-Fi: open any site and complete the sign-in.'),ask,again],rows,{filter:true});
+    rows=bad.filter(x=>x.httpAvailable&&['hostname','unreachable'].includes(x.kind));
+    if(rows.length&&!options.httpAllowed&&netLog.ok.size)return card('http',L('צריך אישור לדרך הורדה נוספת','Another download route needs your approval'),L('השרת המאובטח של מיקרוסופט לא ענה כראוי. מיקרוסופט מפרסמת גם כתובת רגילה (HTTP) לאותו קובץ. התוכן בדרך זו אינו מוצפן, אבל הכלי משווה את הקובץ לטביעת האצבע המקורית ודוחה כל שינוי.','Microsoft\'s secure server did not answer properly. Microsoft also publishes a plain address (HTTP) for the same file. Content is not encrypted on the way, but the file is compared with its original fingerprint and any change is rejected.'),[],rows,{action:'http',actionLabel:L('אישור והמשך','Approve and continue')});
+    if(/Windows MinVersion [\d.]+ exceeds target/.test(msg))return card('windows',L('האפליקציה דורשת Windows חדש יותר','The app needs a newer Windows'),L('הגרסה הזו אינה מתאימה לגרסת Windows שנבחרה.','This version does not support the selected Windows version.'),[L('פתחו את "הגדרות מתקדמות" ובדקו שגרסת Windows של המחשב שבו תתקינו נכונה.','Open "Advanced settings" and check the Windows version of the PC you will install on.'),L('אפשר גם לבחור גרסה ישנה יותר של האפליקציה.','You can also choose an older version of the app.')]);
+    if(/Missing, conflicting, or cyclic/.test(msg)&&!bad.some(x=>x.payload&&x.kind!=='missing'))return card('dependencies',L('חסר רכיב שהאפליקציה צריכה','A component the app needs is missing'),L('מיקרוסופט לא סיפקה את כל רכיבי העזר לגרסה הזו, ולכן קובץ ההתקנה לא היה עובד.','Microsoft did not supply every support component for this version, so the installer would not work.'),[L('לחצו על "בחירת גרסה אחרת" ונסו גרסה נוספת.','Choose "Pick another version" and try a different one.')]);
+    if(/not included in this build/.test(msg))return card('build',L('הותקן קובץ חלקי של הכלי','An incomplete copy of this tool is installed'),L('בעותק הזה חסר מנוע ההתקנה. צריך להתקין את הקובץ המוכן ולא את קוד המקור.','This copy has no installer engine. Install the ready-made file rather than the source code.'),[],[],{retry:false});
+    if(of('missing').some(x=>!x.payload)&&/HTTP 404/.test(msg))return card('notfound',L('האפליקציה לא נמצאה בחנות של הארץ הזו','The app is not in this country\'s Store'),L('מיקרוסופט אינה מציגה את האפליקציה בארץ החנות שנבחרה, או שהיא הוסרה.','Microsoft does not list the app in the selected Store country, or it was removed.'),[L('פתחו את "הגדרות מתקדמות", שנו את ארץ החנות ונסו שוב.','Open "Advanced settings", change the Store country and try again.')]);
+    rows=of('busy');
+    if(rows.length)return card('busy',L('השרת של מיקרוסופט עמוס כרגע','Microsoft\'s server is busy'),L('השרת ביקש לנסות מאוחר יותר. בדרך כלל זה עובר מעצמו.','The server asked to try later. This usually resolves itself.'),[L('חכו כמה דקות ונסו שוב.','Wait a few minutes and try again.')],rows);
+    rows=of('unreachable').concat(of('hostname'));
+    if(rows.length){
+      const some=netLog.ok.size>0;
+      return card('unreachable',some?L('ייתכן שסינון האינטרנט עוצר חלק מההורדה','An internet filter may be stopping part of the download'):L('אין תשובה מהשרתים של מיקרוסופט','Microsoft\'s servers did not answer'),
+        some?L('חלק מהשרתים של מיקרוסופט ענו וחלק לא. זה סימן אופייני לסינון, אבל ייתכן שמדובר בתקלה זמנית או בחומת אש.','Some Microsoft servers answered and others did not. That is typical of a filter, but it may be a temporary fault or a firewall.')
+          :L('אף שרת לא ענה. ייתכן שהאינטרנט מנותק, שהסינון חוסם את החנות, או שחומת אש מונעת חיבור.','No server answered. The internet may be down, a filter may block the Store, or a firewall may prevent the connection.'),
+        [L('נסו שוב בעוד דקה.','Try again in a minute.'),L('אם יש לכם סינון: ','If you use a filter: ')+ask],rows,{filter:true});
+    }
+    rows=of('denied');
+    if(rows.length)return card('denied',L('השרת סירב למסור את הקובץ','The server refused to provide the file'),L('ייתכן שהקישור הזמני של מיקרוסופט פג, או שסינון חסם אותו.','Microsoft\'s temporary link may have expired, or a filter blocked it.'),[L('לחצו על "ניסיון חוזר" כדי לקבל קישור חדש.','Choose "Try again" to get a fresh link.'),L('אם זה חוזר ויש לכם סינון: ','If it repeats and you use a filter: ')+ask],rows,{filter:true});
+    if(/QuotaExceeded|disk full|no space/i.test(msg))return card('disk',L('אין מספיק מקום פנוי','Not enough free space'),L('לא ניתן לשמור את הקובץ במקום שנבחר.','The file cannot be saved in the chosen location.'),[L('פנו מקום או בחרו כונן אחר.','Free some space or choose another drive.')]);
+    if(/save picker|showSaveFilePicker|browser cannot/i.test(msg))return card('browser',L('הדפדפן הזה אינו נתמך','This browser is not supported'),L('שמירת קבצים גדולים עובדת ב-Chrome וב-Edge.','Saving large files works in Chrome and Edge.'),[L('פתחו את הדף ב-Chrome או ב-Edge ונסו שם.','Open this page in Chrome or Edge.')],[],{retry:false});
+    return card('other',L('משהו לא הסתדר','Something went wrong'),L('הפעולה נעצרה כדי לא ליצור קובץ פגום.','The process stopped to avoid creating a damaged file.'),[L('נסו שוב. אם זה חוזר, פתחו את "פרטים טכניים", העתיקו את הדוח ושלחו אותו לתמיכה.','Try again. If it repeats, open "Technical details", copy the report and send it for support.')]);
+  }
   const guid = x => typeof x==='string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(x);
   function catalogCategories(body) {
     const product=body?.Product;
@@ -542,11 +643,12 @@ SOFTWARE.
         let handle,stopped=false,abortPending=false,timer,poll;
         const cleanup=()=>{clearTimeout(timer);clearInterval(poll);};
         const abort=()=>{try{handle?.abort();}catch{}};
+        const observe=r=>{if(!stopped&&!cancelled())netFailed(r,url,{range:true,httpAvailable:!http&&!!originalHttpCdn(file.httpUrl)});};
         const stop=msg=>{if(stopped)return;stopped=true;cleanup();abortPending=true;reject(Error(msg));abort();};
-        timer=setTimeout(()=>stop('Range timeout ('+rangeNetworkDetail(null,url)+')'),25000);
+        timer=setTimeout(()=>{observe(null);stop('Range timeout ('+rangeNetworkDetail(null,url)+')');},25000);
         poll=setInterval(()=>{if(cancelled())stop('Download cancelled');},50);
         try{handle=request({method:'GET',url,anonymous:true,redirect:'error',timeout:20000,responseType:'arraybuffer',headers:{Range:'bytes='+offset+'-'+(offset+length-1),'Accept-Encoding':'identity'},
-          onreadystatechange:r=>{if(r.readyState===2&&r.status>0&&r.status!==206)stop('Server did not honor HTTP Range (status '+r.status+')');},
+          onreadystatechange:r=>{if(r.readyState===2&&r.status>0&&r.status!==206){observe(r);stop('Server did not honor HTTP Range (status '+r.status+')');}},
           onprogress:r=>{if(r.loaded>length)stop('Oversized range response');},
           onload:r=>{
             if(stopped)return;
@@ -555,10 +657,10 @@ SOFTWARE.
               // Extension response wrappers need not enumerate their properties.
               const reply={status:r.status,finalUrl:r.finalUrl||(!http?url:null),responseHeaders:r.responseHeaders,response:r.response};
               const bytes=rangeReply(reply,offset,offset+length-1,file.size,http);
-              stopped=true;cleanup();resolve(bytes);
-            }catch(e){stopped=true;cleanup();reject(e);}
+              netWorked(url);stopped=true;cleanup();resolve(bytes);
+            }catch(e){if(r.status!==206)observe(r);stopped=true;cleanup();reject(e);}
           },
-          onerror:r=>stop(payloadNetworkError('Range',r,url)),ontimeout:()=>stop('Range timeout'),onabort:()=>stop('Range aborted')});}catch(e){stop('Range request failed ('+rangeNetworkDetail(e,url)+')');}
+          onerror:r=>{observe(r);stop(payloadNetworkError('Range',r,url));},ontimeout:()=>{observe(null);stop('Range timeout');},onabort:()=>stop('Range aborted')});}catch(e){stop('Range request failed ('+rangeNetworkDetail(e,url)+')');}
         if(abortPending)abort();
       });
     }};
@@ -872,7 +974,16 @@ SOFTWARE.
   }
   function rankingDatePolicy(ranked){
     const dated=ranked.filter(x=>x.updateDate).length;
-    return dated===0?'version-only':dated===ranked.length?'chronological':'manual-mixed';
+    if(dated===0)return 'version-only';
+    if(dated===ranked.length)return 'chronological';
+    // Dates are partial. Dated packages are already ordered; only an undated
+    // one could be newer. Accept the newest dated package when no undated
+    // package has a higher version. Some apps moved from year-style versions
+    // (2019.x) to ordinary ones (11.x), so a year-style leader proves nothing
+    // about an undated package that uses the other style.
+    const top=ranked[0],yearStyle=v=>{const major=version(v)[0];return major>=2000&&major<2100;};
+    if(!top.updateDate||!ranked.every(x=>x.version))return 'manual-mixed';
+    return ranked.every(x=>x.updateDate||compareVersion(top.version,x.version)>=0&&(!yearStyle(top.version)||yearStyle(x.version)))?'agreed':'manual-mixed';
   }
   const testedProducts=Object.freeze({
     '9WZDNCRFJ3PT':'Microsoft.ZuneMusic',
@@ -887,8 +998,11 @@ SOFTWARE.
   async function autoPlan(files,expected,arch,os,notify=()=>{},allowHttp=false,planner=planCandidates,cancelled=()=>false){
     const ranked=rankMainCandidates(files,expected,arch),failures=[],terminalFailures=new Map();
     need(ranked.length>0,'No compatible main package identified');
-    need(rankingDatePolicy(ranked)!=='manual-mixed','Mixed FE3 update dates; choose a main package manually');
-    for(const candidate of ranked.slice(0,5)){
+    const policy=rankingDatePolicy(ranked);
+    need(policy!=='manual-mixed','Mixed FE3 update dates; choose a main package manually');
+    // With partial dates only the agreed package is certain; the order of the
+    // remaining ones is not, so never fall back to them automatically.
+    for(const candidate of ranked.slice(0,policy==='agreed'?1:5)){
       need(!cancelled(),'Download cancelled');
       notify('Checking version '+candidate.version+(candidate.updateDate?' ('+candidate.updateDate.slice(0,7)+')':'')+'…');
       try{
@@ -1369,6 +1483,7 @@ SOFTWARE.
         if(abortRequest){if(reader){try{Promise.resolve(reader.cancel()).catch(()=>{});}catch{}}abort();}
       };
       const fail=e=>{if(closed)return;failure=e;if(rejectRead)rejectRead(e);close();if(!opened)reject(e);};
+      const observe=r=>{if(!closed&&!cancelled())netFailed(r,url,{range:true,httpAvailable:!originalHttpCdn(url)&&!!originalHttpCdn(item.httpUrl)});};
       connectTimer=setTimeout(()=>fail(Error('Stream initialization unavailable')),25000);
       poll=setInterval(()=>{if(cancelled())fail(Error('Download cancelled'));},200);
       const startStream=r=>{
@@ -1398,9 +1513,9 @@ SOFTWARE.
       try{
         handle=request({method:'GET',url,anonymous:true,redirect:'error',responseType:'stream',timeout:0,headers:{Range:'bytes='+start+'-','Accept-Encoding':'identity'},
           onloadstart:startStream,
-          onreadystatechange:r=>{if(!opened&&r.readyState===2&&r.status>0&&r.status!==206&&!(start===0&&r.status===200))fail(Error('Server did not honor HTTP Range (status '+r.status+')'));},
+          onreadystatechange:r=>{if(!opened&&r.readyState===2&&r.status>0&&r.status!==206&&!(start===0&&r.status===200)){observe(r);fail(Error('Server did not honor HTTP Range (status '+r.status+')'));}},
           onload:()=>{if(!opened)fail(Error('Stream initialization unavailable'));},
-          onerror:r=>fail(Error(opened?'Stream network error ('+rangeNetworkDetail(r,url)+')':payloadNetworkError('Stream',r,url))),
+          onerror:r=>{observe(r);fail(Error(opened?'Stream network error ('+rangeNetworkDetail(r,url)+')':payloadNetworkError('Stream',r,url)));},
           ontimeout:()=>fail(Error('Stream idle timeout')),
           onabort:()=>{if(!closed)fail(Error('Stream interrupted'));}});
       }catch(e){fail(Error('Stream initialization unavailable'));}
@@ -1586,13 +1701,13 @@ SOFTWARE.
     const normalized=({amd64:'x64',x64:'x64',x86:'x86',arm64:'arm64',aarch64:'arm64',neutral:'neutral'})[a];
     return !normalized?'unknown':normalized===arch||normalized==='neutral'?'match':'different';
   }
-  const STORE_OFFLINE_INFO='ההתקנה והתלויות מתבצעות באופליין מלא מהקבצים המקומיים. באפליקציות Store חדשות במחשב ללא רישיון מקומי/OEM קודם (כמו Windows Sandbox או LTSC), ייתכן ש-Windows ידרוש חיבור קצר וחד-פעמי לרשת בהפעלה הראשונה לאימות רישיון חינמי; אין צורך בחשבון מיקרוסופט בתרחיש שנבדק.';
-  const WIN32_LICENSE_INFO='ללא תלות ברישוי Microsoft Store (ClipSVC). אופליין מלא אפשרי אם המתקין עצמאי ולא Web Bootstrapper; קישור זה לא נארז או אומת כאן.';
+  const STORE_OFFLINE_INFO='ההתקנה נעשית מהקובץ, בלי חיבור לאינטרנט. בחלק מהאפליקציות, במחשב שאין בו עדיין רישיון מקומי, Windows עשוי לבקש אינטרנט לרגע בפתיחה הראשונה. אין צורך בתשלום או בחשבון לאפליקציות החינמיות שנבדקו.';
+  const WIN32_LICENSE_INFO='מתקין רגיל, שאינו תלוי ברישיון של חנות מיקרוסופט (ClipSVC). ודאו שהוא מלא: יש מתקינים קטנים (Web Bootstrapper) שמורידים את האפליקציה תוך כדי ההתקנה.';
   function renderOfflineNotice(offers,store,win32,recommendation,lang='he'){
     store.hidden=!offers.compatible;store.textContent=store.hidden?'':uiText(STORE_OFFLINE_INFO,lang);
     win32.hidden=!offers.official.length;win32.textContent=win32.hidden?'':uiText(WIN32_LICENSE_INFO,lang);
     recommendation.hidden=!(offers.compatible&&offers.official.some(x=>x.compatibility==='match'));
-    recommendation.textContent=recommendation.hidden?'':uiText('למחשב מנותק לחלוטין: העדף מתקין Win32 עצמאי התואם ליעד, אם זמין.',lang);
+    recommendation.textContent=recommendation.hidden?'':uiText('המחשב לא יתחבר לאינטרנט לעולם? עדיף לבחור במתקין של המפתח שמסומן כמתאים.',lang);
   }
 
   // Optional, bounded lookup of the Microsoft-maintained community catalog.
@@ -1815,7 +1930,7 @@ SOFTWARE.
   function renderEncryptedNotice(offers,warning,details,lang='he'){
     const state=encryptedVisibility(offers);
     warning.hidden=!state.warning;details.hidden=!state.details;
-    warning.textContent=state.warning?uiText('נמצאו חבילות מוצפנות של האפליקציה, ללא חבילה גלויה מתאימה ליעד. אין יצירת EXE עבורן. ייתכן שנדרש רישיון או התקנה דרך החנות.',lang):'';
+    warning.textContent=state.warning?uiText('האפליקציה הזו מוגנת בהצפנה של החנות, ולכן אי אפשר להכין לה קובץ התקנה. אפשר להתקין אותה רק דרך חנות מיקרוסופט.',lang):'';
     details.textContent=state.details?uiText('נמצאו גם חבילות מוצפנות שאינן כלולות במתקין.',lang):'';
   }
   function classifyOffers(installers,files,family,arch){
@@ -2277,12 +2392,12 @@ SOFTWARE.
       "Package discovery failed: "
     ],
     [
-      "למחשב מנותק לחלוטין: העדף מתקין Win32 עצמאי התואם ליעד, אם זמין.",
-      "For a fully disconnected PC, prefer a compatible standalone Win32 installer if available."
+      "המחשב לא יתחבר לאינטרנט לעולם? עדיף לבחור במתקין של המפתח שמסומן כמתאים.",
+      "Will the PC never be online? Prefer the developer installer marked as matching."
     ],
     [
-      "נמצאו חבילות מוצפנות של האפליקציה, ללא חבילה גלויה מתאימה ליעד. אין יצירת EXE עבורן. ייתכן שנדרש רישיון או התקנה דרך החנות.",
-      "Encrypted app packages found without a compatible unencrypted package. EXE creation is unavailable. A license or Store installation may be needed."
+      "האפליקציה הזו מוגנת בהצפנה של החנות, ולכן אי אפשר להכין לה קובץ התקנה. אפשר להתקין אותה רק דרך חנות מיקרוסופט.",
+      "This app is protected by Store encryption, so an installer file cannot be prepared. It can be installed only through Microsoft Store."
     ],
     [
       "נמצאו גם חבילות מוצפנות שאינן כלולות במתקין.",
@@ -2357,12 +2472,12 @@ SOFTWARE.
       "Range chunks"
     ],
     [
-      "ההתקנה והתלויות מתבצעות באופליין מלא מהקבצים המקומיים. באפליקציות Store חדשות במחשב ללא רישיון מקומי/OEM קודם (כמו Windows Sandbox או LTSC), ייתכן ש-Windows ידרוש חיבור קצר וחד-פעמי לרשת בהפעלה הראשונה לאימות רישיון חינמי; אין צורך בחשבון מיקרוסופט בתרחיש שנבדק.",
-      "Installation and included dependencies use local files offline. A new Store app on a PC without cached/OEM entitlement (e.g. Sandbox or LTSC) may need an online license check at first launch. No Microsoft account was needed in the tested scenario."
+      "ההתקנה נעשית מהקובץ, בלי חיבור לאינטרנט. בחלק מהאפליקציות, במחשב שאין בו עדיין רישיון מקומי, Windows עשוי לבקש אינטרנט לרגע בפתיחה הראשונה. אין צורך בתשלום או בחשבון לאפליקציות החינמיות שנבדקו.",
+      "Installation uses the file only, without internet. For some apps, a PC with no local license yet may need a brief online license check at first launch. The free apps tested needed no payment or account."
     ],
     [
-      "ללא תלות ברישוי Microsoft Store (ClipSVC). אופליין מלא אפשרי אם המתקין עצמאי ולא Web Bootstrapper; קישור זה לא נארז או אומת כאן.",
-      "No Microsoft Store licensing dependency (ClipSVC) for installation. Full offline use depends on a standalone installer rather than a web bootstrapper; this link is not packaged or verified here."
+      "מתקין רגיל, שאינו תלוי ברישיון של חנות מיקרוסופט (ClipSVC). ודאו שהוא מלא: יש מתקינים קטנים (Web Bootstrapper) שמורידים את האפליקציה תוך כדי ההתקנה.",
+      "A regular installer that does not depend on Microsoft Store licensing (ClipSVC). Make sure it is complete: some small installers (web bootstrappers) download the app while installing."
     ],
     [
       "יצירת מתקין עצמאי לאפליקציות נתמכות מחנות Microsoft",
@@ -2451,9 +2566,32 @@ SOFTWARE.
     const errorClass=/Download cancelled/.test(msg)?'cancelled':/Mixed FE3 update dates/.test(msg)?'mixed-dates':/status 403/.test(msg)?'range-403':/status 408|Range timeout/.test(msg)?'transport-timeout':/Missing, conflicting, or cyclic/.test(msg)?'dependency-plan':'inspection-or-validation';
     return {errorClass,statusCodes:codes,renewalAttempted:/renewal attempted/.test(msg),renewalFailed:/exact-revision renewal failed/.test(msg)};
   }
+  // Short explanations for every unavoidable technical word, opened from a
+  // small "?" button next to it. Plain text only.
+  const GLOSSARY={
+    exe:[['קובץ התקנה (EXE)','קובץ אחד שמכיל את האפליקציה ואת כל מה שהיא צריכה. מעבירים אותו למחשב אחר, לוחצים פעמיים, והאפליקציה מותקנת.'],['Installer file (EXE)','One file containing the app and what it needs. Copy it to another PC and double-click to install.']],
+    offline:[['התקנה בלי אינטרנט','ההתקנה עצמה נעשית מהקובץ, בלי חיבור. בחלק מהאפליקציות Windows מבקש אינטרנט לרגע קצר בפתיחה הראשונה, כדי לבדוק רישיון חינמי.'],['Installing without internet','Installation uses only the file. For some apps Windows needs internet briefly at first launch, to check a free license.']],
+    arch:[['סוג המעבד','ברוב המחשבים הסוג הוא x64. המחשבים החדשים עם מעבד Snapdragon הם arm64, ומחשבים ישנים מאוד הם x86. אפשר לבדוק בהגדרות Windows, תחת מערכת ואז אודות.'],['Processor type','Most PCs are x64. New Snapdragon PCs are arm64 and very old ones are x86. See Windows Settings, System, About.']],
+    windows:[['גרסת Windows','הגרסה של המחשב שבו תתקינו, לא בהכרח של המחשב הזה. אפשר לבדוק: מקש Windows יחד עם R, ואז להקליד winver.'],['Windows version','The version on the PC you will install on, not necessarily this one. Press Windows+R and type winver to check.']],
+    market:[['ארץ החנות','מיקרוסופט מציגה אפליקציות שונות בארצות שונות. אם אפליקציה לא נמצאת, אפשר לנסות ארצות הברית.'],['Store country','Microsoft offers different apps in different countries. If an app is missing, try United States.']],
+    parts:[['רכיבי עזר','חלקים משותפים של מיקרוסופט שהאפליקציה נשענת עליהם. הכלי מוצא אותם לבד ומכניס אותם לאותו קובץ.'],['Support components','Shared Microsoft parts the app relies on. They are found automatically and included in the same file.']],
+    version:[['גרסת האפליקציה','לפי התאריך שליד הגרסה אפשר לדעת איזו חדשה יותר. אם הגרסה החדשה אינה מתאימה למחשב, אפשר לבחור קודמת.'],['App version','The date next to each version shows which is newer. If the newest does not suit your PC, choose an earlier one.']],
+    http:[['חיבור רגיל (HTTP)','דרך הורדה ישנה שאינה מוצפנת. מי שנמצא ברשת יכול לראות מה הורדתם, אבל לא להחליף את הקובץ בלי שנדע: הכלי בודק את טביעת האצבע שלו ודוחה כל שינוי.'],['Plain connection (HTTP)','An older, unencrypted route. Someone on the network could see what you download but cannot swap the file unnoticed: its fingerprint is checked and any change is rejected.']],
+    sha:[['טביעת אצבע דיגיטלית (SHA-256)','מספר ארוך שמחושב מתוך הקובץ. אם אפילו אות אחת בקובץ משתנה, המספר משתנה. כך יודעים שהקובץ הגיע שלם.'],['Digital fingerprint (SHA-256)','A long number calculated from the file. If even one byte changes, so does the number. This shows the file arrived intact.']],
+    unsigned:[['למה Windows מזהיר?','קובץ ההתקנה נוצר עכשיו במחשב שלכם, ולכן אין עליו חתימה של יצרן מוכר ו-Windows עשוי להציג אזהרה. האפליקציה שבתוכו חתומה, ו-Windows בודק את החתימה בזמן ההתקנה.'],['Why does Windows warn?','The installer was just created on your PC, so it has no known publisher signature and Windows may warn. The app inside is signed, and Windows checks that signature during installation.']],
+    winget:[['מתקין של המפתח (Winget)','Winget הוא מאגר רשמי של מיקרוסופט עם קישורים למתקינים מאתרי המפתחים. לפעמים יש שם גרסה שאינה תלויה בחנות.'],['Developer installer (Winget)','Winget is Microsoft\'s official list of installers from developers\' own sites. Some apps have a version there that does not depend on the Store.']],
+    stream:[['הורדה רציפה','דרך ניסיונית שעשויה להיות מהירה יותר. אם היא לא עובדת, הכלי חוזר לבד לשיטה הרגילה.'],['Continuous download','An experimental route that may be faster. If it fails, the normal method is used automatically.']],
+    filter:[['סינון אינטרנט','שירות שבודק ומסנן את הגלישה, כמו נטפרי, אתרוג או רימון. אם השירות אינו מכיר את כתובות ההורדה של מיקרוסופט, ההורדה נעצרת.'],['Internet filtering','A service that checks and filters browsing. If it does not know Microsoft\'s download addresses, the download stops.']],
+    report:[['דוח אבחון','טקסט קצר שעוזר להבין תקלה. הוא אינו מכיל סיסמאות, קישורים אישיים או פרטים עליכם.'],['Diagnostic report','A short text that helps explain a fault. It contains no passwords, personal links or details about you.']]
+  };
+  function glossaryEntry(term,lang='he'){return GLOSSARY[term]?.[lang==='en'?1:0]||null;}
+  function tipButton(term,lang){
+    const entry=glossaryEntry(term,lang);need(entry,'Unknown glossary term');
+    return '<button type="button" class="tip" data-tip="'+term+'" aria-label="'+(lang==='en'?'What is this: ':'מה זה: ')+entry[0].replace(/"/g,'&quot;')+'" aria-expanded="false">?</button>';
+  }
   const ID='ms-offline-poc';
   let current=null;
-  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,rankingDatePolicy,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,inspectManifestWithRecovery,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,fe3Date,safeInspectReason,encryptedVisibility,renderEncryptedNotice,renderOfflineNotice,officialCompatibility,marketLanguages,safeDisplayName,catalogTitle,namedPlan,installerFileName,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,parseWingetYaml,wingetMatch,wingetInstallerRows,wingetCandidateIds,wingetEndpoint,lookupWinget,wingetHashCommand,catalogPublisher,uiText,uiLanguage,uiDiagnostic,diagnosticPlan,diagnosticDiscovery,diagnosticFailure,refresh};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={productId,endpoints,packageType,parseCatalog,parseManifest,cookieEnvelope,catalogCategories,syncEnvelope,infoEnvelope,digestKey,parseSync,parseLocations,matchLocations,rangeReply,zipDirectory,manifestEntry,inspectPackage,parseAppManifest,parseBundleManifest,compareVersion,solveDependencies,Sha256,ZipWriter,publisherId,packagePlan,buildArchive,httpsCdnCandidate,fileSha256,getJSON,resolveFE3,rangeSource,readCookie,parseXML,requestText,edgeCategories,discoverCatalog,FE3_SECURED,soapFaultCode,originalHttpCdn,payloadUrl,RangeReplay,recordedSource,planCandidates,downloadChunks,rankMainCandidates,rankingDatePolicy,knownProductFamily,autoPlan,rangeBytes,mainChoices,rangeNetworkDetail,probePayload,savePicker,catalogFamilies,selectProductBinding,matchesFamily,targetProfile,deviceAttributes,transientRangeError,readWithRetry,classifyOffers,urlExpired,renewable,renewedPayload,renewPayload,renewalError,streamHeaders,openRangeStream,coalescedStream,transientStreamError,transientNetworkDetail,usableCookie,nativeStub,stubAvailable,verifyStubMachine,lazyDependencyPlan,cancellableWait,cookieFault,withFreshCookieRetry,innerPackageSource,choosePayloadTransport,inspectManifestWithRecovery,eligibleHttpFallback,unsupportedDependencyMessage,archiveManifest,fe3Date,safeInspectReason,encryptedVisibility,renderEncryptedNotice,renderOfflineNotice,officialCompatibility,marketLanguages,safeDisplayName,catalogTitle,namedPlan,installerFileName,resourceQualifiers,resourceInventory,architectureHint,detectTargetArchitecture,parseWingetYaml,wingetMatch,wingetInstallerRows,wingetCandidateIds,wingetEndpoint,lookupWinget,wingetHashCommand,catalogPublisher,uiText,uiLanguage,uiDiagnostic,diagnosticPlan,diagnosticDiscovery,diagnosticFailure,classifyNetwork,explainFailure,filterRequestText,netReset,netFailed,netWorked,netSummary,isWebPage,glossaryEntry,GLOSSARY,refresh};return;}
   function refresh(url=location.href){
     const id=productId(url);
     const lang=uiLanguage(document.defaultView?.navigator?.language,uiPreference||wingetStorage.get('ui-language-v1'));
@@ -2470,97 +2608,156 @@ SOFTWARE.
     host.style.cssText='position:fixed!important;bottom:24px!important;left:24px!important;z-index:2147483647!important;display:block!important';
 
     host.dir=lang==='he'?'rtl':'ltr';host.lang=lang;
+    const L=(he,en)=>lang==='en'?en:he,tip=term=>tipButton(term,lang);
     const shadow=host.attachShadow({mode:'open'});
     shadow.innerHTML=`<style>
-      :host{font:14px "Segoe UI",Arial,sans-serif;}
+      :host{font:15px/1.55 "Segoe UI",Arial,sans-serif;color:#1d2b3a}
       :host([dir="rtl"]){direction:rtl}
       :host([dir="ltr"]){direction:ltr}
       *{box-sizing:border-box}
-      button,select,input{font:inherit;border-radius:8px;border:1px solid #b7c8db;padding:9px}
-      button{background:#1463ad;color:white;cursor:pointer;border-color:#1463ad;font-weight:600}
-      button:disabled{opacity:.48;cursor:default}
-      button.secondary{background:#f4f7fb;color:#214d77;border-color:#cbd9e8}
-      #toggle{box-shadow:0 3px 14px #17365333;padding:12px 18px}
-      section{width:min(440px,calc(100vw - 48px));max-height:78vh;overflow:auto;background:#fff;color:#172b42;border:1px solid #d0dfeb;padding:18px;border-radius:16px;box-shadow:0 12px 42px #17365338}
+      button,select,input{font:inherit;border-radius:10px;border:1px solid #c3d0dd;padding:10px 12px}
+      button{background:#0f6cbd;color:#fff;cursor:pointer;border-color:#0f6cbd;font-weight:600}
+      button:hover:not(:disabled){background:#115ea3}
+      button:disabled{opacity:.5;cursor:default}
+      button.secondary{background:#fff;color:#0f548c;border-color:#b9cbdc}
+      button.secondary:hover:not(:disabled){background:#eef5fb}
+      button.link{background:none;border:0;padding:4px 0;color:#0f548c;text-decoration:underline;font-weight:400}
+      button.link:hover:not(:disabled){background:none;color:#0a3d66}
+      button.tip{inline-size:20px;block-size:20px;min-width:20px;padding:0;border-radius:50%;font-size:12px;line-height:18px;background:#e8f1fa;color:#0f548c;border-color:#b9d3ea;vertical-align:middle;margin-inline-start:4px;position:relative}
+      button.tip::after{content:"";position:absolute;inset:-7px}
+      button.tip:hover:not(:disabled),button.tip[aria-expanded="true"]{background:#0f6cbd;color:#fff}
+      #bubble{position:fixed;z-index:5;width:min(290px,calc(100vw - 24px));background:#1d2b3a;color:#fff;border-radius:12px;padding:12px 14px;box-shadow:0 8px 26px #0005;font-size:13.5px;line-height:1.5}
+      #bubble strong{display:block;margin-bottom:3px;font-size:14px}
+      #toggle{display:block;margin-block-end:12px;box-shadow:0 4px 16px #17365340;padding:13px 20px;border-radius:999px}
+      section{width:min(440px,calc(100vw - 48px));max-height:78vh;overflow:auto;background:#fff;border:1px solid #d5e0ea;padding:20px;border-radius:18px;box-shadow:0 14px 46px #17365338}
       section[hidden],[hidden]{display:none!important}
       header{display:flex;align-items:center;justify-content:space-between;gap:8px}
-      h2{font-size:19px;margin:0}p{line-height:1.55;margin:8px 0}
-      small{color:#526980;font-size:12px}
-      #close{padding:4px 10px;font-size:18px;background:transparent;color:#526980;border:0}
-      .step{border-top:1px solid #e0e8ef;margin-top:14px;padding-top:14px}
-      .stepTitle{display:flex;align-items:center;gap:8px;margin:0 0 9px;font-weight:600}
-      .num{border-radius:50%;background:#e6f1ff;color:#12599c;width:25px;height:25px;display:inline-grid;place-items:center}
+      h2{font-size:21px;line-height:1.3;margin:0}h3{font-size:16px;margin:0}p{margin:8px 0}
+      small,.soft{color:#506477;font-size:13px}
+      .top{display:flex;align-items:center;gap:4px;flex:none}#uiLanguage{padding:4px 6px;font-size:13px;background:#fff;color:#1d2b3a}
+      #close{padding:2px 10px;font-size:22px;line-height:1.2;background:transparent;color:#506477;border:0}
+      .step{border:1px solid #dde6ee;border-radius:14px;margin-top:14px;padding:14px}
+      .stepTitle{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-weight:600;font-size:16px}
+      .num{border-radius:50%;background:#e8f1fa;color:#0f548c;width:27px;height:27px;display:inline-grid;place-items:center;flex:none}
       .wide{width:100%}
-      .actions{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
-      .actions button{flex:1}
-      label.field{display:block;margin:9px 0}label.field select,label.field input{display:block;width:100%;margin-top:4px;background:#fff;color:#172b42;direction:ltr}
-      .warning{background:#fff8e8;border:1px solid #ebd3a4;border-radius:10px;padding:10px;color:#624713;font-size:12px}
-      .warning input{vertical-align:middle}
-      .info{background:#f1f6fb;border-inline-start:3px solid #8baac7;padding:8px 10px;border-radius:6px;color:#36536d;font-size:12px}
-      .positive{color:#176344;font-weight:600;font-size:12px}
-      .summary{padding:12px;background:#f1f6fb;border:1px solid #dce6f0;border-radius:10px;line-height:1.6;overflow-wrap:anywhere}
-      .status{font-size:13px;line-height:1.5;overflow-wrap:anywhere}
-      details{border-top:1px solid #e0e8ef;margin-top:12px;padding-top:10px}
-      summary{cursor:pointer;color:#285579;font-weight:600}
-      pre{direction:ltr;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;font:12px Consolas,monospace;max-height:180px;overflow:auto}
-      progress{width:100%;height:16px;accent-color:#1463ad}
-      #progressText{font-size:12px;direction:ltr;text-align:left;color:#526980}
-      a{color:#005ca8;overflow-wrap:anywhere}
-      button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid #1463ad;outline-offset:2px}
+      .big{padding:13px;font-size:16px}
+      .actions{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 0}
+      .actions button{flex:1 1 auto}
+      label.field{display:block;margin:12px 0}label.field select,label.field input{display:block;width:100%;margin-top:5px;background:#fff;color:#1d2b3a}
+      label.check{display:flex;gap:8px;align-items:flex-start;margin:12px 0}label.check input{margin-top:5px}
+      .warning{background:#fff7e0;border:1px solid #ecd28f;border-radius:12px;padding:12px;color:#5c4407}
+      .info{background:#f1f6fb;border-radius:12px;padding:10px 12px;color:#33495e;font-size:13.5px}
+      .positive{color:#176344;font-weight:600;font-size:13px}
+      .good{background:#eaf7f0;border:1px solid #b5dfc8;border-radius:12px;padding:12px;color:#12492f}
+      .summary{overflow-wrap:anywhere}
+      .box{padding:12px;background:#f6f9fc;border:1px solid #dde6ee;border-radius:12px;overflow-wrap:anywhere;margin-top:10px}
+      .status{overflow-wrap:anywhere}.status:empty,#downloadStatus:empty{display:none}
+      .working::before{content:"";display:inline-block;width:14px;height:14px;border:2px solid #b9d3ea;border-top-color:#0f6cbd;border-radius:50%;margin-inline-end:8px;vertical-align:-2px;animation:turn 1s linear infinite}
+      @keyframes turn{to{transform:rotate(360deg)}}
+      @media (prefers-reduced-motion:reduce){.working::before{animation:none}}
+      #problem{background:#fff6f4;border:1px solid #efc3ba;border-radius:14px;padding:14px;margin-top:14px;color:#4d1f16}
+      #problem h3{color:#8a2413}#problem ol,#nextSteps ol{margin:8px 0;padding-inline-start:22px}#problem li,#nextSteps li{margin:5px 0}
+      #problemHosts{direction:ltr;text-align:left;font:12.5px/1.6 Consolas,monospace;background:#fff;border-radius:8px;padding:8px 10px;margin:8px 0}
+      details{margin-top:14px}
+      summary{cursor:pointer;color:#0f548c;font-weight:600}
+      pre{direction:ltr;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;font:12px Consolas,monospace;max-height:180px;overflow:auto;margin:8px 0}pre:empty{display:none}
+      progress{width:100%;height:14px;accent-color:#0f6cbd}
+      #progressText{color:#506477;font-size:13.5px}
+      a{color:#0f548c;overflow-wrap:anywhere}
+      button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #62a8e5;outline-offset:2px}
     </style>
-    <button id="toggle">יצירת מתקין אופליין</button>
-    <section hidden>
-      <header><h2>מתקין אופליין</h2><button id="close" aria-label="סגור">×</button></header>
-      <small>StorePack Offline · 0.5.48 · Windows</small>
-      <label class="field">שפה / Language <select id="uiLanguage"><option value="he">עברית</option><option value="en">English</option></select></label><small id="languageNote">שינוי שפה מאפס את תוצאות האיתור.</small>
-      <p>יצירת קובץ EXE אחד עם החבילות הנדרשות. התאימות והרישוי תלויים באפליקציה.</p>
-      <div class="step"><div class="stepTitle"><span class="num">1</span> איתור האפליקציה</div>
-        <p id="targetSummary" class="status" role="status">מזהה את סוג מחשב היעד…</p>
-        <button id="check" class="wide" disabled>אתר חבילות בחנות</button>
+    <button id="toggle">${L('הכנת קובץ להתקנה בלי אינטרנט','Prepare an offline installer')}</button>
+    <section hidden aria-labelledby="panelTitle">
+      <header><h2 id="panelTitle">${L('התקנה בלי אינטרנט','Install without internet')}</h2><span class="top"><select id="uiLanguage" aria-label="שפה / Language"><option value="he">עברית</option><option value="en">English</option></select><button id="close" aria-label="סגור">×</button></span></header><small id="languageNote" role="status"></small>
+      <p>${L('הופכים את האפליקציה לקובץ אחד, מעבירים אותו למחשב אחר ומתקינים שם.','Turn this app into one file, move it to another PC and install it there.')}${tip('offline')}</p>
+      <p id="targetSummary" class="info" role="status">${L('מזהה את סוג המחשב…','Detecting the PC type…')}</p>
+      <div class="step"><div class="stepTitle"><span class="num">1</span> ${L('בדיקת האפליקציה','Check the app')}</div>
+        <button id="check" class="wide big" disabled>${L('התחלה','Start')}</button>
         <p id="catalogStatus" class="status" role="status"></p>
-        <div id="officialPanel" class="summary" hidden><strong>מתקינים מקוריים לפי נתוני החנות</strong><p id="win32LicenseInfo" class="positive" hidden></p><p id="win32Recommendation" class="info" role="status" hidden></p><div id="officialLinks"></div></div>
-        <p id="storeLicenseInfo" class="info" role="status" hidden></p>
-        <div id="wingetPanel" class="summary" hidden><button id="wingetSearch" class="secondary wide">חפש מתקין עצמאי מהמפתח (Winget)</button><details><summary>מזהה Winget ידני (לא חובה)</summary><input id="wingetId" dir="ltr" maxlength="120" placeholder="Publisher.Package" aria-label="Winget PackageIdentifier"><small>החיפוש מוגבל לנתיבים מדויקים במאגר הרשמי; גם מזהה ידני מחייב התאמה למטא־דאטה של החנות.</small></details><p id="wingetStatus" class="status" role="status"></p><div id="wingetResults"></div></div>
         <p id="encryptedNotice" class="warning" hidden></p>
       </div>
-      <details><summary>הגדרות ופרטי איתור</summary>
-        <label class="field">שוק <select id="market"><option value="US">ארצות הברית (US)</option><option value="IL">ישראל (IL)</option><option value="GB">בריטניה (GB)</option><option value="CA">קנדה (CA)</option><option value="AU">אוסטרליה (AU)</option><option value="DE">גרמניה (DE)</option><option value="FR">צרפת (FR)</option></select></label>
-        <label class="field">ארכיטקטורת מחשב היעד (ניתן לשנות למחשב אחר) <select id="arch"><option>x64</option><option>x86</option><option>arm64</option></select></label>
-        <label class="field">גרסת Windows <select id="osPreset"><option value="10.0.26100.0">Windows 11 24H2</option><option value="10.0.22631.0">Windows 11 23H2</option><option value="10.0.22621.0">Windows 11 22H2</option><option value="10.0.19045.0">Windows 10 22H2</option><option value="custom">גרסה מותאמת אישית</option></select><input id="os" value="10.0.26100.0" aria-label="מספר גרסת Windows"></label>
-        <p id="encryptedDetails" class="status" hidden></p><pre id="catalogRaw"></pre><div id="links"></div>
-      </details>
+      <div id="problem" role="alert" hidden>
+        <h3><span id="problemTitle"></span><span id="filterTip" hidden>${tip('filter')}</span></h3><p id="problemText"></p><ol id="problemSteps"></ol>
+        <div id="problemHostsBox" hidden><small>${L('הכתובות שלא הגיבו כראוי:','Addresses that did not respond properly:')}</small><div id="problemHosts"></div></div>
+        <div class="actions"><button id="problemAction" hidden></button><button id="retry">${L('ניסיון חוזר','Try again')}</button><button id="copyFilter" class="secondary" hidden>${L('העתקת בקשה לספק הסינון','Copy request for the filtering provider')}</button></div>
+        <small id="problemNote" role="status"></small>
+        <details><summary>${L('פרטים טכניים','Technical details')}</summary><pre id="problemRaw"></pre><button id="copyReport" class="secondary">${L('העתקת דוח לתמיכה','Copy report for support')}</button>${tip('report')}</details>
+      </div>
       <div id="planPanel" hidden>
-        <div class="step"><div class="stepTitle"><span class="num">2</span> בחירת גרסה ותלויות</div>
-          <p class="warning"><label><input type="checkbox" id="allowHttp"> אפשר מעבר ל-HTTP מקורי ממיקרוסופט אם HTTPS נכשל בתעבורה. HTTP אינו מוצפן; אימות SHA-256 חובה.</label></p>
-          <button id="auto" class="wide" hidden>בחר גרסה ותלויות אוטומטית</button>
-          <p id="planSummary" class="summary" role="status">בחר גרסה מתאימה כדי להמשיך.</p>
-          <details id="advanced"><summary>בחירה ידנית ואבחון מתקדם</summary>
-            <label class="field">חבילה ראשית <select id="mainCandidate"></select></label><small id="rankingNote" role="status"></small>
-            
-            
-            <div class="actions"><button id="plan" class="secondary">בדוק תלויות</button><button id="probe" class="secondary">בדיקת חיבור</button></div>
-            <label><input type="checkbox" id="useStream"> הורדה בזרם רציף (ניסיוני; מעבר למקטעים אם אינו נתמך)</label><pre id="probeResult"></pre><pre id="planResult"></pre><button id="copyDiagnostic" class="secondary" title="Copy sanitized diagnostic report">העתק דוח אבחון</button><small id="copyDiagnosticStatus" role="status"></small>
-          </details>
+        <div class="step"><div class="stepTitle"><span class="num">2</span> ${L('התאמה למחשב','Match to the PC')}</div>
+          <p id="planSummary" class="summary" role="status"></p>
+          <button id="auto" class="wide" hidden>${L('מצא לי את הגרסה המתאימה','Find the right version for me')}</button>
+          <button id="changeVersion" type="button" class="link">${L('בחירת גרסה אחרת','Pick another version')}</button>
+          <div id="manualBox" hidden>
+            <label class="field">${L('גרסת האפליקציה','App version')}${tip('version')} <select id="mainCandidate"></select></label><small id="rankingNote" role="status"></small>
+            <div class="actions"><button id="plan" class="secondary">${L('שימוש בגרסה הזו','Use this version')}</button></div>
+          </div>
         </div>
-        <div class="step"><div class="stepTitle"><span class="num">3</span> שמירת המתקין</div>
-          <div class="actions"><button id="save" disabled>הורד קובץ EXE</button><button id="cancel" class="secondary" disabled>ביטול</button></div>
-          <div id="progressPanel" hidden><progress id="downloadProgress" max="100" value="0"></progress><div id="progressText"></div><div id="transportStatus" class="status" dir="ltr"></div></div>
+        <div class="step"><div class="stepTitle"><span class="num">3</span> ${L('שמירת הקובץ','Save the file')}${tip('exe')}</div>
+          <p id="storeLicenseInfo" class="info" role="status" hidden></p>
+          <div class="actions"><button id="save" class="big" disabled>${L('שמירה במחשב','Save to this PC')}</button><button id="cancel" class="secondary" disabled>ביטול</button></div>
+          <div id="progressPanel" hidden><p><progress id="downloadProgress" max="100" value="0" aria-label="${L('התקדמות ההורדה','Download progress')}"></progress></p><div id="progressText"></div></div>
           <p id="downloadStatus" class="status" role="status"></p>
-          <small>המתקין החיצוני אינו חתום. Windows מבצע את בדיקות החתימה והמדיניות של החבילות.</small>
+          <div id="nextSteps" class="good" hidden><h3>${L('הקובץ מוכן. מה עכשיו?','Your file is ready. What next?')}</h3><ol>
+            <li>${L('העתיקו את הקובץ לדיסק און קי או לכונן אחר והעבירו אותו למחשב שבו תתקינו.','Copy the file to a USB drive and take it to the PC you want to install on.')}</li>
+            <li>${L('לחצו עליו פעמיים ובחרו "התקנה".','Double-click it and choose "Install".')}</li>
+            <li>${L('אם Windows מציג אזהרה כחולה, ודאו שזה הקובץ ששמרתם כאן. רק אז בחרו "מידע נוסף" ו"הפעל בכל זאת".','If Windows shows a blue warning, make sure this is the file you saved here. Only then choose "More info" and "Run anyway".')}${tip('unsigned')}</li>
+            <li>${L('אם האפליקציה לא נפתחת בפעם הראשונה, חברו את המחשב לאינטרנט לרגע ופתחו אותה שוב.','If the app does not open the first time, connect the PC to the internet briefly and open it again.')}${tip('offline')}</li>
+          </ol></div>
         </div>
       </div>
+      <details id="otherOptions" hidden><summary>${L('דרכים נוספות להשיג את האפליקציה','Other ways to get this app')}</summary>
+        <div id="officialPanel" class="box" hidden><strong>${L('מתקינים של המפתח שמופיעים בחנות','Developer installers listed in the Store')}</strong><p id="win32LicenseInfo" class="positive" hidden></p><p id="win32Recommendation" class="info" role="status" hidden></p><div id="officialLinks"></div></div>
+        <div id="wingetPanel" class="box" hidden><button id="wingetSearch" class="secondary">${L('חיפוש מתקין באתר המפתח','Look for the developer\'s own installer')}</button>${tip('winget')}<details><summary>מזהה Winget ידני (לא חובה)</summary><input id="wingetId" class="wide" dir="ltr" maxlength="120" placeholder="Publisher.Package" aria-label="Winget PackageIdentifier"><small>החיפוש מוגבל לנתיבים מדויקים במאגר הרשמי; גם מזהה ידני מחייב התאמה למטא־דאטה של החנות.</small></details><p id="wingetStatus" class="status" role="status"></p><div id="wingetResults"></div></div>
+      </details>
+      <details id="settings"><summary>${L('הגדרות מתקדמות','Advanced settings')}</summary>
+        <p class="soft">${L('לרוב אין צורך לשנות כאן דבר. שנו רק אם הקובץ מיועד למחשב אחר.','You rarely need these. Change them only if the file is for a different PC.')}</p>
+        <label class="field">${L('גרסת Windows במחשב שבו תתקינו','Windows on the PC you will install on')}${tip('windows')} <select id="osPreset"><option value="10.0.26100.0">${L('Windows 11 24H2 ומעלה','Windows 11 24H2 or later')}</option><option value="10.0.22631.0">Windows 11 23H2</option><option value="10.0.22621.0">Windows 11 22H2</option><option value="10.0.19045.0">Windows 10 22H2</option><option value="custom">גרסה מותאמת אישית</option></select><input id="os" dir="ltr" value="10.0.26100.0" aria-label="מספר גרסת Windows" hidden></label>
+        <label class="field">${L('סוג המעבד','Processor type')}${tip('arch')} <select id="arch"><option value="x64">${L('x64 – רוב המחשבים','x64 – most PCs')}</option><option value="arm64">${L('arm64 – מחשבי Snapdragon','arm64 – Snapdragon PCs')}</option><option value="x86">${L('x86 – מחשבים ישנים','x86 – older PCs')}</option></select></label>
+        <label class="field">${L('ארץ החנות','Store country')}${tip('market')} <select id="market"><option value="US">ארצות הברית (US)</option><option value="IL">ישראל (IL)</option><option value="GB">בריטניה (GB)</option><option value="CA">קנדה (CA)</option><option value="AU">אוסטרליה (AU)</option><option value="DE">גרמניה (DE)</option><option value="FR">צרפת (FR)</option></select></label>
+        <label class="check"><input type="checkbox" id="allowHttp"><span>${L('לאפשר גם הורדה בחיבור רגיל (HTTP) ממיקרוסופט','Also allow plain (HTTP) downloads from Microsoft')}${tip('http')}</span></label>
+        <label class="check"><input type="checkbox" id="useStream"><span>${L('הורדה רציפה (ניסיוני)','Continuous download (experimental)')}${tip('stream')}</span></label>
+        <details id="advanced"><summary>${L('מידע טכני לתמיכה','Technical information for support')}</summary>
+          <div class="actions"><button id="probe" class="secondary">בדיקת חיבור</button><button id="copyDiagnostic" class="secondary">העתק דוח אבחון</button></div><small id="copyDiagnosticStatus" role="status"></small>
+          <p id="encryptedDetails" class="status" hidden></p><div id="transportStatus" class="status" dir="ltr"></div>
+          <pre id="probeResult"></pre><pre id="planResult"></pre><pre id="catalogRaw"></pre><div id="links"></div>
+        </details>
+      </details>
+      <p class="soft"><span id="toolVersion">StorePack Offline · 0.5.49 · Windows</span><br>${L('פרויקט עצמאי, ללא קשר רשמי למיקרוסופט.','Independent project, not affiliated with Microsoft.')}</p>
+      <div id="bubble" role="tooltip" hidden><strong></strong><span></span></div>
     </section>`;
     localizeStatic(shadow,lang);
+    const bubble=shadow.querySelector('#bubble');let openTip=null;
+    const hideTip=()=>{if(!openTip)return;openTip.setAttribute('aria-expanded','false');openTip.removeAttribute('aria-describedby');openTip=null;bubble.hidden=true;};
+    const showTip=button=>{
+      hideTip();const entry=glossaryEntry(button.dataset.tip,lang);if(!entry)return;
+      bubble.querySelector('strong').textContent=entry[0];bubble.querySelector('span').textContent=entry[1];
+      bubble.hidden=false;openTip=button;button.setAttribute('aria-expanded','true');button.setAttribute('aria-describedby','bubble');
+      const at=button.getBoundingClientRect(),size=bubble.getBoundingClientRect(),view=document.documentElement;
+      const above=at.top-size.height-8;
+      bubble.style.left=Math.max(12,Math.min(view.clientWidth-size.width-12,at.left+at.width/2-size.width/2))+'px';
+      bubble.style.top=(above>=8?above:at.bottom+8)+'px';
+    };
+    // Click works for touch, mouse and keyboard; a tip inside a label must not
+    // toggle the control that the label belongs to.
+    shadow.addEventListener('click',e=>{
+      const button=e.target.closest?.('.tip');
+      if(!button){hideTip();return;}
+      e.preventDefault();if(openTip===button)hideTip();else showTip(button);
+    });
+    shadow.addEventListener('keydown',e=>{if(e.key==='Escape'&&openTip){e.stopPropagation();const b=openTip;hideTip();b.focus();}});
+    shadow.addEventListener('scroll',hideTip,true);
     const languageSelect=shadow.querySelector('#uiLanguage');languageSelect.value=lang;
     const section=shadow.querySelector('section'),check=shadow.querySelector('#check'),out=shadow.querySelector('#catalogRaw'),links=shadow.querySelector('#links');
     shadow.querySelector('#toggle').onclick=()=>{section.hidden=!section.hidden;};
-    shadow.querySelector('#close').onclick=()=>{section.hidden=true;};
+    shadow.querySelector('#close').onclick=()=>{hideTip();section.hidden=true;};
+    const otherOptions=shadow.querySelector('#otherOptions');
     const officialPanel=shadow.querySelector('#officialPanel'),officialLinks=shadow.querySelector('#officialLinks'),encryptedNotice=shadow.querySelector('#encryptedNotice');
     const encryptedDetails=shadow.querySelector('#encryptedDetails');
     const storeLicenseInfo=shadow.querySelector('#storeLicenseInfo'),win32LicenseInfo=shadow.querySelector('#win32LicenseInfo'),win32Recommendation=shadow.querySelector('#win32Recommendation');
     const wingetPanel=shadow.querySelector('#wingetPanel'),wingetSearch=shadow.querySelector('#wingetSearch'),wingetStatus=shadow.querySelector('#wingetStatus'),wingetResults=shadow.querySelector('#wingetResults'),wingetInput=shadow.querySelector('#wingetId');
     let wingetTarget=null,wingetGeneration=0;
-    const clearOffers=()=>{wingetTarget=null;wingetGeneration++;wingetPanel.hidden=true;wingetSearch.disabled=false;wingetStatus.textContent='';wingetResults.replaceChildren();wingetInput.value='';renderOfflineNotice({compatible:0,official:[]},storeLicenseInfo,win32LicenseInfo,win32Recommendation);officialPanel.hidden=true;officialLinks.replaceChildren();encryptedNotice.hidden=true;encryptedNotice.textContent='';encryptedDetails.hidden=true;encryptedDetails.textContent='';};
+    const clearOffers=()=>{wingetTarget=null;wingetGeneration++;otherOptions.hidden=true;otherOptions.open=false;wingetPanel.hidden=true;wingetSearch.disabled=false;wingetStatus.textContent='';wingetResults.replaceChildren();wingetInput.value='';renderOfflineNotice({compatible:0,official:[]},storeLicenseInfo,win32LicenseInfo,win32Recommendation);officialPanel.hidden=true;officialLinks.replaceChildren();encryptedNotice.hidden=true;encryptedNotice.textContent='';encryptedDetails.hidden=true;encryptedDetails.textContent='';};
     const catalogStatus=shadow.querySelector('#catalogStatus'),planSummary=shadow.querySelector('#planSummary'),advanced=shadow.querySelector('#advanced');
     const planPanel=shadow.querySelector('#planPanel'),planSelect=shadow.querySelector('#mainCandidate'),planButton=shadow.querySelector('#plan'),planResult=shadow.querySelector('#planResult');
     const save=shadow.querySelector('#save'),cancel=shadow.querySelector('#cancel'),downloadStatus=shadow.querySelector('#downloadStatus');
@@ -2591,7 +2788,7 @@ SOFTWARE.
       finally{if(attempt===wingetGeneration)wingetSearch.disabled=false;}
     };
     const auto=shadow.querySelector('#auto');let family=null,productTitle='';
-    let candidates=[],ready=null,cancelled=false,busy=false,revision=0,planning=false;
+    let autoReady=false,candidates=[],ready=null,cancelled=false,busy=false,revision=0,planning=false;
     languageSelect.onchange=()=>{
       if(busy||wingetActive){languageSelect.value=lang;shadow.querySelector('#languageNote').textContent=t('הורדה פעילה; לא ניתן להחליף שפה כעת.');return;}
       const chosen=languageSelect.value;if(chosen!=='he'&&chosen!=='en')return;
@@ -2604,46 +2801,95 @@ SOFTWARE.
       next.querySelector('#os').value=os;next.querySelector('#os').dispatchEvent(new Event('change'));
       if(manual){next.querySelector('#arch').value=arch;next.querySelector('#arch').dispatchEvent(new Event('change'));}
     };
-    const invalidate=()=>{revision++;ready=null;reportPlan=null;reportFailure=null;reportProbe=null;save.disabled=true;planSummary.textContent=t('יש לבדוק את הגרסה והתלויות לפני יצירת EXE.');downloadStatus.textContent='';progressPanel.hidden=true;};
-    const showReady=(plan)=>{planSummary.textContent=t('מוכן ליצירת מתקין · ')+ready.length+t(' חבילות · ')+(ready.reduce((a,x)=>a+x.size,0)/1048576).toFixed(1)+' MiB';
-      if(plan?.main?.manifest)planSummary.textContent+=' · '+plan.main.manifest.version+' · '+plan.targetArch+(fe3Date(plan.main.file.updateDate)?' · '+fe3Date(plan.main.file.updateDate).slice(0,10):'');
+    const invalidate=()=>{revision++;ready=null;reportPlan=null;reportFailure=null;reportProbe=null;save.disabled=true;working(planSummary,L('לחצו כדי שנמצא את הגרסה המתאימה.','Let us find the right version.'),false);working(downloadStatus,'');progressPanel.hidden=true;nextSteps.hidden=true;hideProblem();auto.hidden=!autoReady;};
+    const showReady=(plan)=>{
+      const manifest=plan?.main?.manifest,count=ready.length-1,megabytes=ready.reduce((a,x)=>a+x.size,0)/1048576;
+      const size=megabytes>=1024?(megabytes/1024).toFixed(1)+' GB':Math.max(1,Math.round(megabytes))+' MB';
+      working(planSummary,'✓ '+L('נמצאה גרסה מתאימה','A suitable version was found')+(manifest?': '+manifest.version:'')+'. '+
+        (count===0?L('לא נדרשים רכיבי עזר. ','No support components needed. '):count===1?L('יחד עם רכיב עזר אחד. ','With one support component. '):L('יחד עם '+count+' רכיבי עזר. ','With '+count+' support components. '))+
+        L('גודל ההורדה: ','Download size: ')+size+'.',false);
+      const tipHolder=document.createElement('span');tipHolder.innerHTML=tipButton('parts',lang);planSummary.append(tipHolder);
       const inv=plan?.resourceInventory;
-      if(inv){
-        const langs=[...new Set([...inv.application.languages,...inv.embedded.flatMap(x=>x.languages)])].sort();
-        if(inv.embedded.length)planSummary.textContent+=' · '+inv.embedded.length+t(' חבילות משאבים בתוך ה-Bundle; ניתן לבחור בהתקנת כל המשאבים בחלון ההתקנה');
-        if(langs.length)planSummary.textContent+=t(' · שפות שזוהו: ')+langs.slice(0,12).join(', ')+(langs.length>12?'…':'');
-        if(inv.missing.length||inv.separate.length)planSummary.textContent+=t(' · משאבים חיצוניים או חסרים אינם מותקנים בגרסה זו; ייתכן שחסרה שפה או תצוגה.');
-      }
+      if(inv&&(inv.missing.length||inv.separate.length))planSummary.append(' '+L('ייתכן שחלק מהשפות לא ייכללו.','Some languages may not be included.'));
+      auto.hidden=true;hideProblem();
     };
     let reportDiscovery=null,reportPlan=null,reportProbe=null,reportFailure=null;
     const copyDiagnostic=shadow.querySelector('#copyDiagnostic'),copyDiagnosticStatus=shadow.querySelector('#copyDiagnosticStatus');
     copyDiagnostic.title=t('העתק דוח אבחון');
     copyDiagnostic.onclick=async()=>{
-      const value=JSON.stringify({productId:id,discovery:reportDiscovery,plan:reportPlan,probe:reportProbe,failure:reportFailure},null,2);
+      const value=reportText();
       try{await document.defaultView.navigator.clipboard.writeText(value);copyDiagnosticStatus.textContent=t('הועתק');}
       catch{planResult.textContent=value;copyDiagnosticStatus.textContent=t('העתקה נכשלה');}
     };
-    const planNotice=msg=>{planSummary.textContent=uiDiagnostic(msg,lang);};
+    const problem=shadow.querySelector('#problem'),retry=shadow.querySelector('#retry'),problemAction=shadow.querySelector('#problemAction'),copyFilter=shadow.querySelector('#copyFilter'),problemNote=shadow.querySelector('#problemNote');
+    const manualBox=shadow.querySelector('#manualBox'),changeVersion=shadow.querySelector('#changeVersion'),nextSteps=shadow.querySelector('#nextSteps');
+    let retryStep=null,approvedStep=null;
+    const working=(el,text,active=true)=>{el.classList.toggle('working',active&&!!text);el.textContent=text||'';};
+    const hideProblem=()=>{problem.hidden=true;retryStep=null;approvedStep=null;problemNote.textContent='';};
+    const reportText=()=>JSON.stringify({version:shadow.querySelector('#toolVersion').textContent,productId:id,discovery:reportDiscovery,plan:reportPlan,probe:reportProbe,failure:reportFailure,network:netSummary()},null,2);
+    const copyText=async(text,note)=>{
+      try{await document.defaultView.navigator.clipboard.writeText(text);note.textContent=L('הועתק. אפשר להדביק בהודעה או במייל.','Copied. Paste it into a message or email.');}
+      catch{shadow.querySelector('#problemRaw').textContent=text;problem.querySelector('details').open=true;note.textContent=L('ההעתקה נכשלה. הטקסט מופיע למטה להעתקה ידנית.','Copy failed. The text is shown below to copy by hand.');}
+    };
+    const showProblem=(message,again,approved=again)=>{
+      const found=explainFailure(message,lang,{online:document.defaultView?.navigator?.onLine,httpAllowed:shadow.querySelector('#allowHttp').checked});
+      const steps=shadow.querySelector('#problemSteps');
+      shadow.querySelector('#problemTitle').textContent=found.title;
+      shadow.querySelector('#problemText').textContent=found.text;
+      steps.replaceChildren(...found.steps.map(x=>{const li=document.createElement('li');li.textContent=x;return li;}));steps.hidden=!found.steps.length;
+      shadow.querySelector('#problemHosts').replaceChildren(...found.hosts.map(x=>{const row=document.createElement('div');row.textContent=x;return row;}));
+      shadow.querySelector('#problemHostsBox').hidden=!found.hosts.length||!found.filter;
+      shadow.querySelector('#problemRaw').textContent=String(message||'')+'\n\n'+JSON.stringify(netSummary(),null,2);
+      shadow.querySelector('#filterTip').hidden=!found.filter&&found.kind!=='http';shadow.querySelector('#filterTip .tip').dataset.tip=found.kind==='http'?'http':'filter';
+      problem.querySelector('details').open=false;problemNote.textContent='';
+      retryStep=again;approvedStep=approved;retry.hidden=!found.retry||!again;retry.className=found.action?'secondary':'';
+      problemAction.hidden=!found.action;problemAction.textContent=found.actionLabel||'';
+      copyFilter.hidden=!found.filter;copyFilter.onclick=()=>copyText(filterRequestText(found,lang),problemNote);
+      problem.dataset.kind=found.kind;problem.hidden=false;problem.scrollIntoView?.({block:'nearest'});
+    };
+    retry.onclick=async()=>{const again=retryStep;if(busy||!again)return;hideProblem();await again();};
+    shadow.querySelector('#copyReport').onclick=()=>copyText(reportText(),problemNote);
+    // Plain HTTP is enabled only by an explicit, informed click. The extension
+    // build additionally asks the browser for its own permission here.
+    problemAction.onclick=async()=>{
+      const next=approvedStep,http=shadow.querySelector('#allowHttp');if(busy||!next)return;
+      problemAction.disabled=true;
+      try{
+        if(!http.checked){http.checked=true;http.dispatchEvent(new Event('change'));}
+        while(http.disabled&&host.isConnected)await new Promise(resolve=>setTimeout(resolve,100));
+      }finally{problemAction.disabled=false;}
+      if(!host.isConnected||busy)return;
+      if(!http.checked){problem.hidden=false;approvedStep=next;problemNote.textContent=L('האישור לא ניתן, ולכן ההורדה לא המשיכה.','Approval was not given, so the download did not continue.');return;}
+      hideProblem();await next();
+    };
+    const planNotice=msg=>{
+      const text=String(msg||'');
+      if(/^(?:Checking version|Inspecting) /.test(text))working(planSummary,L('בודק את הגרסה ומחפש רכיבי עזר…','Checking the version and finding support components…'));
+      else working(planSummary,uiDiagnostic(text,lang),false);
+    };
+    const startButton=again=>{check.textContent=again?L('בדיקה מחדש','Check again'):L('התחלה','Start');check.className=again?'wide secondary':'wide big';};
+    changeVersion.onclick=()=>{manualBox.hidden=!manualBox.hidden;};
     for(const el of [planSelect,shadow.querySelector('#arch'),shadow.querySelector('#os'),shadow.querySelector('#allowHttp')])el.addEventListener('change',invalidate);
-    shadow.querySelector('#market').addEventListener('change',()=>{invalidate();clearOffers();candidates=[];family=null;planPanel.hidden=true;catalogStatus.textContent=t('השוק השתנה. יש לאתר חבילות מחדש.');});
+    shadow.querySelector('#market').addEventListener('change',()=>{autoReady=false;startButton(false);invalidate();clearOffers();candidates=[];family=null;planPanel.hidden=true;working(catalogStatus,L('ארץ החנות השתנתה. לחצו על "התחלה".','Store country changed. Choose "Start".'),false);});
     function refreshChoices(){
       planSelect.replaceChildren();
       const indexes=mainChoices(candidates,family,shadow.querySelector('#arch').value);
-      const policy=rankingDatePolicy(indexes.map(i=>({updateDate:fe3Date(candidates[i].updateDate)})));
-      shadow.querySelector('#rankingNote').textContent=!family?t('זיהוי משפחה חסר — בחירה ידנית.'):!indexes.length?'':policy==='chronological'?t('מיון לפי תאריך עדכון FE3 ולאחר מכן מספר גרסה.'):policy==='manual-mixed'?t('חלק מתאריכי FE3 חסרים. לא ניתן לקבוע מהי הגרסה החדשה ביותר; בחר חבילה ידנית.'):t('חסרים תאריכי FE3 — מיון לפי מספר גרסה; סדר העדכניות אינו ידוע.');
+      const policy=!family?'version-only':rankingDatePolicy(rankMainCandidates(candidates,family,shadow.querySelector('#arch').value));
+      shadow.querySelector('#rankingNote').textContent=!indexes.length?'':policy==='chronological'||policy==='agreed'?L('הגרסה החדשה ביותר מופיעה ראשונה.','The newest version is listed first.'):L('לחלק מהגרסאות חסר תאריך, ולכן הסדר אינו בהכרח מהחדש לישן.','Some versions have no date, so the order is not necessarily newest first.');
       for(const index of indexes){
         const f=candidates[index],option=document.createElement('option');
-        option.value=String(index);option.textContent=(f.identifier||f.name)+(fe3Date(f.updateDate)?' · '+fe3Date(f.updateDate).slice(0,10):' · '+t('תאריך לא ידוע'));planSelect.append(option);
+        option.value=String(index);option.title=f.identifier||f.name;option.textContent=(family&&validFullName(f.identifier)?f.identifier.split('_')[1]:f.identifier||f.name)+' · '+(fe3Date(f.updateDate)?fe3Date(f.updateDate).slice(0,10):t('תאריך לא ידוע'));planSelect.append(option);
       }
       planPanel.hidden=!candidates.length;
       planButton.disabled=busy||!planSelect.options.length;
-      auto.hidden=!family||!planSelect.options.length||policy==='manual-mixed';
-      if(family&&!planSelect.options.length&&candidates.length)planNotice(t('לא נמצאה חבילה ראשית מתאימה לארכיטקטורה שנבחרה.'));
-      if(!family||policy==='manual-mixed')advanced.open=true;
+      autoReady=!!family&&!!planSelect.options.length&&policy!=='manual-mixed';auto.hidden=!autoReady;
+      manualBox.hidden=autoReady;changeVersion.hidden=!autoReady;
+      if(candidates.length&&!planSelect.options.length){planNotice(L('אין גרסה שמתאימה לסוג המעבד שנבחר. אפשר לשנות אותו בהגדרות המתקדמות.','No version matches the selected processor type. You can change it in Advanced settings.'));manualBox.hidden=true;}
+      else if(!autoReady)planNotice(L('לא ברור איזו גרסה היא החדשה ביותר. בחרו מהרשימה את הגרסה עם התאריך המאוחר ביותר. אם היא לא מתאימה, נסו אחרת.','It is unclear which version is newest. Pick the one with the latest date from the list. If it does not suit your PC, try another.'));
     }
     const resetTarget=()=>{
-      clearOffers();candidates=[];family=null;planSelect.replaceChildren();planPanel.hidden=true;
-      catalogStatus.textContent=t('יעד Windows השתנה. יש לאתר חבילות מחדש.');
+      autoReady=false;startButton(false);invalidate();clearOffers();candidates=[];family=null;planSelect.replaceChildren();planPanel.hidden=true;
+      if(catalogStatus.textContent)working(catalogStatus,L('ההגדרות השתנו. לחצו שוב על "התחלה".','Settings changed. Choose "Start" again.'),false);
     };
     const archSelect=shadow.querySelector('#arch'),targetSummary=shadow.querySelector('#targetSummary');
     let archManual=false;
@@ -2653,7 +2899,13 @@ SOFTWARE.
     const available=arch=>!EMBEDDED_STUB||stubAvailable(arch);
     const showTarget=(arch,source)=>{
       const hint=source==='manual'?t('בחירה ידנית'):source==='hints'?t('זוהה אוטומטית'):source==='estimated'?t('זיהוי משוער'):t('ברירת מחדל — נא לוודא התאמה');
-      targetSummary.textContent=t('מחשב היעד: ')+arch.toUpperCase()+' · '+hint+t('. אפשר לשנות בהגדרות.');
+      const names={x64:L('מחשב רגיל','standard PC'),arm64:L('מחשב Snapdragon','Snapdragon PC'),x86:L('מחשב ישן','older PC')};
+      const picked=osPreset.value==='custom'?'Windows '+osInput.value:osPreset.selectedOptions[0].textContent;
+      targetSummary.textContent=L('הקובץ יתאים ל: ','The file will suit: ')+picked+', '+names[arch]+' ('+arch.toUpperCase()+'). ';
+      targetSummary.title=hint;
+      const change=document.createElement('button');change.type='button';change.className='link';change.textContent=L('מיועד למחשב אחר? שינוי','For a different PC? Change');
+      change.onclick=()=>{const settings=shadow.querySelector('#settings');settings.open=true;settings.scrollIntoView({block:'nearest'});osPreset.focus();};
+      targetSummary.append(change);
     };
     archSelect.addEventListener('change',()=>{
       archManual=true;manualTargetArch=archSelect.value;resetTarget();showTarget(archSelect.value,'manual');if(!busy)check.disabled=false;
@@ -2665,8 +2917,8 @@ SOFTWARE.
       archSelect.value=selected;showTarget(selected,selected===result.arch?result.source:'default');check.disabled=false;
     };
     const osInput=shadow.querySelector('#os'),osPreset=shadow.querySelector('#osPreset');
-    osPreset.addEventListener('change',()=>{if(osPreset.value!=='custom'){osInput.value=osPreset.value;osInput.dispatchEvent(new Event('change'));}else osInput.focus();});
-    osInput.addEventListener('change',()=>{osPreset.value=[...osPreset.options].some(o=>o.value===osInput.value)?osInput.value:'custom';resetTarget();});
+    osPreset.addEventListener('change',()=>{if(osPreset.value!=='custom'){osInput.value=osPreset.value;osInput.dispatchEvent(new Event('change'));}else{osInput.hidden=false;osInput.focus();}});
+    osInput.addEventListener('change',()=>{osPreset.value=[...osPreset.options].some(o=>o.value===osInput.value)?osInput.value:'custom';osInput.hidden=osPreset.value!=='custom';resetTarget();if(!check.disabled)showTarget(archSelect.value,archManual?'manual':'default');});
     const probeButton=shadow.querySelector('#probe'),probeResult=shadow.querySelector('#probeResult');
     probeButton.onclick=async()=>{
       if(busy||!planSelect.options.length)return;
@@ -2679,14 +2931,15 @@ SOFTWARE.
       }catch(e){reportFailure=diagnosticFailure(e.message);probeResult.textContent=JSON.stringify(reportFailure,null,2);}
       finally{busy=false;probeButton.disabled=false;check.disabled=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;}
     };
-    cancel.onclick=()=>{cancelled=true;cancel.disabled=true;downloadStatus.textContent=t(planning?'מבטל את בדיקת החבילות…':'מבטל את ההורדה…');};
+    cancel.onclick=()=>{cancelled=true;cancel.disabled=true;working(downloadStatus,planning?L('מבטל את הבדיקה…','Cancelling the check…'):t('מבטל את ההורדה…'));};
     save.onclick=async()=>{
       if(!ready||busy)return;busy=true;
       const selected=ready,useStream=shadow.querySelector('#useStream').checked,targetArch=shadow.querySelector('#arch').value;
       const controls=[...shadow.querySelectorAll('select,input')];const previous=controls.map(el=>el.disabled);controls.forEach(el=>el.disabled=true);
+      hideProblem();netLog.bad.clear();nextSteps.hidden=true;
       progressPanel.hidden=false;progressBar.value=0;progressText.textContent='';transportStatus.textContent='';
-      const started=performance.now();
-      let stub;
+      const begun=performance.now();
+      let stub,failure=null;
       save.disabled=true;check.disabled=true;planButton.disabled=true;auto.disabled=true;cancel.disabled=false;cancelled=false;
       let sink;
       const leave=e=>{e.preventDefault();e.returnValue='';};
@@ -2702,22 +2955,32 @@ SOFTWARE.
         sink=await handle.createWritable();
         need(!stopped(),'Download cancelled');
         await buildArchive(sink,stub,selected,(item,notify,cancelled)=>downloadChunks(item,notify,cancelled,{stream:useStream,onTransport:e=>{transportStatus.textContent=uiDiagnostic(e.mode,lang)+' · offset '+e.offset+' bytes';}}),(msg,progress)=>{
-          downloadStatus.textContent=uiDiagnostic(msg,lang);
           if(!progress)return;
+          const part=selected.findIndex(x=>x.identity===progress.identity);
+          working(downloadStatus,part===0?L('מוריד את האפליקציה. אפשר להמשיך לעבוד, רק לא לסגור את הדף.','Downloading the app. Keep this page open.'):part>0?L('מוריד רכיב עזר '+part+' מתוך '+(selected.length-1)+'…','Downloading support component '+part+' of '+(selected.length-1)+'…'):t('מסיים שמירה…'));
           const pct=progress.total?Math.min(100,Math.floor(progress.received/progress.total*100)):0;
-          const elapsed=Math.max(1,(performance.now()-started)/1000);
-          const mib=n=>(n/1048576).toFixed(1);
+          const elapsed=Math.max(1,(performance.now()-begun)/1000),mb=n=>Math.round(n/1048576),speed=progress.received/elapsed;
+          const left=speed>0?Math.ceil((progress.total-progress.received)/speed):0;
           progressBar.value=pct;
-          progressText.textContent=pct+'% · '+mib(progress.received)+' / '+mib(progress.total)+' MiB · '+mib(progress.received/elapsed)+t(' MiB/s בממוצע');
+          progressText.textContent=pct+'% · '+mb(progress.received)+L(' מתוך ',' of ')+mb(progress.total)+' MB'+
+            (elapsed>5&&left>0?' · '+(left<60?L('פחות מדקה לסיום','less than a minute left'):L('עוד כ-'+Math.ceil(left/60)+' דקות','about '+Math.ceil(left/60)+' min left')):'');
         },stopped);
         need(!stopped(),'Download cancelled');
-        cancel.disabled=true;downloadStatus.textContent=t('מסיים שמירה…');
-        await sink.close();sink=null;progressBar.value=100;downloadStatus.textContent=t('קובץ ההתקנה נשמר. Windows יבדוק את החתימות, הרישוי והתאימות.');
-      }catch(e){if(sink)await sink.abort().catch(()=>{});downloadStatus.textContent=e.name==='AbortError'?t('השמירה בוטלה. לא נשמר מתקין חדש.'):t('השמירה נכשלה: ')+(e.name?e.name+': ':'')+uiDiagnostic(e.message,lang);}
+        cancel.disabled=true;working(downloadStatus,t('מסיים שמירה…'));
+        await sink.close();sink=null;progressBar.value=100;progressPanel.hidden=true;
+        working(downloadStatus,'✓ '+L('הקובץ נשמר: ','File saved: ')+fileName,false);nextSteps.hidden=false;nextSteps.scrollIntoView?.({block:'nearest'});
+      }catch(e){
+        if(sink)await sink.abort().catch(()=>{});
+        progressPanel.hidden=true;
+        if(e.name==='AbortError'||cancelled||e.message==='Download cancelled')working(downloadStatus,t('השמירה בוטלה. לא נשמר מתקין חדש.'),false);
+        else{working(downloadStatus,'');reportFailure=diagnosticFailure(e.message);failure=(e.name&&e.name!=='Error'?e.name+': ':'')+e.message;}
+      }
       finally{pageWindow.removeEventListener('beforeunload',leave);controls.forEach((el,i)=>el.disabled=previous[i]);busy=false;cancel.disabled=true;check.disabled=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;save.disabled=ready!==selected;}
+      if(failure&&host.isConnected)showProblem(failure,()=>save.onclick(),()=>autoReady?auto.onclick():planButton.onclick());
     };
     planButton.onclick=async()=>{
-      if(busy)return;busy=true;auto.disabled=true;invalidate();const attempt=revision;planButton.disabled=true;check.disabled=true;planning=true;cancelled=false;cancel.disabled=false;planNotice(t('קורא את נתוני החבילות…'));
+      if(busy)return;busy=true;auto.disabled=true;invalidate();const attempt=revision;planButton.disabled=true;check.disabled=true;planning=true;cancelled=false;cancel.disabled=false;netLog.bad.clear();planNotice('Inspecting ');
+      let failure=null;
       try{
         const selection={index:Number(planSelect.value),arch:shadow.querySelector('#arch').value,os:shadow.querySelector('#os').value,http:shadow.querySelector('#allowHttp').checked};
         need(planSelect.options.length>0,'No compatible main package');
@@ -2725,15 +2988,26 @@ SOFTWARE.
         if(family)need(matchesFamily(plan.main.file.identifier,family)&&plan.main.manifest.name.toLowerCase()===family.split('_')[0].toLowerCase(),'Main package identity mismatch');
         need(revision===attempt&&host.isConnected&&productId(location.href)===id&&selection.index===Number(planSelect.value)&&selection.arch===shadow.querySelector('#arch').value&&selection.os===shadow.querySelector('#os').value&&selection.http===shadow.querySelector('#allowHttp').checked,'Selection changed during inspection; repeat the check');
         reportPlan=diagnosticPlan(plan);reportFailure=null;planResult.textContent=JSON.stringify(reportPlan,null,2);
-        try{need(stubAvailable(selection.arch),'Native installer for this target is not included in this build');need(!plan.warnings.length,'Uninspected candidates; review before packaging');ready=packagePlan(namedPlan(plan,productTitle,family));save.disabled=false;showReady(plan);downloadStatus.textContent=t('המתקין מוכן ליצירה. התאימות והרישוי ייבדקו ב-Windows.');}catch(e){downloadStatus.textContent=t('לא ניתן ליצור מתקין: ')+uiDiagnostic(e.message,lang);}
-      }catch(e){reportPlan=null;reportFailure=diagnosticFailure(e.message);planResult.textContent=JSON.stringify(reportFailure,null,2);planNotice(t('בדיקת התלויות נכשלה: ')+e.message);advanced.open=true;}
+        need(stubAvailable(selection.arch),'Native installer for this target is not included in this build');need(!plan.warnings.length,'Uninspected candidates; review before packaging');
+        ready=packagePlan(namedPlan(plan,productTitle,family));save.disabled=false;showReady(plan);
+      }catch(e){failure=e;}
       finally{planning=false;cancel.disabled=true;busy=false;planButton.disabled=!planSelect.options.length;auto.disabled=false;check.disabled=false;}
+      if(failure)planFailed(failure,attempt,()=>planButton.onclick());
+    };
+    const planFailed=(e,attempt,again)=>{
+      ready=null;save.disabled=true;
+      if(!host.isConnected||revision!==attempt)return;
+      if(cancelled||e.message==='Download cancelled'){planNotice(L('הבדיקה בוטלה.','Check cancelled.'));return;}
+      if(!reportPlan||!/not included in this build/.test(e.message))reportPlan=null;
+      reportFailure=diagnosticFailure(e.message);planResult.textContent=JSON.stringify(reportFailure,null,2);
+      planNotice(L('עדיין לא נמצאה גרסה שאפשר לשמור.','No version is ready to save yet.'));showProblem(e.message,again);
     };
     auto.onclick=async()=>{
       if(busy||!family)return;busy=true;invalidate();const attempt=revision;
-      auto.disabled=true;planButton.disabled=true;check.disabled=true;planning=true;cancelled=false;cancel.disabled=false;
+      auto.disabled=true;planButton.disabled=true;check.disabled=true;planning=true;cancelled=false;cancel.disabled=false;netLog.bad.clear();planNotice('Checking version ');
       const arch=shadow.querySelector('#arch'),os=shadow.querySelector('#os'),http=shadow.querySelector('#allowHttp'),market=shadow.querySelector('#market');
       const target={arch:arch.value,os:os.value,http:http.checked,main:planSelect.value,market:market.value};
+      let failure=null;
       try{
         need(stubAvailable(target.arch),'Native installer for this target is not included in this build');
         const result=await autoPlan(candidates,family,target.arch,target.os,planNotice,target.http,undefined,()=>cancelled||revision!==attempt||!host.isConnected);
@@ -2741,12 +3015,12 @@ SOFTWARE.
         planSelect.value=String(result.candidate.index);
         ready=packagePlan(namedPlan(result.plan,productTitle,family));save.disabled=false;showReady(result.plan);
         reportPlan=diagnosticPlan(result.plan);reportFailure=null;planResult.textContent=JSON.stringify(reportPlan,null,2);
-        downloadStatus.textContent=t('המתקין מוכן ליצירה. התקנה ללא אינטרנט טרם אומתה.');
-      }catch(e){reportPlan=null;reportFailure=diagnosticFailure(e.message);planResult.textContent=JSON.stringify(reportFailure,null,2);planNotice(t('בחירה אוטומטית נכשלה: ')+e.message);advanced.open=true;}
+      }catch(e){failure=e;}
       finally{planning=false;cancel.disabled=true;busy=false;auto.disabled=false;planButton.disabled=!planSelect.options.length;check.disabled=false;}
+      if(failure)planFailed(failure,attempt,()=>auto.onclick());
     };
     check.onclick=async()=>{
-      if(busy)return;busy=true;invalidate();const attempt=revision;check.disabled=true;catalogStatus.textContent=t('מאתר חבילות במיקרוסופט…');out.textContent=t('Checking Microsoft endpoints…');links.replaceChildren();clearOffers();planPanel.hidden=true;planSelect.replaceChildren();planResult.textContent='';candidates=[];family=null;
+      if(busy)return;busy=true;autoReady=false;invalidate();const attempt=revision;let failure=null;netReset();startButton(false);check.disabled=true;working(catalogStatus,L('מחפש את האפליקציה אצל מיקרוסופט…','Looking up the app at Microsoft…'));out.textContent=t('Checking Microsoft endpoints…');links.replaceChildren();clearOffers();planPanel.hidden=true;planSelect.replaceChildren();planResult.textContent='';candidates=[];family=null;
       try{
         const urls=endpoints(id,shadow.querySelector('#market').value);
         const market=shadow.querySelector('#market').value;
@@ -2762,6 +3036,7 @@ SOFTWARE.
         wingetTarget={id,family,publisher:r[0].status==='fulfilled'?r[0].value.publisher||'':'',title:r[0].status==='fulfilled'?r[0].value.title||'':'',arch:target.arch};
         wingetPanel.hidden=!(offers.compatible||!offers.official.length);
         officialPanel.hidden=!offers.official.length;
+        otherOptions.hidden=false;otherOptions.open=!offers.compatible&&!!offers.official.length;
         renderOfflineNotice(offers,storeLicenseInfo,win32LicenseInfo,win32Recommendation,lang);
         for(const item of offers.official){
           const a=document.createElement('a');a.href=item.url;a.target='_blank';a.rel='noopener noreferrer';
@@ -2778,20 +3053,24 @@ SOFTWARE.
           officialLinks.append(row);
         }
         renderEncryptedNotice(offers,encryptedNotice,encryptedDetails,lang);
-        candidates=offers.main;
+        candidates=offers.main;startButton(offers.compatible>0);
         refreshChoices();
         if(offers.encryptedOnly)planPanel.hidden=true;
-        if(offers.compatible&&!offers.encryptedOnly)catalogStatus.textContent=t('נמצאו חבילות מועמדות ליצירת מתקין.');
-        else if(offers.official.length)catalogStatus.textContent=t('נמצאו קישורים למתקינים מקוריים.');
-        else if(offers.encryptedOnly)catalogStatus.textContent=t('לא ניתן ליצור מתקין עבור החבילות המוצפנות.');
-        else if(r[2].status!=='fulfilled')catalogStatus.textContent=t('איתור חבילות נכשל. אפשר לעיין בפרטי האיתור.');
-        else catalogStatus.textContent=t('לא נמצאו חבילות מתאימות ליצירת מתקין.');
-        if(!family&&candidates.length)planNotice(t('לא זוהתה משפחת חבילות חד-משמעית (')+binding.source+t('). יש לבחור ידנית.'));
+        const name=r[0].status==='fulfilled'?r[0].value.title||'':'';
+        if(offers.compatible&&!offers.encryptedOnly)working(catalogStatus,'✓ '+(name?L('נמצאה האפליקציה: ','App found: ')+name:L('האפליקציה נמצאה.','App found.')),false);
+        else if(offers.encryptedOnly)working(catalogStatus,'');
+        else if(offers.official.length)working(catalogStatus,L('את האפליקציה הזו מורידים ישירות מהמפתח. הקישורים מופיעים למטה.','This app is downloaded directly from its developer. The links are below.'),false);
+        else if(r[2].status!=='fulfilled'){working(catalogStatus,'');failure=r[2].reason?.message||'Unknown failure';}
+        else working(catalogStatus,L('לא נמצא קובץ שאפשר להוריד לאפליקציה הזו. אפשר לנסות ארץ חנות אחרת בהגדרות המתקדמות.','No downloadable file was found for this app. You can try another Store country in Advanced settings.'),false);
         if(r[2].status==='fulfilled')for(const f of r[2].value.files){
           if(!f.url)continue;
           const a=document.createElement('a');a.href=f.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=(f.identifier||f.name)+' – candidate, not verified for offline install';links.append(a,document.createElement('br'));
         }
-      }catch(e){reportFailure=diagnosticFailure(e.message);out.textContent=JSON.stringify(reportFailure,null,2);catalogStatus.textContent=t('איתור החבילות נכשל: ')+uiDiagnostic(e.message,lang);}finally{busy=false;check.disabled=false;planButton.disabled=!planSelect.options.length;}
+      }catch(e){reportFailure=diagnosticFailure(e.message);out.textContent=JSON.stringify(reportFailure,null,2);working(catalogStatus,'');failure=e.message;}finally{busy=false;check.disabled=false;planButton.disabled=!planSelect.options.length;}
+      if(!host.isConnected||revision!==attempt)return;
+      if(failure){reportFailure=diagnosticFailure(failure);showProblem(failure,()=>check.onclick());return;}
+      // One click covers the whole preparation. Saving stays a separate click.
+      if(autoReady&&!planPanel.hidden)await auto.onclick();
     };
     document.documentElement.append(host);
     if(manualTargetArch&&available(manualTargetArch))applyTarget({arch:manualTargetArch,source:'manual'});

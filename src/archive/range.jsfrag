@@ -73,11 +73,12 @@
         let handle,stopped=false,abortPending=false,timer,poll;
         const cleanup=()=>{clearTimeout(timer);clearInterval(poll);};
         const abort=()=>{try{handle?.abort();}catch{}};
+        const observe=r=>{if(!stopped&&!cancelled())netFailed(r,url,{range:true,httpAvailable:!http&&!!originalHttpCdn(file.httpUrl)});};
         const stop=msg=>{if(stopped)return;stopped=true;cleanup();abortPending=true;reject(Error(msg));abort();};
-        timer=setTimeout(()=>stop('Range timeout ('+rangeNetworkDetail(null,url)+')'),25000);
+        timer=setTimeout(()=>{observe(null);stop('Range timeout ('+rangeNetworkDetail(null,url)+')');},25000);
         poll=setInterval(()=>{if(cancelled())stop('Download cancelled');},50);
         try{handle=request({method:'GET',url,anonymous:true,redirect:'error',timeout:20000,responseType:'arraybuffer',headers:{Range:'bytes='+offset+'-'+(offset+length-1),'Accept-Encoding':'identity'},
-          onreadystatechange:r=>{if(r.readyState===2&&r.status>0&&r.status!==206)stop('Server did not honor HTTP Range (status '+r.status+')');},
+          onreadystatechange:r=>{if(r.readyState===2&&r.status>0&&r.status!==206){observe(r);stop('Server did not honor HTTP Range (status '+r.status+')');}},
           onprogress:r=>{if(r.loaded>length)stop('Oversized range response');},
           onload:r=>{
             if(stopped)return;
@@ -86,10 +87,10 @@
               // Extension response wrappers need not enumerate their properties.
               const reply={status:r.status,finalUrl:r.finalUrl||(!http?url:null),responseHeaders:r.responseHeaders,response:r.response};
               const bytes=rangeReply(reply,offset,offset+length-1,file.size,http);
-              stopped=true;cleanup();resolve(bytes);
-            }catch(e){stopped=true;cleanup();reject(e);}
+              netWorked(url);stopped=true;cleanup();resolve(bytes);
+            }catch(e){if(r.status!==206)observe(r);stopped=true;cleanup();reject(e);}
           },
-          onerror:r=>stop(payloadNetworkError('Range',r,url)),ontimeout:()=>stop('Range timeout'),onabort:()=>stop('Range aborted')});}catch(e){stop('Range request failed ('+rangeNetworkDetail(e,url)+')');}
+          onerror:r=>{observe(r);stop(payloadNetworkError('Range',r,url));},ontimeout:()=>{observe(null);stop('Range timeout');},onabort:()=>stop('Range aborted')});}catch(e){stop('Range request failed ('+rangeNetworkDetail(e,url)+')');}
         if(abortPending)abort();
       });
     }};

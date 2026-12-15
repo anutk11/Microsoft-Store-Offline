@@ -1,6 +1,6 @@
 # StorePack Offline
 
-**0.5.48 RC2 — published release candidate, not a stable release. RC3 is under review.**
+**0.5.49 RC1 — review candidate, not a stable release. The last published release is v0.5.48-rc2.**
 
 An independent project, not affiliated with or endorsed by Microsoft. A single Tampermonkey userscript creates a standalone offline EXE for compatible Microsoft Store packages. It does not need a private server or a separately installed helper. Windows still enforces package trust, licensing and deployment policy.
 

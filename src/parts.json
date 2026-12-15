@@ -3,6 +3,7 @@
   "scope-open.jsfrag",
   "catalog/core.jsfrag",
   "fe3/request.jsfrag",
+  "net/diagnosis.jsfrag",
   "catalog/discovery.jsfrag",
   "fe3/profile.jsfrag",
   "fe3/protocol.jsfrag",

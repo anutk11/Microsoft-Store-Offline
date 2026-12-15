@@ -401,8 +401,8 @@ static const wchar_t* signatureName(std::optional<PackageSignatureKind> kind) no
 static constexpr wchar_t storeLicenseCli[]=L"Note: First launch of this Store-signed app on machines without a cached/OEM Store license may require brief online reactive licensing (ClipSVC).";
 static constexpr wchar_t storeLicenseCliHe[]=L"הערה: הפעלה ראשונה של אפליקציית Store חתומה עשויה לדרוש חיבור לרשת לבדיקת רישיון בהיעדר רישיון מקומי או OEM (ClipSVC).";
 static const wchar_t* storeLicenseGui(){
-    return tr(L"Installation succeeded. First launch of this Store-signed application may require a brief online Windows license check if there is no cached/OEM entitlement.",
-        L"ההתקנה הצליחה. הפעלה ראשונה של אפליקציה חתומת Store עשויה לדרוש חיבור קצר לרשת לבדיקת רישיון Windows, אם אין רישיון מקומי או OEM.");
+    return tr(L"If the app does not open the first time, connect this PC to the internet briefly and open it again. Windows checks its license then.",
+        L"אם האפליקציה לא נפתחת בפעם הראשונה, חברו את המחשב לאינטרנט לרגע ופתחו אותה שוב. Windows בודק אז את הרישיון.");
 }
 static int deploy(const std::vector<Uri>& uris,const std::vector<Identity>& identities,bool bundle=false,bool allResources=false){
     require(!uris.empty()&&uris.size()==identities.size(),"Deployment identity count mismatch");
@@ -498,19 +498,34 @@ static HRESULT showTask(const wchar_t* heading,const std::wstring& body,const st
     }
     return TaskDialogIndirect(&config,&result,nullptr,allResources);
 }
+static std::wstring shortIdentity(const std::wstring& full){
+    const auto first=full.find(L'_');
+    if(first==std::wstring::npos)return full;
+    const auto second=full.find(L'_',first+1);
+    return full.substr(0,first)+L" "+full.substr(first+1,second==std::wstring::npos?second:second-first-1);
+}
+// Only a plain leading "CN=name," form is shortened; anything else is shown whole.
+static std::wstring shortPublisher(const std::wstring& publisher){
+    if(publisher.rfind(L"CN=",0)!=0||publisher.find(L'"')!=std::wstring::npos||publisher.find(L'\\')!=std::wstring::npos)return publisher;
+    const auto comma=publisher.find(L',');
+    const auto name=publisher.substr(3,comma==std::wstring::npos?comma:comma-3);
+    return name.empty()?publisher:name;
+}
 static bool confirmGui(const std::vector<Identity>& ids,const std::wstring& label={},bool* allResources=nullptr){
     require(!ids.empty(),"No main package");
     std::wstring body;
-    if(!label.empty())body=std::wstring(tr(L"Display name (untrusted label): ",L"שם תצוגה (לא מאומת כאמין): "))+label+L"\n\n";
-    body+=std::wstring(tr(L"Package: ",L"חבילה: "))+ids.front().full+L"\n"+
-        tr(L"Publisher (manifest): ",L"מפרסם (מניפסט): ")+ids.front().publisher+L"\n\n"+
-        tr(L"Included dependencies: ",L"תלויות כלולות: ")+std::to_wstring(ids.size()-1)+L"\n\n"+
-        tr(L"The outer installer is unsigned. Windows checks package signatures, licensing and policy. Continue only if you trust the source.",
-           L"המתקין החיצוני אינו חתום. Windows בודק את חתימות החבילות, הרישוי והמדיניות. יש להמשיך רק אם מקור הקובץ אמין בעיניך.");
-    std::wstring details;
+    // The label comes from the unsigned outer file. Always show the package
+    // identity and manifest publisher next to it, never the label alone.
+    if(!label.empty())body=std::wstring(tr(L"App (name as written in this file): ",L"אפליקציה (השם כפי שנכתב בקובץ): "))+label+L"\n";
+    body+=std::wstring(tr(L"Identity and version: ",L"מזהה וגרסה: "))+shortIdentity(ids.front().full)+L"\n"+
+        tr(L"Publisher: ",L"מפרסם: ")+shortPublisher(ids.front().publisher)+L"\n"+
+        tr(L"Support components included: ",L"רכיבי עזר כלולים: ")+std::to_wstring(ids.size()-1)+L"\n\n"+
+        tr(L"This installer was prepared on a personal PC, so it is not signed. Continue only if you know who prepared it. Windows will check the signature of the app itself during installation.",
+           L"קובץ ההתקנה הוכן במחשב אישי ולכן אינו חתום. המשיכו רק אם אתם יודעים מי הכין אותו. Windows יבדוק את החתימה של האפליקציה עצמה בזמן ההתקנה.");
+    std::wstring details=std::wstring(tr(L"Publisher (manifest): ",L"מפרסם (מניפסט): "))+ids.front().publisher.substr(0,1024)+L"\n\n";
     for(const auto& id:ids){if(details.size()+id.full.size()+2>8192){details+=L"...";break;}details+=id.full+L"\n";}
     int result=IDCANCEL;
-    const auto heading=tr(L"Install for the current Windows user?",L"התקנה עבור משתמש Windows הנוכחי?");
+    const auto heading=tr(L"Install this app?",L"להתקין את האפליקציה?");
     BOOL selected=FALSE;
     if(allResources)*allResources=false;
     if(SUCCEEDED(showTask(heading,body,details,true,false,result,allResources?&selected:nullptr))){
@@ -522,7 +537,7 @@ static bool confirmGui(const std::vector<Identity>& ids,const std::wstring& labe
 static void showOutcome(int code,uint32_t hr,const std::wstring& detail){
     const bool error=code!=0;
     const auto heading=error?tr(L"Installation did not complete",L"ההתקנה לא הושלמה"):tr(L"Installation completed",L"ההתקנה הושלמה");
-    std::wstring body=error?friendlyError(hr):tr(L"Open the application from the Start menu.",L"ניתן לפתוח את האפליקציה מתפריט ההתחלה.");
+    std::wstring body=error?friendlyError(hr):tr(L"The app is now in the Start menu.",L"האפליקציה נמצאת עכשיו בתפריט ההתחלה.");
     if(!error&&installedSignature==PackageSignatureKind::Store)body+=std::wstring(L"\n\n")+storeLicenseGui();
     auto diagnostic=detail+L"\n"+deploymentDiagnostic;
     if(diagnostic.size()>8192)diagnostic.resize(8192);
@@ -548,6 +563,8 @@ static void selfTest(){
     require(friendlyError(0x800704CFu).find(L"network")!=std::wstring::npos,"English network diagnostic");
     hebrewUi=originalLanguage;
     const Identity app{L"App",L"CN=Test",false,false},framework{L"Framework",L"CN=Test",true,false},resourceIdentity{L"Resource",L"CN=Test",false,true};
+    require(shortIdentity(L"Example.App_1.2.3.4_x64__abc")==L"Example.App 1.2.3.4"&&shortIdentity(L"App")==L"App","short identity");
+    require(shortPublisher(L"CN=Example Corp, O=Other")==L"Example Corp"&&shortPublisher(L"CN=\"A, B\", O=X")==L"CN=\"A, B\", O=X"&&shortPublisher(L"O=X, CN=Y")==L"O=X, CN=Y","short publisher never hides an unusual name");
     require(validDeploymentRoles({app})&&validDeploymentRoles({app,framework})&&!validDeploymentRoles({framework})&&!validDeploymentRoles({app,app})&&!validDeploymentRoles({app,resourceIdentity})&&!validDeploymentRoles({}),"deployment role validation");
     require(boundedProgress(0)==0&&boundedProgress(62)==62&&boundedProgress(100)==100&&boundedProgress(999)==100,"progress bounds");
     require(hashValid(std::wstring(64,L'A'))&&!hashValid(L"bad"),"hash input test");
