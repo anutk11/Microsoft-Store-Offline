@@ -181,24 +181,7 @@ try {
     $report.stages.FIRST_LAUNCH=if($report.launchObserved){'PASS'}else{'FAIL'}
     if (-not $report.launchObserved) {
         $observed=Read-Host 'Optional observed launch HRESULT (0x followed by 8 hex digits; otherwise press Enter)'
-        if ($observed -match '^0x[0-9a-fA-F]{8}
-    $functionAnswer=Read-Host 'Did you exercise a core app function successfully while offline? Type YES to confirm'
-    Assert-Isolated
-    $report.functionalObserved=($functionAnswer -ceq 'YES')
-    $report.stages.FUNCTIONAL=if($report.functionalObserved){'PASS'}else{'FAIL'}
-    if (-not $report.functionalObserved) { throw 'Offline function was not confirmed.' }
-    $report.status='passed'
-} catch {
-    $report.error='Acceptance gate failed; inspect local stage states and exit codes.'
-} finally {
-    $report.finishedUtc=[DateTime]::UtcNow.ToString('o')
-    $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $ReportPath -Encoding UTF8
-    Write-Host "Report: $ReportPath"
-    Write-Host "Result: $($report.status)"
-}
-if ($report.status -ne 'passed') { exit 1 }
-exit 0
-) { $report.launchHResult=$observed }
+        if ($observed -match '^0x[0-9a-fA-F]{8}$') { $report.launchHResult=$observed }
         throw 'Application launch was not confirmed.'
     }
     $functionAnswer=Read-Host 'Did you exercise a core app function successfully while offline? Type YES to confirm'
