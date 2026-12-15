@@ -7,6 +7,7 @@ param(
     [string]$ReportPath = (Join-Path $env:TEMP 'MSO-offline-report.json'),
     [switch]$DisposableVM,
     [ValidateSet('CleanAbsent','ExistingSameOrOlder','NewerInstalledPreflightOnly','NegativePreflight')][string]$Scenario = 'CleanAbsent',
+    [ValidateSet('Hash','Identity','Target','Roles')][string]$ExpectedRejection,
     [switch]$RequireMissingFramework,
     [ValidateSet('Any','Missing','OlderOnly','NewerPresent')][string]$FrameworkScenario='Any',
     [switch]$AllBundleResources,
@@ -31,6 +32,18 @@ $report = [ordered]@{
     stages=(New-StageEvidence)
     frameworkScenario=$FrameworkScenario; requireMissingFramework=[bool]$RequireMissingFramework
     allBundleResources=[bool]$AllBundleResources; expectedResourceFullNames=$ExpectedResourceFullNames
+}
+function Test-ExpectedRejection {
+    param($Result,[string]$Reason)
+    $messages=@{
+        Hash='Embedded SHA-256 mismatch'
+        Identity='Embedded package identity mismatch'
+        Target='Installer target does not match native engine'
+        Roles='Invalid deployment roles: main must be an application and dependencies must be standalone frameworks'
+    }
+    return ($messages.ContainsKey($Reason) -and $Result.ExitCode -eq 2 -and
+        $Result.Stdout -notmatch 'EMBEDDED_PREFLIGHT_PASS|INSTALL_SUCCESS' -and
+        ([string]$Result.Stderr).Trim() -ceq $messages[$Reason])
 }
 function Assert-Isolated {
     $active = @(Get-NetAdapter -IncludeHidden -ErrorAction Stop | Where-Object {
@@ -83,7 +96,7 @@ function FrameworkEvidence {
         $matches=@($sameFamily | Where-Object { [version]$_.Version -ge $min })
         $newer=@($sameFamily | Where-Object { [version]$_.Version -gt $min })
         $older=@($sameFamily | Where-Object { [version]$_.Version -lt $min })
-        [pscustomobject]@{Requested=$id; CompatibleIdentityPresent=($matches.Count -gt 0); Matches=@($matches | ForEach-Object {$_.PackageFullName}); OlderOnly=($older.Count -gt 0 -and -not $matches.Count); NewerPresent=($newer.Count -gt 0); Inventory=@($sameFamily | Select-Object PackageFullName,Version,Status)}
+        [pscustomobject]@{Requested=$id; Absent=($sameFamily.Count -eq 0); HealthyCompatiblePresent=(@($matches | Where-Object { [string]$_.Status -eq 'Ok' }).Count -gt 0); CompatibleIdentityPresent=($matches.Count -gt 0); Matches=@($matches | ForEach-Object {$_.PackageFullName}); OlderOnly=($older.Count -gt 0 -and -not $matches.Count); NewerPresent=($newer.Count -gt 0); Inventory=@($sameFamily | Select-Object PackageFullName,Version,Status)}
     }
 }
 function Current-Resources {
@@ -108,6 +121,8 @@ try {
     if ($Scenario -eq 'CleanAbsent' -and $before.Count) { throw 'App already registered. Use a clean test user/VM snapshot without the target app.' }
     if ($Scenario -in @('ExistingSameOrOlder','NewerInstalledPreflightOnly') -and -not $before.Count) { throw 'Scenario requires an existing app on a disposable VM.' }
     if ($Scenario -eq 'NegativePreflight' -and ($AllBundleResources -or $RequireMissingFramework)) { throw 'Negative preflight cannot assert deployment or resource results.' }
+    if (($Scenario -eq 'NegativePreflight') -ne [bool]$ExpectedRejection) { throw 'Specify ExpectedRejection only and always for negative fixtures.' }
+    if ($Scenario -eq 'NegativePreflight') { $report.expectedRejection=$ExpectedRejection }
     $report.resourcesBefore=@(Current-Resources)
     if ($AllBundleResources -and -not $ExpectedResourceFullNames.Count) { throw 'Specify expected resource full names from independently inspected signed bundle.' }
     foreach($resource in $ExpectedResourceFullNames){
@@ -121,7 +136,7 @@ try {
     $pass=($code -eq 0 -and ($out -join [Environment]::NewLine) -match 'EMBEDDED_PREFLIGHT_PASS')
     $report.stages.NATIVE_PREFLIGHT=if($pass){'PASS'}else{'FAIL'}
     if ($Scenario -eq 'NegativePreflight') {
-        if ($pass) { throw 'Negative fixture unexpectedly passed preflight.' }
+        if (-not (Test-ExpectedRejection $result $ExpectedRejection)) { throw 'Expected native rejection was not observed.' }
         $report.status='expected-preflight-rejection'
         exit 0
     }
@@ -141,7 +156,7 @@ try {
     if ($newer.Count) { throw 'Refusing to attempt downgrade of existing application.' }
     $dependencies=@($report.packageIdentities | Select-Object -Skip 1)
     $report.frameworksBefore=@(FrameworkEvidence -Identities $dependencies)
-    $report.missingFrameworkCountBefore=@($report.frameworksBefore | Where-Object {-not $_.CompatibleIdentityPresent}).Count
+    $report.missingFrameworkCountBefore=@($report.frameworksBefore | Where-Object {$_.Absent}).Count
     if (($RequireMissingFramework -or $FrameworkScenario -eq 'Missing') -and $report.missingFrameworkCountBefore -eq 0) { throw 'No absent compatible framework identity; use a different clean snapshot.' }
     if ($FrameworkScenario -eq 'OlderOnly' -and -not @($report.frameworksBefore | Where-Object {$_.OlderOnly}).Count) { throw 'No required framework has only older installed versions.' }
     if ($FrameworkScenario -eq 'NewerPresent' -and -not @($report.frameworksBefore | Where-Object {$_.NewerPresent}).Count) { throw 'No required framework has a newer installed version.' }
@@ -163,7 +178,7 @@ try {
     if (-not $after.Count) { throw 'Application not registered after deployment.' }
     if (-not @($after | Where-Object { [version]$_.Version -eq $requestedVersion -and $_.Status.ToString() -eq 'Ok' }).Count) { throw 'Requested version and healthy package registration not verified.' }
     $report.frameworksAfter=@(FrameworkEvidence -Identities $dependencies)
-    if (@($report.frameworksAfter | Where-Object {-not $_.CompatibleIdentityPresent}).Count) { throw 'Required compatible framework identity not registered after deployment.' }
+    if (@($report.frameworksAfter | Where-Object {-not $_.HealthyCompatiblePresent}).Count) { throw 'Healthy compatible framework not registered after deployment.' }
     $report.resourcesAfter=@(Current-Resources)
     $report.missingExpectedResources=@($ExpectedResourceFullNames | Where-Object {$_ -notin $report.resourcesAfter})
     if($report.missingExpectedResources.Count){throw 'Expected resource package registration not verified.'}

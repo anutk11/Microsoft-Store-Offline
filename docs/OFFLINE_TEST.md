@@ -76,16 +76,16 @@ reinstallation or update, use `-Scenario ExistingSameOrOlder` on a disposable VM
 the app already present. A newer installed main version is never forcibly downgraded;
 `-Scenario NewerInstalledPreflightOnly` records preflight without deploying. For an
 intentionally corrupted or wrong-architecture **project-controlled fixture** transferred
-with its independently recorded SHA-256, use `-Scenario NegativePreflight`; success
-means expected rejection, not deployment. No removal or security policy alteration.
+with its independently recorded SHA-256, use `-Scenario NegativePreflight -ExpectedRejection Hash` for an embedded digest mismatch. Other supported reasons are `Identity`, `Target` (manifest versus engine), and `Roles`. Only exit 2 with the corresponding native message and no success marker counts. A crash, unrelated error or missing output fails the scenario. No removal or security policy alteration.
 
 A real VM remains necessary for missing/older/newer dependency behavior, registration,
 reinstallation, licensing failure and launch/function. CI parses the harness and tests
-the subprocess helper only; it does not run the VM scenarios.
+process capture, negative rejection and synthetic framework inventories; it does not run the VM scenarios.
 
 For framework-specific snapshots, `-FrameworkScenario Missing`, `OlderOnly`,
 or `NewerPresent` checks the read-only before inventory and refuses deployment if
 the expected case is absent. Inventory includes same-family/publisher/architecture
 older and newer framework versions and status, not only compatible identities.
+Missing requires zero matching family/publisher/architecture entries. Older-only installations are counted separately. After deployment every requested framework must have a compatible version with Status Ok.
 No framework is uninstalled or downgraded to manufacture the scenario.
 If first launch fails, an optional exact HRESULT can be recorded without raw logs.
