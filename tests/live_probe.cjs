@@ -25,6 +25,22 @@ function diagnosticCode(e){
 }
 // Independently probe TLS handshakes without SOAP, redirects, credentials or
 // trust exceptions. Do not print certificates, environment paths or raw errors.
+// On Linux compare Node with the system OpenSSL verifier, independently.
+// No shell, application data, chain dump or trust overrides. Export only
+// numeric diagnostics from failed verification, never subprocess text.
+function systemVerifier(host){
+ const child=spawnSync('openssl',['s_client','-brief','-connect',host+':443',
+  '-servername',host,'-verify_hostname',host,'-verify_return_error'],{
+  input:'',encoding:'utf8',timeout:15000,killSignal:'SIGKILL',maxBuffer:65536
+ });
+ if(child.error)return {ok:false,code:diagnosticCode(child.error)};
+ const output=String(child.stderr||'')+'\n'+String(child.stdout||'');
+ const error=/^verify error:num=(\d{1,4}):/m.exec(output);
+ const depth=/^depth=(\d{1,3})\b/m.exec(output);
+ if(child.status===0&&!error&&/^Verification: OK\s*$/m.test(output))return {ok:true};
+ return {ok:false,exit:child.status,verifyError:error?Number(error[1]):null,
+  depth:depth?Number(depth[1]):null};
+}
 async function tlsDiagnostics(){
  const tls=require('node:tls'),os=require('node:os');
  const trustCounts={};
@@ -49,6 +65,9 @@ async function tlsDiagnostics(){
    socket.once('error',e=>done({ok:false,code:diagnosticCode(e)}));
   }catch(e){done({ok:false,code:diagnosticCode(e)});}
  })));
+ if(process.platform==='linux'){
+  for(const row of results)row.systemOpenSSL=systemVerifier(row.host);
+ }
  return {environment,results};
 }
 async function transport(o){
