@@ -4,6 +4,7 @@ Historical implementation checkpoints, not claims of present-day compatibility. 
 
 ## 0.5.48 RC3 review (unreleased)
 
+- Identify both CI preview ZIPs by commit, record their channel and verify compressed native engine content in both packagers.
 - Preserve chronological ordering when FE3 dates are partial; require manual choice for mixed dates, and document version-only fallback.
 - Recover exact-revision payload URLs during inspection, discard partial proof, bound retries, and cancel manual/automatic inspection.
 - Replace raw diagnostic JSON with allowlisted evidence fields; copy a sanitized report.

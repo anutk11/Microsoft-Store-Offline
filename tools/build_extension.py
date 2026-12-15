@@ -1,8 +1,7 @@
 """Build a standalone MV3 extension from the verified universal userscript."""
 import argparse
-import base64
-import struct
-import zlib
+import os
+from distribution import build_identity, ci_tag, verified_engine
 import hashlib
 import importlib.util
 import json
@@ -84,18 +83,8 @@ def main():
     if not a.fixture:
         (dest/"engines").mkdir()
         resources={}
-        machines={"x64":(0x8664,0x20b),"x86":(0x14c,0x10b),"arm64":(0xaa64,0x20b)}
         for arch,e in sorted(engines.items()):
-            packed=base64.b64decode(e["base64"],validate=True)
-            if e["encoding"]!="deflate-raw" or not 64<=e["size"]<8*1024*1024 or not 0<len(packed)<=8*1024*1024:
-                raise ValueError("Invalid engine metadata")
-            dec=zlib.decompressobj(-15)
-            binary=dec.decompress(packed,e["size"]+1)
-            if not dec.eof or dec.unused_data or dec.unconsumed_tail or len(binary)!=e["size"] or hashlib.sha256(binary).hexdigest()!=e["sha256"]:
-                raise ValueError("Engine digest/size mismatch")
-            pe=struct.unpack_from("<I",binary,60)[0]
-            if binary[:2]!=b"MZ" or not 64<=pe<=len(binary)-26 or binary[pe:pe+4]!=b"PE\0\0" or (struct.unpack_from("<H",binary,pe+4)[0],struct.unpack_from("<H",binary,pe+24)[0])!=machines[arch]:
-                raise ValueError("Engine architecture mismatch")
+            packed=verified_engine(arch,e)
             resource=f"engines/{arch}.deflate"
             (dest/resource).write_bytes(packed)
             resources[arch]={"encoding":"deflate-raw","resource":resource,"packedSize":len(packed),"size":e["size"],"sha256":e["sha256"]}
@@ -108,7 +97,17 @@ def main():
     for size in (16,32,48,128):(dest/"icons"/f"{size}.png").write_bytes(icon.png(size))
     if a.fixture:
         print("EXTENSION_FIXTURE_READY");return
-    target=a.out/f"StorePack-Offline-{version[0]}-mv3.zip"
+    label=canonical+"-local"
+    if os.environ.get("GITHUB_ACTIONS")=="true":
+        commit=os.environ["GITHUB_SHA"]
+        run_id=os.environ["GITHUB_RUN_ID"]
+        label,channel=build_identity(canonical,commit,run_id,ci_tag())
+        info={"version":canonical,"channel":channel,"sourceCommit":commit,
+              "workflowRun":run_id,"releaseTag":ci_tag(),"outerInstallerSigned":False,
+              "cleanOfflineDeploymentVerified":False,"engines":resources,
+              "userscriptSHA256":hashlib.sha256(a.script.read_bytes()).hexdigest()}
+        (dest/"build-info.json").write_bytes((json.dumps(info,indent=2,sort_keys=True)+"\n").encode())
+    target=a.out/f"StorePack-Offline-{label}-mv3.zip"
     with zipfile.ZipFile(target,"x",compression=zipfile.ZIP_DEFLATED,compresslevel=9) as z:
         for file in sorted(dest.rglob("*")):
             if file.is_file():
